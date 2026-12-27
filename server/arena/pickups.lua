@@ -111,24 +111,31 @@ end
 -- 在第⑨阶段推进过期与冷却；同 tick 新建的拾取物（spawn_tick == tick）跳过首拍，保证完整生命周期。
 function Pickups.advance_timers(state, tick)
   local pool = state.pickups
+  local remaining_active = pool.capacity - pool.free_top
+  if remaining_active <= 0 then return end
+  local slots = pool.slots
   for i = 1, pool.capacity do
-    local slot = pool.slots[i]
-    if slot ~= nil and slot.in_use and (tick == nil or slot.spawn_tick ~= tick) then
-      local removed = false
-      if slot.pool == DROP_POOL then
-        local remaining = slot.expires_in_ticks - 1
-        if remaining <= 0 then
-          pool:remove_at(i)
-          removed = true
-        else
-          slot.expires_in_ticks = remaining
+    local slot = slots[i]
+    if slot ~= nil and slot.in_use then
+      remaining_active = remaining_active - 1
+      if tick == nil or slot.spawn_tick ~= tick then
+        local removed = false
+        if slot.pool == DROP_POOL then
+          local remaining = slot.expires_in_ticks - 1
+          if remaining <= 0 then
+            pool:remove_at(i)
+            removed = true
+          else
+            slot.expires_in_ticks = remaining
+          end
+        end
+        if not removed and slot.cooldown_ticks > 0 then
+          local cooldown = slot.cooldown_ticks - 1
+          slot.cooldown_ticks = cooldown
+          if cooldown <= 0 then slot.cooldown_entity_id = 0 end
         end
       end
-      if not removed and slot.cooldown_ticks > 0 then
-        local cooldown = slot.cooldown_ticks - 1
-        slot.cooldown_ticks = cooldown
-        if cooldown <= 0 then slot.cooldown_entity_id = 0 end
-      end
+      if remaining_active == 0 then break end
     end
   end
 end

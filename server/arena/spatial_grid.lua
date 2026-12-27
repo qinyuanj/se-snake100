@@ -14,14 +14,24 @@ local MAX_PICKUPS = assert(math.tointeger(LIMITS.MAX_PICKUPS))
 local MAX_PLACED = assert(math.tointeger(LIMITS.MAX_PLACED))
 local CANDIDATE_TOKEN_LIMIT = 1000000000
 
+local floor = math.floor
+
 ---@class SpatialGrid
 ---@field head_head integer[]
 ---@field head_next integer[]
+---@field head_dirty integer[]
+---@field head_dirty_count integer
 ---@field segment_head integer[]
+---@field segment_dirty integer[]
+---@field segment_dirty_count integer
 ---@field pickup_head integer[]
 ---@field pickup_next integer[]
+---@field pickup_dirty integer[]
+---@field pickup_dirty_count integer
 ---@field placed_head integer[]
 ---@field placed_next integer[]
+---@field placed_dirty integer[]
+---@field placed_dirty_count integer
 ---@field candidate_stamp integer[]
 ---@field candidate_slots integer[]
 ---@field head_death_flag boolean[]
@@ -42,24 +52,24 @@ local function zero_array(size)
   return array
 end
 
-local function coord_to_cell(coord_m, half_m, upper)
-  local cell = math.floor((coord_m + half_m) / CELL_SIZE_M) + 1
-  if cell < 1 then return 1 end
-  if cell > upper then return upper end
-  return math.tointeger(cell) or 1
-end
-
 function SpatialGrid.cell_index(x_m, y_m)
-  local col = coord_to_cell(x_m, HALF_WIDTH_M, GRID_COLS)
-  local row = coord_to_cell(y_m, HALF_HEIGHT_M, GRID_ROWS)
-  return math.tointeger((row - 1) * GRID_COLS + col) or 1
+  local col = floor((x_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if col < 1 then col = 1 elseif col > GRID_COLS then col = GRID_COLS end
+  local row = floor((y_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if row < 1 then row = 1 elseif row > GRID_ROWS then row = GRID_ROWS end
+  return (row - 1) * GRID_COLS + col
 end
 
 function SpatialGrid.cell_range(x_m, y_m, radius_m)
-  return coord_to_cell(x_m - radius_m, HALF_WIDTH_M, GRID_COLS),
-    coord_to_cell(x_m + radius_m, HALF_WIDTH_M, GRID_COLS),
-    coord_to_cell(y_m - radius_m, HALF_HEIGHT_M, GRID_ROWS),
-    coord_to_cell(y_m + radius_m, HALF_HEIGHT_M, GRID_ROWS)
+  local min_col = floor((x_m - radius_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if min_col < 1 then min_col = 1 elseif min_col > GRID_COLS then min_col = GRID_COLS end
+  local max_col = floor((x_m + radius_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if max_col < 1 then max_col = 1 elseif max_col > GRID_COLS then max_col = GRID_COLS end
+  local min_row = floor((y_m - radius_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if min_row < 1 then min_row = 1 elseif min_row > GRID_ROWS then min_row = GRID_ROWS end
+  local max_row = floor((y_m + radius_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if max_row < 1 then max_row = 1 elseif max_row > GRID_ROWS then max_row = GRID_ROWS end
+  return min_col, max_col, min_row, max_row
 end
 
 ---@return SpatialGrid
@@ -67,6 +77,10 @@ function SpatialGrid.new()
   return setmetatable({
     head_head = zero_array(CELL_COUNT), segment_head = zero_array(CELL_COUNT),
     pickup_head = zero_array(CELL_COUNT), placed_head = zero_array(CELL_COUNT),
+    head_dirty = zero_array(CELL_COUNT), head_dirty_count = 0,
+    segment_dirty = zero_array(CELL_COUNT), segment_dirty_count = 0,
+    pickup_dirty = zero_array(CELL_COUNT), pickup_dirty_count = 0,
+    placed_dirty = zero_array(CELL_COUNT), placed_dirty_count = 0,
     perimeter_cells = zero_array(CELL_COUNT),
     head_next = zero_array(MAX_SNAKES), candidate_stamp = zero_array(MAX_SNAKES),
     candidate_slots = zero_array(MAX_SNAKES), head_death_flag = zero_array(MAX_SNAKES),
@@ -88,64 +102,143 @@ function SpatialGrid.ensure(state)
   return grid
 end
 
-local function clear_cell_heads(heads)
-  for i = 1, CELL_COUNT do heads[i] = 0 end
+local function clear_dirty_heads(heads, dirty, dirty_count)
+  for i = 1, dirty_count do
+    heads[dirty[i]] = 0
+  end
 end
 
-local function rebuild_point_list(head, next_links, list, count, require_in_use)
-  clear_cell_heads(head)
-  if list == nil then return end
+local function rebuild_point_list(head, next_links, dirty, dirty_count, list, count, require_in_use, active_limit)
+  clear_dirty_heads(head, dirty, dirty_count)
+  if list == nil or count <= 0 or (active_limit ~= nil and active_limit <= 0) then return 0 end
+  local new_dirty_count = 0
+  local remaining = active_limit
   for idx = 1, count do
     local item = list[idx]
     if item ~= nil and (not require_in_use or item.in_use) then
-      local cell = SpatialGrid.cell_index(item.x_m, item.y_m)
-      next_links[idx] = head[cell] or 0
+      local col = floor((item.x_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+      if col < 1 then col = 1 elseif col > GRID_COLS then col = GRID_COLS end
+      local row = floor((item.y_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+      if row < 1 then row = 1 elseif row > GRID_ROWS then row = GRID_ROWS end
+      local cell = (row - 1) * GRID_COLS + col
+      local prev = head[cell]
+      if prev == 0 then
+        new_dirty_count = new_dirty_count + 1
+        dirty[new_dirty_count] = cell
+      end
+      next_links[idx] = prev
       head[cell] = idx
+      if remaining ~= nil then
+        remaining = remaining - 1
+        if remaining == 0 then break end
+      end
     end
   end
+  return new_dirty_count
+end
+
+-- 仅重建蛇头网格索引（供吸收、地雷、范围击杀等仅需蛇头的阶段复用）。
+function SpatialGrid.rebuild_snake_heads(grid, state)
+  local head_head, head_dirty = grid.head_head, grid.head_dirty
+  clear_dirty_heads(head_head, head_dirty, grid.head_dirty_count)
+  local head_dirty_count = 0
+  local head_next, snakes = grid.head_next, state.snakes
+  for slot = 1, state.snake_capacity do
+    local snake = snakes[slot]
+    if snake ~= nil and snake.in_use then
+      local x_m, y_m = snake.x_m, snake.y_m
+      if x_m ~= nil and y_m ~= nil then
+        local col = floor((x_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+        if col < 1 then col = 1 elseif col > GRID_COLS then col = GRID_COLS end
+        local row = floor((y_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+        if row < 1 then row = 1 elseif row > GRID_ROWS then row = GRID_ROWS end
+        local cell = (row - 1) * GRID_COLS + col
+        local prev = head_head[cell]
+        if prev == 0 then
+          head_dirty_count = head_dirty_count + 1
+          head_dirty[head_dirty_count] = cell
+        end
+        head_next[slot] = prev
+        head_head[cell] = slot
+      end
+    end
+  end
+  grid.head_dirty_count = head_dirty_count
 end
 
 function SpatialGrid.rebuild_snakes(grid, state)
   local head_head, segment_head = grid.head_head, grid.segment_head
-  clear_cell_heads(head_head)
-  clear_cell_heads(segment_head)
+  local head_dirty, seg_dirty = grid.head_dirty, grid.segment_dirty
+  clear_dirty_heads(head_head, head_dirty, grid.head_dirty_count)
+  clear_dirty_heads(segment_head, seg_dirty, grid.segment_dirty_count)
+  local head_dirty_count, seg_dirty_count = 0, 0
   local head_next, snakes = grid.head_next, state.snakes
   for slot = 1, state.snake_capacity do
     local snake = snakes[slot]
-    if snake ~= nil and snake.in_use and snake.x_m ~= nil and snake.y_m ~= nil then
-      local cell = SpatialGrid.cell_index(snake.x_m, snake.y_m)
-      head_next[slot] = head_head[cell] or 0
-      head_head[cell] = slot
-      local segment_count = math.tointeger(snake.segment_count) or 0
-      local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
-      if segment_count > 0 and seg_x ~= nil and seg_y ~= nil then
-        local seg_next = snake.segment_grid_next
-        if seg_next == nil then
-          seg_next = zero_array(MAX_SEGMENTS)
-          snake.segment_grid_next = seg_next
+    if snake ~= nil and snake.in_use then
+      local x_m, y_m = snake.x_m, snake.y_m
+      if x_m ~= nil and y_m ~= nil then
+        local col = floor((x_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+        if col < 1 then col = 1 elseif col > GRID_COLS then col = GRID_COLS end
+        local row = floor((y_m + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+        if row < 1 then row = 1 elseif row > GRID_ROWS then row = GRID_ROWS end
+        local cell = (row - 1) * GRID_COLS + col
+        local prev_head = head_head[cell]
+        if prev_head == 0 then
+          head_dirty_count = head_dirty_count + 1
+          head_dirty[head_dirty_count] = cell
         end
-        local base_entry = assert(math.tointeger((slot - 1) * MAX_SEGMENTS))
-        for idx = 1, segment_count do
-          local sx, sy = seg_x[idx], seg_y[idx]
-          if sx ~= nil and sy ~= nil then
-            local seg_cell = SpatialGrid.cell_index(sx, sy)
-            seg_next[idx] = segment_head[seg_cell] or 0
-            segment_head[seg_cell] = assert(math.tointeger(base_entry + idx))
+        head_next[slot] = prev_head
+        head_head[cell] = slot
+        local segment_count = snake.segment_count or 0
+        local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
+        if segment_count > 0 and seg_x ~= nil and seg_y ~= nil then
+          local seg_next = snake.segment_grid_next
+          if seg_next == nil then
+            seg_next = zero_array(MAX_SEGMENTS)
+            snake.segment_grid_next = seg_next
+          end
+          local base_entry = (slot - 1) * MAX_SEGMENTS
+          for idx = 1, segment_count do
+            local sx, sy = seg_x[idx], seg_y[idx]
+            if sx ~= nil and sy ~= nil then
+              local scol = floor((sx + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+              if scol < 1 then scol = 1 elseif scol > GRID_COLS then scol = GRID_COLS end
+              local srow = floor((sy + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+              if srow < 1 then srow = 1 elseif srow > GRID_ROWS then srow = GRID_ROWS end
+              local seg_cell = (srow - 1) * GRID_COLS + scol
+              local prev_seg = segment_head[seg_cell]
+              if prev_seg == 0 then
+                seg_dirty_count = seg_dirty_count + 1
+                seg_dirty[seg_dirty_count] = seg_cell
+              end
+              seg_next[idx] = prev_seg
+              segment_head[seg_cell] = base_entry + idx
+            end
           end
         end
       end
     end
   end
+  grid.head_dirty_count = head_dirty_count
+  grid.segment_dirty_count = seg_dirty_count
 end
 
 function SpatialGrid.rebuild_pickups(grid, state)
   local pickups = state.pickups
-  rebuild_point_list(grid.pickup_head, grid.pickup_next, pickups and pickups.slots or nil, pickups and pickups.capacity or 0, true)
+  local active = pickups ~= nil and (pickups.capacity - pickups.free_top) or 0
+  grid.pickup_dirty_count = rebuild_point_list(
+    grid.pickup_head, grid.pickup_next, grid.pickup_dirty, grid.pickup_dirty_count,
+    pickups and pickups.slots or nil, pickups and pickups.capacity or 0, true, active
+  )
 end
 
 function SpatialGrid.rebuild_placed(grid, state)
   local placed = state.placed
-  rebuild_point_list(grid.placed_head, grid.placed_next, placed, placed and #placed or 0, false)
+  grid.placed_dirty_count = rebuild_point_list(
+    grid.placed_head, grid.placed_next, grid.placed_dirty, grid.placed_dirty_count,
+    placed, placed and #placed or 0, false, nil
+  )
 end
 
 function SpatialGrid.begin_candidates(grid)

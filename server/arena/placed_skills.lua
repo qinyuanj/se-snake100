@@ -162,10 +162,24 @@ end
 -- 阶段②紧邻 Movement.step 前刷新泥巴沼泽减速状态。
 function PlacedSkills.update_slowed(state)
   local placed, snakes, tick = state.placed, state.snakes, state.tick
-  if placed == nil or #placed == 0 then
+  local has_active_mud = false
+  if placed ~= nil then
+    for i = 1, #placed do
+      local e = placed[i]
+      if e ~= nil and e.kind == MUD_KIND and e.remaining_ticks > 0
+        and (e.activation_tick ~= nil and tick >= e.activation_tick
+          or e.activation_tick == nil and e.activation_ticks == 0)
+        and (e.expires_tick == nil or tick < e.expires_tick)
+      then
+        has_active_mud = true
+        break
+      end
+    end
+  end
+  if not has_active_mud then
     for i = 1, state.snake_capacity do
       local snake = snakes[i]
-      if snake ~= nil then snake.mud_slowed = false end
+      if snake ~= nil and snake.mud_slowed then snake.mud_slowed = false end
     end
     return
   end
@@ -294,15 +308,18 @@ end
 -- 阶段④第一步：自动炮台先结算并即时移除致死受害蛇，严禁与地雷合为单遍。
 function PlacedSkills.step_turrets(state, events)
   local placed = state.placed
-  if placed == nil then return end
-  local grid = SpatialGrid.ensure(state)
-  SpatialGrid.rebuild_snakes(grid, state)
+  if placed == nil or #placed == 0 then return end
+  local grid = nil
   local tick = state.tick
   for i = 1, #placed do
     local e = placed[i]
     if e ~= nil and e.kind == TURRET_KIND and e.remaining_ticks > 0
       and (e.expires_tick == nil or tick < e.expires_tick) and e.cooldown_ticks <= 1
     then
+      if grid == nil then
+        grid = SpatialGrid.ensure(state)
+        SpatialGrid.rebuild_snakes(grid, state)
+      end
       local phase = e.attack_phase or 0
       e.cooldown_ticks = phase == 0 and TURRET_LONG_TICKS or TURRET_SHORT_TICKS
       e.cooldown_updated_tick, e.attack_phase = tick, (phase + 1) % 2
@@ -312,19 +329,25 @@ function PlacedSkills.step_turrets(state, events)
   end
 end
 
--- 阶段④第二步：重建蛇网格后结算伪装地雷触发，并立即结算致死避免阶段⑤误将死蛇当活体。
+-- 阶段④第二步：重建蛇头网格后结算伪装地雷触发，并立即结算致死避免阶段⑤误将死蛇当活体。
 function PlacedSkills.resolve_mines(state, events)
   local placed = state.placed
   if placed == nil or #placed == 0 then return end
-  local grid = SpatialGrid.ensure(state)
-  SpatialGrid.rebuild_snakes(grid, state)
-  local head_head, head_next, snakes = grid.head_head, grid.head_next, state.snakes
+  ---@type table?, integer[]?, integer[]?
+  local grid, head_head, head_next = nil, nil, nil
+  local snakes = state.snakes
   local write_index, count, marked_death, tick = 0, #placed, false, state.tick
   for i = 1, count do
     local e = placed[i]
     if e ~= nil then
       local detonated = false
       if e.kind == MINE_KIND and e.remaining_ticks > 0 and (e.expires_tick == nil or tick < e.expires_tick) then
+        if grid == nil then
+          grid = SpatialGrid.ensure(state)
+          SpatialGrid.rebuild_snake_heads(grid, state)
+          head_head, head_next = grid.head_head, grid.head_next
+        end
+        local hh, hn = head_head, head_next
         local best_slot = 0
         ---@type table?
         local best_snake = nil
@@ -332,7 +355,7 @@ function PlacedSkills.resolve_mines(state, events)
         for row = min_row, max_row do
           local row_offset = (row - 1) * GRID_COLS
           for col = min_col, max_col do
-            local slot = head_head[row_offset + col] or 0
+            local slot = hh and hh[row_offset + col] or 0
             while slot ~= 0 do
               if best_slot == 0 or slot < best_slot then
                 local snake = snakes[slot]
@@ -342,7 +365,7 @@ function PlacedSkills.resolve_mines(state, events)
                   if dx * dx + dy * dy <= r * r then best_slot, best_snake = slot, snake end
                 end
               end
-              slot = head_next[slot] or 0
+              slot = hn and hn[slot] or 0
             end
           end
         end

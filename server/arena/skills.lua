@@ -11,12 +11,35 @@ local PlacedSkills = require("server.arena.placed_skills")
 
 local Config, Formulas = Kernel.Config, Kernel.Formulas
 local Events, Attributes, SKILLS = State.Events, State.Attributes, Protocol.SKILLS
-local FORWARD_ARC_COS = math.cos(math.rad(Config.ABSORPTION.FORWARD_ARC_DEG / 2))
+local floor, cos, sin, sqrt = math.floor, math.cos, math.sin, math.sqrt
+local FOOD_CFG, STAT_CFG, SKILL_CFG = Config.FOOD, Config.STAT_PICKUPS, Config.SKILLS
+local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
+local CELL_SIZE_M, GRID_COLS, GRID_ROWS = SpatialGrid.CELL_SIZE_M, SpatialGrid.GRID_COLS, SpatialGrid.GRID_ROWS
+local MAX_SNAKES = assert(math.tointeger(Protocol.LIMITS.MAX_SNAKES))
+local FORWARD_ARC_COS = cos(math.rad(Config.ABSORPTION.FORWARD_ARC_DEG / 2))
 local MAX_HEAD_RADIUS_M = Config.ATTRIBUTES.SIZE.TEMP_MAX_DIAMETER_M / 2
 local MAX_MAGNET_RADIUS_M = Config.ATTRIBUTES.MAGNET.TEMP_MAX_RADIUS_M
-local GRID_COLS = SpatialGrid.GRID_COLS
 -- 半圆边界取闭区间，容忍 90° 三角函数在浮点运算下的微小误差。
 local ARC_BOUNDARY_EPSILON_M = 1e-9
+
+-- 预分配单拍标量缓存（热路径零分配）：避免每条蛇在同一拍内重复计算碰撞半径、吸附半径与朝向三角值。
+---@type number[]
+local cached_contact_r = {}
+---@type number[]
+local cached_contact_r_sq = {}
+---@type number[]
+local cached_magnet_r = {}
+---@type number[]
+local cached_magnet_r_sq = {}
+---@type number[]
+local cached_cos_h = {}
+---@type number[]
+local cached_sin_h = {}
+for i = 1, MAX_SNAKES do
+  cached_contact_r[i], cached_contact_r_sq[i] = 0, 0
+  cached_magnet_r[i], cached_magnet_r_sq[i] = 0, 0
+  cached_cos_h[i], cached_sin_h[i] = 1, 0
+end
 
 local BUFF_SPECS = {
   { skill = SKILLS.GOLDEN_BELL, ticks = "golden_bell_ticks", start = "golden_bell_start_tick", expires = "golden_bell_expires_tick" },
@@ -90,16 +113,21 @@ function Skills.advance_buffs(state, tick)
   for i = 1, state.snake_capacity do
     local snake = snakes[i]
     if snake ~= nil and snake.in_use then
-      for s = 1, #BUFF_SPECS do
-        local spec = BUFF_SPECS[s]
-        local ticks = snake[spec.ticks]
-        if ticks ~= nil and ticks > 0 and (tick == nil or tick > (snake[spec.start] or 0)) then
-          if ticks > 1 then
-            snake[spec.ticks] = ticks - 1
-          else
-            snake[spec.ticks], snake[spec.start], snake[spec.expires] = 0, 0, 0
-          end
-        end
+      local t = snake.golden_bell_ticks
+      if t ~= nil and t > 0 and (tick == nil or tick > (snake.golden_bell_start_tick or 0)) then
+        if t > 1 then snake.golden_bell_ticks = t - 1 else snake.golden_bell_ticks, snake.golden_bell_start_tick, snake.golden_bell_expires_tick = 0, 0, 0 end
+      end
+      t = snake.speed_boots_ticks
+      if t ~= nil and t > 0 and (tick == nil or tick > (snake.speed_boots_start_tick or 0)) then
+        if t > 1 then snake.speed_boots_ticks = t - 1 else snake.speed_boots_ticks, snake.speed_boots_start_tick, snake.speed_boots_expires_tick = 0, 0, 0 end
+      end
+      t = snake.giantize_ticks
+      if t ~= nil and t > 0 and (tick == nil or tick > (snake.giantize_start_tick or 0)) then
+        if t > 1 then snake.giantize_ticks = t - 1 else snake.giantize_ticks, snake.giantize_start_tick, snake.giantize_expires_tick = 0, 0, 0 end
+      end
+      t = snake.vacuum_ticks
+      if t ~= nil and t > 0 and (tick == nil or tick > (snake.vacuum_start_tick or 0)) then
+        if t > 1 then snake.vacuum_ticks = t - 1 else snake.vacuum_ticks, snake.vacuum_start_tick, snake.vacuum_expires_tick = 0, 0, 0 end
       end
     end
   end
@@ -117,15 +145,6 @@ local function can_absorb(snake, pickup)
   if type(kind) ~= "string" then return false end
   if Config.FOOD[kind] ~= nil or Config.STAT_PICKUPS[kind] ~= nil then return true end
   return Skills.is_skill(kind) and snake.held_skill == nil
-end
-
-local function is_in_forward_semicircle(snake, tx, ty, radius_m)
-  if radius_m <= 0 then return false end
-  local dx, dy = tx - snake.x_m, ty - snake.y_m
-  local d2 = dx * dx + dy * dy
-  if d2 > radius_m * radius_m then return false end
-  return dx * math.cos(snake.heading_rad) + dy * math.sin(snake.heading_rad) + ARC_BOUNDARY_EPSILON_M
-    >= math.sqrt(d2) * FORWARD_ARC_COS
 end
 
 local function apply_pickup(snake, pickup_kind, tick)
@@ -160,70 +179,129 @@ local function pick_pickup(state, events, snake, pickup, pickup_index)
 end
 
 local function find_snake_by_id(state, entity_id)
+  local snakes = state.snakes
   for i = 1, state.snake_capacity do
-    local snake = state.snakes[i]
-    if snake ~= nil and snake.in_use and snake.entity_id == entity_id then return snake end
+    local snake = snakes[i]
+    if snake ~= nil and snake.in_use and snake.entity_id == entity_id then return snake, i end
   end
-  return nil
+  return nil, 0
 end
 
-local function has_any_magnet(state, tick)
-  for i = 1, state.snake_capacity do
-    local snake = state.snakes[i]
-    if snake ~= nil and snake.in_use and Attributes.magnet_radius_m(snake, tick) > 0 then return true end
+local function refresh_snake_magnet_cache(snakes, capacity, tick)
+  local has_magnet = false
+  for slot = 1, capacity do
+    local snake = snakes[slot]
+    if snake ~= nil and snake.in_use then
+      local mr = Attributes.magnet_radius_m(snake, tick)
+      cached_magnet_r[slot] = mr
+      if mr > 0 then
+        cached_magnet_r_sq[slot] = mr * mr
+        cached_cos_h[slot] = cos(snake.heading_rad)
+        cached_sin_h[slot] = sin(snake.heading_rad)
+        has_magnet = true
+      else
+        cached_magnet_r_sq[slot] = 0
+      end
+    else
+      cached_magnet_r[slot], cached_magnet_r_sq[slot] = 0, 0
+    end
   end
-  return false
+  return has_magnet
 end
 
-local function find_absorbing_snake(state, pickup, grid, has_magnet, tick)
+local function find_absorbing_snake(state, pickup, grid, has_magnet)
   local owner_id = pickup.absorbed_by_entity_id or 0
   if owner_id ~= 0 then
-    local owner = find_snake_by_id(state, owner_id)
-    if owner ~= nil and can_absorb(owner, pickup) then return owner end
+    local owner, owner_slot = find_snake_by_id(state, owner_id)
+    if owner ~= nil and can_absorb(owner, pickup) then return owner, owner_slot end
     pickup.absorbed_by_entity_id = 0
   end
-  if not has_magnet then return nil end
+  if not has_magnet then return nil, 0 end
+  local kind = pickup.pickup_kind or pickup.kind
+  if type(kind) ~= "string" then return nil, 0 end
+  local is_food_or_stat = FOOD_CFG[kind] ~= nil or STAT_CFG[kind] ~= nil
+  local is_skill_pickup = not is_food_or_stat and SKILL_CFG[kind] ~= nil
+  if not is_food_or_stat and not is_skill_pickup then return nil, 0 end
+
   local snakes, head_head, head_next = state.snakes, grid.head_head, grid.head_next
+  local px, py = pickup.x_m, pickup.y_m
+  local cd_id = pickup.cooldown_ticks > 0 and pickup.cooldown_entity_id or 0
+  local min_col = floor((px - MAX_MAGNET_RADIUS_M + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if min_col < 1 then min_col = 1 elseif min_col > GRID_COLS then min_col = GRID_COLS end
+  local max_col = floor((px + MAX_MAGNET_RADIUS_M + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if max_col < 1 then max_col = 1 elseif max_col > GRID_COLS then max_col = GRID_COLS end
+  local min_row = floor((py - MAX_MAGNET_RADIUS_M + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if min_row < 1 then min_row = 1 elseif min_row > GRID_ROWS then min_row = GRID_ROWS end
+  local max_row = floor((py + MAX_MAGNET_RADIUS_M + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if max_row < 1 then max_row = 1 elseif max_row > GRID_ROWS then max_row = GRID_ROWS end
+
   local best_slot = 0
   ---@type table?
   local best_snake = nil
-  local min_col, max_col, min_row, max_row = SpatialGrid.cell_range(pickup.x_m, pickup.y_m, MAX_MAGNET_RADIUS_M)
   for row = min_row, max_row do
     local row_offset = (row - 1) * GRID_COLS
     for col = min_col, max_col do
-      local slot = head_head[row_offset + col] or 0
+      local slot = head_head[row_offset + col]
       while slot ~= 0 do
-        if best_slot == 0 or slot < best_slot then
+        if (best_slot == 0 or slot < best_slot) and cached_magnet_r[slot] > 0 then
           local snake = snakes[slot]
-          if snake ~= nil and snake.in_use then
-            local radius_m = Attributes.magnet_radius_m(snake, tick)
-            if radius_m > 0 and can_absorb(snake, pickup)
-              and is_in_forward_semicircle(snake, pickup.x_m, pickup.y_m, radius_m)
+          if snake ~= nil and snake.in_use
+            and (cd_id == 0 or cd_id ~= snake.entity_id)
+            and (is_food_or_stat or snake.held_skill == nil)
+          then
+            local dx, dy = px - snake.x_m, py - snake.y_m
+            local d2 = dx * dx + dy * dy
+            if d2 <= cached_magnet_r_sq[slot]
+              and dx * cached_cos_h[slot] + dy * cached_sin_h[slot] + ARC_BOUNDARY_EPSILON_M
+                >= sqrt(d2) * FORWARD_ARC_COS
             then
               best_slot, best_snake = slot, snake
             end
           end
         end
-        slot = head_next[slot] or 0
+        slot = head_next[slot]
       end
     end
   end
   if best_snake ~= nil then pickup.absorbed_by_entity_id = best_snake.entity_id end
-  return best_snake
+  return best_snake, best_slot
 end
 
 function Skills.step_absorption(state, events)
   local grid = SpatialGrid.ensure(state)
-  SpatialGrid.rebuild_snakes(grid, state)
+  SpatialGrid.rebuild_snake_heads(grid, state)
   local tick, pickups, snakes = state.tick, state.pickups, state.snakes
+  local capacity = state.snake_capacity
+  for slot = 1, capacity do
+    local snake = snakes[slot]
+    if snake ~= nil and snake.in_use then
+      local r = Collision.effective_radius_m(snake, tick)
+      cached_contact_r[slot], cached_contact_r_sq[slot] = r, r * r
+    else
+      cached_contact_r[slot], cached_contact_r_sq[slot] = 0, 0
+    end
+  end
   local head_head, head_next = grid.head_head, grid.head_next
-  for i = 1, pickups.capacity do
-    local pickup = pickups.slots[i]
+  local pickup_slots, pickup_cap = pickups.slots, pickups.capacity
+  local remaining = pickup_cap - pickups.free_top
+  for i = 1, pickup_cap do
+    if remaining <= 0 then break end
+    local pickup = pickup_slots[i]
     if pickup ~= nil and pickup.in_use then
+      remaining = remaining - 1
+      local px, py = pickup.x_m, pickup.y_m
+      local cd_id = pickup.cooldown_ticks > 0 and pickup.cooldown_entity_id or 0
+      local min_col = floor((px - MAX_HEAD_RADIUS_M + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+      if min_col < 1 then min_col = 1 elseif min_col > GRID_COLS then min_col = GRID_COLS end
+      local max_col = floor((px + MAX_HEAD_RADIUS_M + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+      if max_col < 1 then max_col = 1 elseif max_col > GRID_COLS then max_col = GRID_COLS end
+      local min_row = floor((py - MAX_HEAD_RADIUS_M + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+      if min_row < 1 then min_row = 1 elseif min_row > GRID_ROWS then min_row = GRID_ROWS end
+      local max_row = floor((py + MAX_HEAD_RADIUS_M + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+      if max_row < 1 then max_row = 1 elseif max_row > GRID_ROWS then max_row = GRID_ROWS end
       local best_slot = 0
       ---@type table?
       local best_snake = nil
-      local min_col, max_col, min_row, max_row = SpatialGrid.cell_range(pickup.x_m, pickup.y_m, MAX_HEAD_RADIUS_M)
       for row = min_row, max_row do
         local row_offset = (row - 1) * GRID_COLS
         for col = min_col, max_col do
@@ -231,10 +309,9 @@ function Skills.step_absorption(state, events)
           while slot ~= 0 do
             if best_slot == 0 or slot < best_slot then
               local snake = snakes[slot]
-              if snake ~= nil and snake.in_use then
-                local dx, dy = pickup.x_m - snake.x_m, pickup.y_m - snake.y_m
-                local contact_r = Collision.effective_radius_m(snake, tick)
-                if dx * dx + dy * dy <= contact_r * contact_r and not Pickups.is_in_cooldown(pickup, snake.entity_id) then
+              if snake ~= nil and snake.in_use and (cd_id == 0 or cd_id ~= snake.entity_id) then
+                local dx, dy = px - snake.x_m, py - snake.y_m
+                if dx * dx + dy * dy <= (cached_contact_r_sq[slot] or 0) then
                   best_slot, best_snake = slot, snake
                 end
               end
@@ -243,29 +320,49 @@ function Skills.step_absorption(state, events)
           end
         end
       end
-      if best_snake ~= nil then pick_pickup(state, events, best_snake, pickup, i) end
+      if best_snake ~= nil and pick_pickup(state, events, best_snake, pickup, i) then
+        local r = Collision.effective_radius_m(best_snake, tick)
+        cached_contact_r[best_slot], cached_contact_r_sq[best_slot] = r, r * r
+      end
     end
   end
   -- 仅在直接接触拾取结算完成后初始化阶段局部提示，避免漏判刚经直接接触获得磁场的蛇。
-  local has_magnet = has_any_magnet(state, tick)
-  for i = 1, pickups.capacity do
-    local pickup = pickups.slots[i]
+  local has_magnet = refresh_snake_magnet_cache(snakes, capacity, tick)
+  remaining = pickup_cap - pickups.free_top
+  for i = 1, pickup_cap do
+    if remaining <= 0 then break end
+    local pickup = pickup_slots[i]
     if pickup ~= nil and pickup.in_use then
-      local snake = find_absorbing_snake(state, pickup, grid, has_magnet, tick)
-      if snake ~= nil then
-        local dx, dy = snake.x_m - pickup.x_m, snake.y_m - pickup.y_m
-        local dist_m = math.sqrt(dx * dx + dy * dy)
-        local step_m = Formulas.absorptionSpeedMps(Attributes.speed_mps(snake, tick)) / Config.TICK_RATE
-        if dist_m <= step_m + Collision.effective_radius_m(snake, tick) then
-          pickup.x_m, pickup.y_m = snake.x_m, snake.y_m
-          if pick_pickup(state, events, snake, pickup, i)
-            and not has_magnet and Attributes.magnet_radius_m(snake, tick) > 0
-          then
-            has_magnet = true
+      remaining = remaining - 1
+      if has_magnet or (pickup.absorbed_by_entity_id or 0) ~= 0 then
+        local snake, snake_slot = find_absorbing_snake(state, pickup, grid, has_magnet)
+        if snake ~= nil then
+          local dx, dy = snake.x_m - pickup.x_m, snake.y_m - pickup.y_m
+          local dist_m = sqrt(dx * dx + dy * dy)
+          local step_m = Formulas.absorptionSpeedMps(Attributes.speed_mps(snake, tick)) / Config.TICK_RATE
+          local contact_r = snake_slot > 0 and cached_contact_r[snake_slot] or Collision.effective_radius_m(snake, tick)
+          if dist_m <= step_m + contact_r then
+            pickup.x_m, pickup.y_m = snake.x_m, snake.y_m
+            if pick_pickup(state, events, snake, pickup, i) then
+              if snake_slot > 0 then
+                local r = Collision.effective_radius_m(snake, tick)
+                cached_contact_r[snake_slot], cached_contact_r_sq[snake_slot] = r, r * r
+                local mr = Attributes.magnet_radius_m(snake, tick)
+                cached_magnet_r[snake_slot] = mr
+                if mr > 0 then
+                  cached_magnet_r_sq[snake_slot] = mr * mr
+                  cached_cos_h[snake_slot] = cos(snake.heading_rad)
+                  cached_sin_h[snake_slot] = sin(snake.heading_rad)
+                  has_magnet = true
+                end
+              elseif not has_magnet and Attributes.magnet_radius_m(snake, tick) > 0 then
+                has_magnet = refresh_snake_magnet_cache(snakes, capacity, tick)
+              end
+            end
+          else
+            local ratio = step_m / dist_m
+            pickup.x_m, pickup.y_m = pickup.x_m + dx * ratio, pickup.y_m + dy * ratio
           end
-        else
-          local ratio = step_m / dist_m
-          pickup.x_m, pickup.y_m = pickup.x_m + dx * ratio, pickup.y_m + dy * ratio
         end
       end
     end

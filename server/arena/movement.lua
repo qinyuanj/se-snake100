@@ -4,6 +4,7 @@ local State = require("server.arena.state")
 local Collision = require("server.arena.collision")
 
 local Config, Attributes = Kernel.Config, State.Attributes
+local sqrt, abs, atan, min, max = math.sqrt, math.abs, math.atan, math.min, math.max
 local TICK_RATE, TWO_PI = Config.TICK_RATE, math.pi * 2
 local MAX_TURN_RAD_PER_TICK = math.rad(Config.MOVEMENT.TURN_RATE_DEG_PER_S) / TICK_RATE
 local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
@@ -35,7 +36,7 @@ end
 local function ensure_path_capacity(snake, needed)
   local capacity = snake.path_capacity
   if capacity >= needed then return end
-  local new_cap = math.max(capacity, PATH_INITIAL_CAPACITY)
+  local new_cap = max(capacity, PATH_INITIAL_CAPACITY)
   while new_cap < needed do new_cap = new_cap * 2 end
   local new_x, new_y = {}, {}
   for i = 1, new_cap do new_x[i], new_y[i] = 0, 0 end
@@ -59,7 +60,7 @@ local function append_path_point(snake, x_m, y_m)
   end
   local newest = ring_index(snake.path_start, capacity, count - 1)
   local dx, dy = x_m - snake.path_x_m[newest], y_m - snake.path_y_m[newest]
-  local seg_len = math.sqrt(dx * dx + dy * dy)
+  local seg_len = sqrt(dx * dx + dy * dy)
   if seg_len <= 0 then return end
   if count >= capacity then
     ensure_path_capacity(snake, count + 1)
@@ -74,47 +75,46 @@ end
 local function trim_path(snake, spacing_m)
   local max_keep_m = (snake.segment_count + 1) * spacing_m
   local count, capacity, start = snake.path_count, snake.path_capacity, snake.path_start
-  local px, py = snake.path_x_m, snake.path_y_m
+  local px, py, total_len = snake.path_x_m, snake.path_y_m, snake.path_total_length_m
   while count >= 2 do
-    local second = (start % capacity) + 1
+    local second = start < capacity and (start + 1) or 1
     local dx, dy = px[second] - px[start], py[second] - py[start]
-    local first_len = math.sqrt(dx * dx + dy * dy)
-    if snake.path_total_length_m - first_len < max_keep_m then break end
-    snake.path_total_length_m = snake.path_total_length_m - first_len
+    local first_len = sqrt(dx * dx + dy * dy)
+    if total_len - first_len < max_keep_m then break end
+    total_len = total_len - first_len
     start, count = second, count - 1
   end
-  snake.path_start, snake.path_count = start, count
+  snake.path_start, snake.path_count, snake.path_total_length_m = start, count, total_len
 end
 
 local function constrain_head(snake, limit_x, limit_y)
-  local x = math.max(-limit_x, math.min(limit_x, snake.x_m))
-  local y = math.max(-limit_y, math.min(limit_y, snake.y_m))
-  if x ~= snake.x_m or y ~= snake.y_m then
+  local sx, sy = snake.x_m, snake.y_m
+  local x = sx < -limit_x and -limit_x or (sx > limit_x and limit_x or sx)
+  local y = sy < -limit_y and -limit_y or (sy > limit_y and limit_y or sy)
+  if x ~= sx or y ~= sy then
     snake.x_m, snake.y_m = x, y
     append_path_point(snake, x, y)
   end
 end
 
-function Movement.sync_segments(snake, spacing_m, tick)
-  local radius_m = Collision.effective_radius_m(snake, tick)
-  constrain_head(snake, HALF_WIDTH_M - radius_m, HALF_HEIGHT_M - radius_m)
+local function sync_segments_body(snake, spacing_m, tick)
   local segment_count, seg_x, seg_y, count = snake.segment_count, snake.segment_x_m, snake.segment_y_m, snake.path_count
   if segment_count <= 0 or seg_x == nil or seg_y == nil or count <= 0 then return end
   spacing_m = spacing_m or Attributes.follow_spacing_m(snake, tick)
   local capacity, start, px, py = snake.path_capacity, snake.path_start, snake.path_x_m, snake.path_y_m
-  local newest_offset = count - 1
-  local cur_slot = ring_index(start, capacity, newest_offset)
+  local cur_slot = ((start - 1 + count - 1) % capacity) + 1
   local cur_x, cur_y = px[cur_slot], py[cur_slot]
   if count == 1 then
     for i = 1, segment_count do seg_x[i], seg_y[i] = cur_x, cur_y end
     return
   end
   local target_dist_m, travelled_m, seg_idx = spacing_m, 0.0, 1
-  for offset = newest_offset - 1, 0, -1 do
-    local next_slot = ring_index(start, capacity, offset)
+  local next_slot = cur_slot
+  for _ = 2, count do
+    next_slot = next_slot > 1 and (next_slot - 1) or capacity
     local next_x, next_y = px[next_slot], py[next_slot]
     local dx, dy = next_x - cur_x, next_y - cur_y
-    local seg_len = math.sqrt(dx * dx + dy * dy)
+    local seg_len = sqrt(dx * dx + dy * dy)
     if seg_len > 0 then
       while seg_idx <= segment_count and travelled_m + seg_len >= target_dist_m do
         local ratio = (target_dist_m - travelled_m) / seg_len
@@ -131,6 +131,12 @@ function Movement.sync_segments(snake, spacing_m, tick)
     seg_x[seg_idx], seg_y[seg_idx] = cur_x, cur_y
     seg_idx = seg_idx + 1
   end
+end
+
+function Movement.sync_segments(snake, spacing_m, tick)
+  local radius_m = Collision.effective_radius_m(snake, tick)
+  constrain_head(snake, HALF_WIDTH_M - radius_m, HALF_HEIGHT_M - radius_m)
+  sync_segments_body(snake, spacing_m, tick)
 end
 
 function Movement.reset(state, snake)
@@ -158,11 +164,11 @@ function Movement.set_direction_input(snake, direction_x, direction_y, tick)
   end
   snake.has_direction_input, snake.release_after_move = true, false
   snake.last_direction_input_tick = tick
-  snake.target_heading_rad = math.atan(direction_y, direction_x)
+  snake.target_heading_rad = atan(direction_y, direction_x)
 end
 
 local function direction_components(angle)
-  local dx = math.abs(angle) == math.pi / 2 and 0 or math.cos(angle)
+  local dx = abs(angle) == math.pi / 2 and 0 or math.cos(angle)
   local dy = angle % math.pi == 0 and 0 or math.sin(angle)
   return dx, dy
 end
@@ -200,7 +206,7 @@ local function follow_wall_turn(snake, limit_x, limit_y, step_m, input_x, input_
   end
   -- 瞄准墙上前方两拍的位置，临近内缘时保留一拍转角，避免渐近而永不触边。
   local gap_m = nx ~= 0 and limit_x - nx * snake.x_m or limit_y - ny * snake.y_m
-  local approach = math.max(MAX_TURN_RAD_PER_TICK, math.atan(gap_m, step_m * WALL_RETURN_LOOKAHEAD_TICKS))
+  local approach = max(MAX_TURN_RAD_PER_TICK, atan(gap_m, step_m * WALL_RETURN_LOOKAHEAD_TICKS))
   return turn_towards(snake.heading_rad, tangent + sign * approach)
 end
 
@@ -208,8 +214,8 @@ local function steer(snake, limit_x, limit_y, step_m)
   local heading = snake.heading_rad
   if not snake.has_direction_input then return heading end
   local target = snake.target_heading_rad
-  local vertical = math.abs(snake.x_m) == limit_x and math.abs(heading) == math.pi / 2
-  local horizontal = math.abs(snake.y_m) == limit_y and heading % math.pi == 0
+  local vertical = abs(snake.x_m) == limit_x and abs(heading) == math.pi / 2
+  local horizontal = abs(snake.y_m) == limit_y and heading % math.pi == 0
   if snake.wall_turn_sign ~= 0 then
     return follow_wall_turn(snake, limit_x, limit_y, step_m, direction_components(target))
   end
@@ -233,8 +239,7 @@ local function steer(snake, limit_x, limit_y, step_m)
   return turn_towards(heading, target)
 end
 
-local function advance(snake, tick, remaining_m)
-  local radius_m = Collision.effective_radius_m(snake, tick)
+local function advance(snake, radius_m, remaining_m)
   local limit_x, limit_y = HALF_WIDTH_M - radius_m, HALF_HEIGHT_M - radius_m
   constrain_head(snake, limit_x, limit_y)
   snake.heading_rad = steer(snake, limit_x, limit_y, remaining_m)
@@ -243,48 +248,51 @@ local function advance(snake, tick, remaining_m)
   while true do
     local to_x, side_x = distance_to_edge(x, dx, limit_x)
     local to_y, side_y = distance_to_edge(y, dy, limit_y)
-    local travel_m = math.min(to_x, to_y)
+    local travel_m = min(to_x, to_y)
     if travel_m > remaining_m + CONTACT_EPSILON_M then break end
-    if math.abs(to_x - to_y) <= CONTACT_EPSILON_M then
+    if abs(to_x - to_y) <= CONTACT_EPSILON_M then
       x, y = side_x * limit_x, side_y * limit_y
       dx, dy = 0, -side_y
     elseif to_x < to_y then
       x, y = side_x * limit_x, y + dy * to_x
-      dx, dy = 0, math.abs(dy) > DIRECTION_EPSILON and side_y or -side_x
+      dx, dy = 0, abs(dy) > DIRECTION_EPSILON and side_y or -side_x
       if dy * y >= limit_y - CONTACT_EPSILON_M then dy = -dy end
     else
       x, y = x + dx * to_y, side_y * limit_y
-      dx, dy = math.abs(dx) > DIRECTION_EPSILON and side_x or side_y, 0
+      dx, dy = abs(dx) > DIRECTION_EPSILON and side_x or side_y, 0
       if dx * x >= limit_x - CONTACT_EPSILON_M then dx = -dx end
     end
     snake.leaving_corner, snake.wall_turn_sign = false, 0
-    if snake.has_direction_input and math.abs(x) >= limit_x - CONTACT_EPSILON_M
-      and math.abs(y) >= limit_y - CONTACT_EPSILON_M
+    if snake.has_direction_input and abs(x) >= limit_x - CONTACT_EPSILON_M
+      and abs(y) >= limit_y - CONTACT_EPSILON_M
     then
       local input_x, input_y = direction_components(snake.target_heading_rad)
       snake.leaving_corner = input_x * x >= 0 and input_y * y >= 0
     end
-    remaining_m = math.max(0, remaining_m - travel_m)
+    remaining_m = max(0, remaining_m - travel_m)
     append_path_point(snake, x, y)
-    snake.heading_rad = math.atan(dy, dx)
+    snake.heading_rad = atan(dy, dx)
   end
   snake.x_m, snake.y_m = x + dx * remaining_m, y + dy * remaining_m
+  return limit_x, limit_y
 end
 
 local function step_snake(snake, tick)
   local step_m = Attributes.speed_mps(snake, tick) / TICK_RATE
-  advance(snake, tick, step_m)
+  local radius_m = Collision.effective_radius_m(snake, tick)
+  local limit_x, limit_y = advance(snake, radius_m, step_m)
   local spacing_m = Attributes.follow_spacing_m(snake, tick)
   append_path_point(snake, snake.x_m, snake.y_m)
   trim_path(snake, spacing_m)
-  Movement.sync_segments(snake, spacing_m, tick)
+  constrain_head(snake, limit_x, limit_y)
+  sync_segments_body(snake, spacing_m, tick)
   if snake.release_after_move then clear_direction_input(snake) end
 end
 
 function Movement.step(state)
-  local tick = state.tick
+  local tick, snakes = state.tick, state.snakes
   for i = 1, state.snake_capacity do
-    local snake = state.snakes[i]
+    local snake = snakes[i]
     if snake ~= nil and snake.in_use and tick > snake.spawn_tick then step_snake(snake, tick) end
   end
 end
