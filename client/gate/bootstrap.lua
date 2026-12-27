@@ -23,6 +23,7 @@ local DISABLED_CORE_GUI = {
 }
 local ALIGN_H, ALIGN_V = { center = "Center", right = "Right" }, { top = "Top", bottom = "Bottom" }
 local DEFAULT_MESH_SPEC = { size = { x = 1, y = 1, z = 1 }, pivot = "center", tint1 = { r = 255, g = 255, b = 255 } }
+local PickupPose = ArenaViewApi.PickupPose
 
 local function is_finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
 
@@ -474,6 +475,12 @@ end
 ---@class ClientWorldRenderHandle
 ---@field _factory ClientWorldRenderFactory
 ---@field _applied_mesh_id string?
+---@field _anim_index integer?
+---@field _anim_cal table?
+---@field _anim_x number?
+---@field _anim_z number?
+---@field _anim_eid integer?
+---@field _pivot_to function?
 local WorldRenderHandle = {}
 WorldRenderHandle.__index = WorldRenderHandle
 
@@ -483,6 +490,61 @@ local function try_mesh(unit, id)
   if type(id) ~= "string" or id == "" then return false end
   local ok, loaded = pcall(set_mesh_default_skin, unit, id)
   return ok and loaded == true
+end
+
+local function register_animated(handle)
+  if handle._anim_index ~= nil then return end
+  local list = handle._factory._animated_handles
+  if list == nil then return end
+  local idx = #list + 1
+  list[idx], handle._anim_index = handle, idx
+end
+
+local function unregister_animated(handle)
+  local idx = handle._anim_index
+  if idx == nil then return end
+  local list = handle._factory._animated_handles
+  if list ~= nil then
+    local last_idx = #list
+    local last = list[last_idx]
+    list[idx], list[last_idx] = last, nil
+    if last ~= nil and last ~= handle then last._anim_index = idx end
+  end
+  handle._anim_index = nil
+end
+
+function WorldRenderHandle:_set_scale_only(idx, unit, sx, sy, sz)
+  local c = self._last_transforms[idx]
+  if c.sx == sx and c.sy == sy and c.sz == sz then return end
+  local scale = write_vec3(self._scales[idx], sx, sy, sz)
+  if scale == nil then error("vector3_construct_failed") end
+  unit.Scale = scale
+  c.sx, c.sy, c.sz = sx, sy, sz
+end
+
+function WorldRenderHandle:_apply_pickup_pose(time_s)
+  local cal, u = self._anim_cal, self._units[1]
+  if cal == nil or u == nil then return end
+  local ax, az, eid = self._anim_x or 0, self._anim_z or 0, self._anim_eid
+  if self._last_anim_time == time_s and self._last_anim_x == ax
+    and self._last_anim_z == az and self._last_anim_eid == eid then
+    return
+  end
+  local fac = self._factory
+  local tx, ty, tz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = PickupPose.evaluate_motion(
+    time_s, eid, ax, az, cal, fac._meters_to_units
+  )
+  local cf_new, pivot_to = fac._cframe12_new, self._pivot_to
+  if cf_new ~= nil and pivot_to ~= nil then
+    pivot_to(u, cf_new(tx, ty, tz, r00, r01, r02, r10, r11, r12, r20, r21, r22))
+  else
+    local pos = write_vec3(self._positions[1], tx, ty, tz)
+    if pos == nil then error("vector3_construct_failed") end
+    u.Position = pos
+  end
+  local c = self._last_transforms[1]
+  c.x, c.y, c.z = tx, ty, tz
+  self._last_anim_time, self._last_anim_x, self._last_anim_z, self._last_anim_eid = time_s, ax, az, eid
 end
 
 function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
@@ -523,8 +585,20 @@ function WorldRenderHandle:update(desc)
       if mesh_ch or alpha_ch then pcall(write_raw, units[i], "ModelAlpha", nil, alpha) end
     end
   end
+  local us, count = self._factory._meters_to_units, #units
+  local cal = PickupPose.resolve_calibration(desc.kind, desc.appearance_key)
+  if cal ~= nil and count == 1 and (app == nil or app == cal.mesh_id) then
+    local sc = cal.scale * us
+    self:_set_scale_only(1, units[1], sc, sc, sc)
+    self._anim_cal, self._anim_x, self._anim_z, self._anim_eid = cal, desc.x_m or 0, desc.y_m or 0, desc.entity_id
+    register_animated(self)
+    self:_apply_pickup_pose(self._factory._anim_time_s or 0)
+    return
+  end
+  unregister_animated(self)
+  self._anim_cal, self._last_anim_time = nil, nil
   spec = spec or DEFAULT_MESH_SPEC
-  local us, sz_t, count = self._factory._meters_to_units, spec.size, #units
+  local sz_t = spec.size
   local bx, by, bz = pos1(sz_t and sz_t.x), pos1(sz_t and sz_t.y), pos1(sz_t and sz_t.z)
   local is_seg = desc.shape == "trail" or desc.shape == "line"
   local hm = desc.height_m or (is_seg and 0.5 or 0)
@@ -556,6 +630,8 @@ function WorldRenderHandle:update(desc)
 end
 
 function WorldRenderHandle:destroy()
+  unregister_animated(self)
+  self._anim_cal, self._last_anim_time = nil, nil
   local rem = {}
   for i = 1, #self._units do
     local u = self._units[i]
@@ -565,28 +641,80 @@ function WorldRenderHandle:destroy()
     end
   end
   self._units = rem
-  if #rem == 0 then self._positions, self._scales, self._last_transforms = {}, {}, {} end
+  if #rem == 0 then self._positions, self._scales, self._last_transforms, self._pivot_to = {}, {}, {}, nil end
   return #rem == 0
 end
 
 ---@class ClientWorldRenderFactory
 ---@field _meters_to_units number
+---@field _anim_time_s number
+---@field _animated_handles ClientWorldRenderHandle[]
+---@field _cframe12_new function?
 ---@field create fun(self: ClientWorldRenderFactory, desc: table): ClientWorldRenderHandle?
+---@field advance_clock fun(self: ClientWorldRenderFactory, dt: number)
+---@field step_animations fun(self: ClientWorldRenderFactory, dt: number)
+
+local function advance_visual_clock(fac, dt)
+  if not is_finite(dt) or dt <= 0 then return end
+  fac._anim_time_s = (fac._anim_time_s or 0) + dt
+end
+
+local function step_visual_animations(fac, dt)
+  if is_finite(dt) and dt > 0 then
+    fac._anim_time_s = (fac._anim_time_s or 0) + dt
+  end
+  local t = fac._anim_time_s or 0
+  local list = fac._animated_handles
+  if list == nil then return end
+  for i = 1, #list do
+    local h = list[i]
+    if h ~= nil then pcall(h._apply_pickup_pose, h, t) end
+  end
+end
+
+local function compute_initial_scale(desc, us)
+  local cal = PickupPose.resolve_calibration(desc.kind, desc.appearance_key)
+  if cal ~= nil and (desc.mesh_id == nil or desc.mesh_id == cal.mesh_id) then
+    local sc = cal.scale * us
+    return sc, sc, sc
+  end
+  local specs = ArenaViewApi.Config.MESH_SPECS
+  local spec = (specs ~= nil and desc.mesh_id ~= nil) and specs[desc.mesh_id] or DEFAULT_MESH_SPEC
+  local sz_t = spec.size
+  local bx, by, bz = pos1(sz_t and sz_t.x), pos1(sz_t and sz_t.y), pos1(sz_t and sz_t.z)
+  if desc.shape == "trail" or desc.shape == "line" then
+    local wm = desc.width_m or desc.diameter_m or 0.45
+    return wm * us / bx, 0.35 * us / by, wm * us / bz
+  end
+  local sxm = desc.scale_x_m or desc.diameter_m or 1
+  local sym, szm = desc.scale_y_m or desc.diameter_m or sxm, desc.scale_z_m or desc.diameter_m or sxm
+  if spec.pivot == "bottom" then
+    local uni = math.max(sxm, sym, szm) * us / math.max(bx, by, bz)
+    return uni, uni, uni
+  end
+  local thick = (desc.shape == "ring" and sym >= sxm * 0.5) and (sxm * 0.18) or sym
+  return sxm * us / bx, thick * us / by, szm * us / bz
+end
 
 local function create_render_handle(fac, desc)
   local h = setmetatable({ _factory = fac, _units = {}, _positions = {}, _scales = {}, _last_transforms = {} },
     WorldRenderHandle)
   local count = desc.shape == "trail" and 5
     or (desc.shape == "line" and math.max(2, math.min(8, math.ceil(desc.length_m or 0))) or 1)
+  -- SE sdk 10.0.404 实测约束：CreateUnit 构造期传入 Scale=(1,1,1) 再同帧 SetRenderMeshWithDefaultSkin + 改 Scale
+  -- 会导致渲染侧停留在构造期 Scale；须在 CreateUnit 时直接写入目标初始 Scale。
+  local isx, isy, isz = compute_initial_scale(desc, fac._meters_to_units)
   for _ = 1, count do
-    local pos, scale = new_vec3(0, 0, 0), new_vec3(1, 1, 1)
+    local pos, scale = new_vec3(0, 0, 0), new_vec3(isx, isy, isz)
+    -- 禁用静态优化（eggy-se-perf）：客户端动态渲染实体需实时移动与旋转。
     local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
       Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = 1,
-      UseSkinList = false, CastShadow = false, Parent = fac._parent,
+      UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
     })
     if ok and u ~= nil then
       local idx = #h._units + 1
       h._units[idx], h._positions[idx], h._scales[idx], h._last_transforms[idx] = u, pos, scale, {}
+      if idx == 1 and type(u.PivotTo) == "function" then h._pivot_to = u.PivotTo end
     end
   end
   if #h._units == 0 or not pcall(h.update, h, desc) then
@@ -911,6 +1039,7 @@ end
 ---@field cleanups unknown[]
 ---@field sync_rev SpokeState
 ---@field arena_view ClientArenaView?
+---@field visual_factory ClientWorldRenderFactory?
 ---@field input ClientInput?
 ---@field local_account_id string?
 ---@field gm_remote ClientBootstrapRemoteEvent?
@@ -996,7 +1125,13 @@ local function advance(s, dt)
   end
   local sdt = valid_dt and math.max(0, dt) or 0
   if s.poll_mount ~= nil then s.poll_mount(sdt) end
+  if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.advance_clock) == "function" then
+    s.visual_factory:advance_clock(dt)
+  end
   if valid_dt and av ~= nil then av:advance(dt) end
+  if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.step_animations) == "function" then
+    s.visual_factory:step_animations(0)
+  end
   if valid_dt and inp ~= nil then inp:advance(dt) end
   if s.waiting_for_room then
     s.enter_retry_elapsed = s.enter_retry_elapsed + sdt
@@ -1089,7 +1224,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
         active_session = nil
       end
       release_all(s.cleanups)
-      s.tree, s.poll_mount, s.relayout_slots, s.consume = nil, nil, nil, nil
+      s.tree, s.poll_mount, s.relayout_slots, s.consume, s.visual_factory = nil, nil, nil, nil, nil
     end)
     active_session = s
     pcall(refresh_resolution, s)
@@ -1311,7 +1446,13 @@ function Bootstrap.create_visual_factory(options)
   end
   local o = type(options) == "table" and options or {}
   local m2u = (type(o.meters_to_units) == "number" and o.meters_to_units > 0) and o.meters_to_units or M2U
-  return { _parent = o.parent, _world = world, _meters_to_units = m2u, create = create_render_handle }
+  -- 启动一次性自验证：确认 12 参 CFrame.New 等价后启用零表分配快路径，否则平滑回退到 Position 写入。
+  local cf12_new = PickupPose.verify_cframe12_fastpath(CFrame) and CFrame.New or nil
+  return {
+    _parent = o.parent, _world = world, _meters_to_units = m2u,
+    _anim_time_s = 0, _animated_handles = {}, _cframe12_new = cf12_new,
+    create = create_render_handle, advance_clock = advance_visual_clock, step_animations = step_visual_animations,
+  }
 end
 
 local function attach_visual(s, opts, do_retain)
@@ -1327,6 +1468,7 @@ local function attach_visual(s, opts, do_retain)
   if type(fac) ~= "table" or type(fac.create) ~= "function" then return nil, "invalid_visual_factory" end
   local attached, aerr = s.arena_view:attach_factory(fac)
   if not attached then return nil, aerr end
+  s.visual_factory = fac
   if do_retain and not s.visual_attached then
     retain(s.cleanups, dispose_arena_view, s.arena_view)
     s.visual_attached = true

@@ -49,6 +49,65 @@ local function food_appearance(color, material_key)
   return app("sphere", BASE_DIAMETER_M, color, 1, nil, material_key, nil, 0)
 end
 
+local DEG_TO_RAD = math.pi / 180
+local SIN55, COS55 = math.sin(55 * DEG_TO_RAD), math.cos(55 * DEG_TO_RAD)
+local SUM55 = SIN55 + COS55
+
+-- 地面拾取物与放置态伪装地雷的统一悬空浮动与自转参数（2026-12 SE 实机原型定标）。
+local PICKUP_MOTION = {
+  YAW_SPEED_DEG_S = 90,
+  YAW_SPEED_RAD_S = 90 * DEG_TO_RAD,
+  BOB_PERIOD_S = 2.0,
+  BOB_OMEGA_RAD_S = math.pi,
+  BOB_AMPLITUDE_M = 0.10,
+  HOVER_CENTER_CLEARANCE_M = 0.24,
+  PHASE_GOLDEN_RATIO = 0.6180339887498949,
+  NORMALIZATION_MAX_DIM_RATIO = 1.35,
+  TIER_DIAMETERS_M = { food = 0.90, stat = 1.00, skill = 1.10 },
+}
+
+local function build_pickup_calibration(rows)
+  local cal = {}
+  local max_ratio = PICKUP_MOTION.NORMALIZATION_MAX_DIM_RATIO
+  local tiers = PICKUP_MOTION.TIER_DIAMETERS_M
+  for i = 1, #rows do
+    local r = rows[i]
+    local sx, sy, sz = r[4], r[5], r[6]
+    local target_d = tiers[r[3]]
+    local dxz = math.sqrt((sx * sx + sz * sz) * 0.5)
+    local h55 = (dxz * SIN55 + sy * COS55) / SUM55
+    local d55 = math.sqrt(dxz * h55)
+    local denom = math.max(d55, math.max(sx, sy, sz) / max_ratio)
+    local scale = target_d / denom
+    local pitch_rad, roll_rad = r[7] * DEG_TO_RAD, r[8] * DEG_TO_RAD
+    local cp, sp = math.cos(pitch_rad), math.sin(pitch_rad)
+    local cr, sr = math.cos(roll_rad), math.sin(roll_rad)
+    -- 倾斜后几何体心到底面的保守半高（Scale=1），运行期按 scale 线性联动保证波谷不穿地。
+    local half_y = math.abs(cp * sr) * (sx * 0.5) + math.abs(cp * cr) * (sy * 0.5) + math.abs(sp) * (sz * 0.5)
+    cal[r[1]] = {
+      mesh_id = "official://mesh/" .. r[2],
+      tier = r[3],
+      target_diameter_m = target_d,
+      raw_size = { x = sx, y = sy, z = sz },
+      scale = scale,
+      pitch_deg = r[7],
+      roll_deg = r[8],
+      cp = cp,
+      sp = sp,
+      cr = cr,
+      sr = sr,
+      pivot_x = r[9],
+      pivot_y = r[10],
+      pivot_z = r[11],
+      half_y = half_y,
+      animated = true,
+    }
+  end
+  -- 伪装地雷与 Food5 共享同一份只读校准条目，杜绝尺寸、高度或动效穿帮。
+  cal.DisguiseMine = cal.Food5
+  return cal
+end
+
 -- 仅表现层瞬态脉冲时长；权威飞行、持续、冷却与攻击间隔必须来自 Kernel.Config 或服务端事件。
 local VISUAL_PULSE_TICKS = assert(math.tointeger(0.2 * TICK_RATE))
 
@@ -140,6 +199,27 @@ local VisualConfig = {
     -- 此处 0.2 s 仅控制命中连线的表现留存，不形成独立权威时序。
     AutoTurretAttackTicks = VISUAL_PULSE_TICKS,
   },
+  PICKUP_MOTION = PICKUP_MOTION,
+  -- 2026-12-27 SE 实机 6 向射线全量标定：覆盖全部 17 种 Protocol.PICKUP_KINDS（DisguiseMine 共享 Food5 条目）。
+  -- 仅作用于地面 Pickup 与放置态 DisguiseMine，不改变 SnakeHead、已部署 AutoTurret 与头顶 HeldSkill。
+  PICKUP_CALIBRATION = build_pickup_calibration({
+    { "Food1", "55702", "food", 1.000, 1.000, 1.000, 0, 0, 0.0000, 0.5000, 0.0000 },
+    { "Food3", "58178", "food", 10.479, 3.481, 10.479, 20, 0, 0.0000, 1.7475, 0.0000 },
+    { "Food5", "58149", "food", 6.720, 3.489, 6.720, 0, 0, 0.0000, 1.7444, 0.0000 },
+    { "Food10", "58068", "food", 1.500, 1.540, 1.500, 0, 0, 0.0000, 0.7800, -0.1300 },
+    { "SpeedPickup", "59274", "stat", 3.013, 3.020, 3.013, 0, 0, 0.0000, 1.5000, 0.0000 },
+    { "SizePickup", "59274", "stat", 3.013, 3.020, 3.013, 0, 0, 0.0000, 1.5000, 0.0000 },
+    { "MagnetPickup", "59274", "stat", 3.013, 3.020, 3.013, 0, 0, 0.0000, 1.5000, 0.0000 },
+    { "InkBomb", "400808", "skill", 2.200, 1.907, 2.200, 10, 0, 0.0000, 0.9701, -0.1224 },
+    { "FireRing", "59269", "skill", 3.180, 1.000, 3.180, 28, 0, 0.0000, 0.5000, 0.0000 },
+    { "MudSwamp", "54402", "skill", 3.020, 2.880, 3.100, 0, 0, 0.0000, 0.0000, 0.0000 },
+    { "AutoTurret", "57287", "skill", 2.500, 3.117, 1.880, 0, 0, 0.0000, 1.6235, 0.0959 },
+    { "Scalpel", "58038", "skill", 1.500, 3.000, 2.000, 15, 0, 0.0000, 1.5000, 0.0000 },
+    { "GoldenBell", "50299", "skill", 1.942, 3.009, 1.942, 12, 0, 0.0000, 1.6596, -0.2210 },
+    { "Vacuum", "7000250", "skill", 3.136, 0.971, 0.933, 0, 28, -0.1678, 0.4855, 0.0000 },
+    { "SpeedBoots", "400807", "skill", 1.885, 1.404, 1.080, 12, 0, -0.0324, 0.6980, 0.0000 },
+    { "Giantize", "400895", "skill", 1.200, 1.800, 1.200, 12, 0, 0.0000, 0.9000, 0.0000 },
+  }),
 }
 
 ---@type any
