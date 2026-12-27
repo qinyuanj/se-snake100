@@ -100,7 +100,7 @@ function M.make(state)
     score = prod.score, heading = prod.heading,
     has_snake = initial_snake,
     mode = state.initial_pointer_mode or "SelectColor",
-    knob_dx = 0, knob_dy = 0, revive_remaining = 0, revive_total = state.revive_ticks or 2,
+    joy_vec_x = 0, joy_vec_y = 0, joy_len = 0, revive_remaining = 0, revive_total = state.revive_ticks or 2,
     color_index = 3, pointer_held = false,
   }
   if state.has_local_snake ~= false and state.initial_pointer_mode == "HUD" then
@@ -173,13 +173,20 @@ function M.make(state)
   make_node("color_3_button", 420, 380, 140, 56)
   make_node("color_1_button", 560, 380, 140, 56)
   make_node("hud_card_bg", 24, 780, 240, 280)
-  make_node("joystick_move", 50, 50, 180, 180)
-  local joy = node_by_name.joystick_move
-  make_node("joystick_move_knob", 90 - 0.32 * 180 / 2 + 0, 90 - 0.32 * 180 / 2, 0.36 * 180, 0.36 * 180, joy)
   make_node("revive_root", 0, 0, root_w, root_h)
   make_node("revive_modal_bg", 0, 0, root_w, root_h)
 
+  local core_gui_enabled = { [1] = prod_state.mode == "HUD" }
+  local last_synced_mode = prod_state.mode
+  local function sync_joystick_enabled()
+    if prod_state.mode ~= last_synced_mode then
+      last_synced_mode = prod_state.mode
+      core_gui_enabled[1] = prod_state.mode == "HUD"
+    end
+  end
+
   local function refresh_nodes()
+    sync_joystick_enabled()
     root_w = 1920
     root_h = math.floor(1920 * view_h / view_w + 0.5)
     ui_root.Size.x, ui_root.Size.y = root_w, root_h
@@ -194,17 +201,8 @@ function M.make(state)
       node_by_name[name].TouchEnabled = color_visible
     end
     node_by_name.hud_card_bg.Visible = hud_visible
-    node_by_name.joystick_move.Visible = hud_visible
-    node_by_name.joystick_move.TouchEnabled = hud_visible
     node_by_name.revive_root.Visible = revive_visible
     node_by_name.revive_modal_bg.Visible = revive_visible
-
-    local js = joy.Size.x
-    local knob_size = js * 0.36
-    node_by_name.joystick_move_knob.Size.x = knob_size
-    node_by_name.joystick_move_knob.Size.y = knob_size
-    node_by_name.joystick_move_knob.Position.x = js * 0.5 - knob_size * 0.5 + prod_state.knob_dx
-    node_by_name.joystick_move_knob.Position.y = js * 0.5 - knob_size * 0.5 + prod_state.knob_dy
   end
 
   ui_root.GetDescendants = function()
@@ -298,6 +296,27 @@ function M.make(state)
       return nil
     end,
   }
+  local starter_gui = {}
+  function starter_gui:GetCoreGuiEnabled(gui_type)
+    sync_joystick_enabled()
+    return core_gui_enabled[gui_type] == true
+  end
+  function starter_gui:SetCoreGuiEnabled(gui_type, enabled)
+    sync_joystick_enabled()
+    core_gui_enabled[gui_type] = enabled == true
+    if gui_type == 1 and enabled ~= true then
+      prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 0, 0, 0
+    end
+  end
+
+  local user_input_service = {}
+  function user_input_service:GetJoystickMoveVector()
+    return { x = prod_state.joy_vec_x, y = prod_state.joy_vec_y }
+  end
+  function user_input_service:GetJoystickMoveLength()
+    return prod_state.joy_len
+  end
+
   local game = {
     GetService = function(_, service_name)
       if service_name == "ReplicatedStorage" or service_name == "ReplicatedFirst" or service_name == "ServerStorage" then
@@ -305,6 +324,8 @@ function M.make(state)
       end
       if service_name == "CommodityService" then return commodity_service end
       if service_name == "GameViewService" then return game_view_service end
+      if service_name == "StarterGui" then return starter_gui end
+      if service_name == "UserInputService" then return user_input_service end
       if service_name == "CameraService" then
         camera_service.ViewportSize.x, camera_service.ViewportSize.y = view_w, view_h
         return camera_service
@@ -398,7 +419,7 @@ function M.make(state)
     elseif type(fields) == "table" and fields.action == "quick.kill" and not state.pointer_kill_noop then
       prod_state.has_snake = false
       prod_state.mode = "ReviveWaiting"
-      prod_state.knob_dx, prod_state.knob_dy = 0, 0
+      prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 0, 0, 0
       prod_state.revive_remaining = state.revive_ticks or 2
       prod_state.revive_total = prod_state.revive_remaining
     end
@@ -492,7 +513,10 @@ function M.make(state)
       require = sandbox_require(state, platform, bootstrap),
       game = game, RemoteEvent = remote_event,
       editor = { GetService = function(_, name) return game:GetService(name) end },
-      Enums = { GameViewRatio = { Ratio4X3 = "Ratio4X3", Free = "Free" } },
+      Enums = {
+        GameViewRatio = { Ratio4X3 = "Ratio4X3", Free = "Free" },
+        CoreGuiType = { Joystick = 1 },
+      },
       type = type, tostring = tostring, tonumber = tonumber, pcall = pcall,
       ipairs = ipairs, pairs = pairs, next = next, select = select,
       string = string, table = table, math = math,
@@ -553,8 +577,6 @@ function M.make(state)
       local allow_turn = not state.pointer_drag_no_turn and state.pointer_drag_no_turn_on ~= turn_index
       if first and last then
         local dx_s, dy_s = last.x - first.x, last.y - first.y
-        local sx_scale = view_w / 1280
-        local sy_scale = view_h / 720
         local ui_dx = dx_s * root_w / 1280
         local ui_dy = -dy_s * root_h / 720
         local mag = math.sqrt(ui_dx * ui_dx + ui_dy * ui_dy)
@@ -563,20 +585,27 @@ function M.make(state)
           if state.pointer_drag_wrong_sign then wx, wz = -wx, -wz end
           prod_state.heading = math.atan(wz, wx)
         end
-        local half = joy.Size.x * 0.18
-        local lim = joy.Size.x * 0.5 - half
-        prod_state.knob_dx = clamp(ui_dx * sx_scale / math.max(1, sx_scale), -lim, lim)
-        prod_state.knob_dy = clamp(ui_dy * sy_scale / math.max(1, sy_scale), -lim, lim)
+        if mag > 1e-6 then
+          prod_state.joy_vec_x = ui_dx / mag
+          prod_state.joy_vec_y = ui_dy / mag
+          prod_state.joy_len = clamp(mag, 0, 120)
+        else
+          prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 0, 0, 0
+        end
       end
       prod_state.pointer_held = no_release
-      if not no_release then prod_state.knob_dx, prod_state.knob_dy = 0, 0 end
+      if not no_release then
+        prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 0, 0, 0
+      end
       return 0, dkjson.encode({ ok = true, released = not no_release }), ""
     elseif action == "release" then
       calls.pointer_events[#calls.pointer_events + 1] = { action = action, argv = argv }
       if state.pointer_release_fail then return 1, dkjson.encode({ ok = false, error = "release failed" }), "" end
-      prod_state.knob_dx, prod_state.knob_dy = 0, 0
+      prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 0, 0, 0
       prod_state.pointer_held = false
-      if state.pointer_release_sticky then prod_state.knob_dx = joy.Size.x * 0.3 end
+      if state.pointer_release_sticky then
+        prod_state.joy_vec_x, prod_state.joy_vec_y, prod_state.joy_len = 1, 0, 60
+      end
       return 0, dkjson.encode({ ok = true }), ""
     end
     return 1, dkjson.encode({ ok = false, error = "unknown action " .. tostring(action) }), ""

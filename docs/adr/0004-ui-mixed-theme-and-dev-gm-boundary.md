@@ -18,9 +18,9 @@ status: accepted
 ## 多画幅布局：单一真源与双轴缩放
 
 - **`client/arena_panels/ui_layout.lua` 是全部客户端几何的唯一真源**（Batch 3 已将原 `layout_util.lua` 并入 `ui_layout.lua` 经 `Layout.Util` / `api.LayoutUtil` 导出）：任何面板都不得自行推导游标、卡高或按钮间距。
-- **双轴缩放**：缩放系数取 `min(屏高/1080, 屏宽/1728)` 并钳制在 `[0.55, 1.35]`；战斗区控件（摇杆、技能键、榜单开关）额外按 `min(屏高/1080, 屏宽/1920, 1)` 缩放，保证在 21:9 与超宽屏上不被横向拉伸。
+- **双轴缩放**：缩放系数取 `min(屏高/1080, 屏宽/1728)` 并钳制在 `[0.55, 1.35]`；战斗区控件（技能键、榜单开关及左下摇杆避让区 `frame.joystick`）额外按 `min(屏高/1080, 屏宽/1920, 1)` 缩放，保证在 21:9 与超宽屏上不被横向拉伸。
 - **安全区**：界面必须避让屏幕顶部左右两处 CoreGui 原生控件包络与底部边距；模态区统一使用 `modal_top` 与 `modal_avail_height` 作为可用安全带。
-- **GM 抽屉锚点**：锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐；竖屏下钳制宽度并避让右侧榜单/技能卡与左下摇杆独占热区。
+- **GM 抽屉锚点**：锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐；竖屏下钳制宽度并避让右侧榜单/技能卡与左下摇杆独占热区（`client/arena_panels/ui_layout.lua` 保留 `frame.joystick` 作为 GM 抽屉避让区）。
 - **榜单行数按可用高度反算**：行高有可读下限，满数据时装不下的低位名次不显示（面板只渲染可见的前 N 行），底板与平台卡不得越出模态安全区；可见行数随画幅变化，重排后必须重新投影一次可见性。
 
 ## 引擎坐标换算约定
@@ -46,7 +46,12 @@ status: accepted
 - **按钮禁用态表现为 `TouchEnabled=false` + 染色**：色块按钮没有 `EUIButton.Disabled` 字段，任何断言都必须读 `TouchEnabled` 与颜色，不得依赖 `Disabled`。
 - **按下反馈用 `OnTouchBegan` / `OnTouchEnded` 切染色**：`EUIImage` 没有 `OnPressed`/`OnReleased`，只有 `EUISlider` 才有。
 - **`EUIJoystick` 当前版本不可用于本玩法**：2026-12-22 复核发现，即使 `Enabled`、`TouchEnabled`、`Visible` 同时成立并提高 `LocalZOrder`，`EUIJoystick` 仍不显示、不接收触摸；此前“补齐 `TouchEnabled` 后可用”的结论仅适用于早期试玩版本，已被当前版本推翻。
-- **摇杆改为 `EUIImage` 触摸盘 + `OnTouchBegan/Moved/Ended`**：底圆必须是 `EUIImage` 且 `TouchEnabled`、`SwallowTouchEnabled` 同时成立；子圆点用 `EUIImage` 承载视觉反馈。底盘层级高于画布/HUD、低于模态遮罩。`EUITouchInfo` 使用根节点左下原点：`BeganPosition` 在 began 事件可靠，`MovedPosition` 在 began 瞬间可能是旧值；方向计算必须以 began 记录的锚点为基准，并按当前相机 `CFrame.RightVector` 与 `CFrame.LookVector` 的水平投影换算世界方向（屏幕右 = `RightVector` 水平投影，屏幕上 = `LookVector` 水平投影；触摸 `+y` 为物理向上）。2026-12-22 实机测得默认相机 `RightVector=(-1,0,0)`、`LookVector=(0,-0.819,-0.574)`，且 `WorldToViewportPoint` 证实 `+X` 落在屏幕左、`-Z` 落在屏幕上，因此默认/无相机回退为右拖映射世界 `-X`、上拖映射世界 `-Z`，不能硬编码右拖世界 `+X`。松手发送 `(0,0)`；服务端对同一 tick 内先非零后零的方向指令，须保留本拍一次转向并在移动后清除方向输入，防止 33 ms 内快拨被同拍归零抵消（转向仍受 `360°/s` 上限约束）。
+- **移动摇杆采用蛋仔原生摇杆（2026-12-27 实机修订，`editor-cli 0.23.4 / sdk 10.0.404`，试玩会话 `2c4d77d`）**：已移除此前的自定义 `EUIImage` 触摸盘摇杆（`joystick_move` / `joystick_move_knob`），改为启用蛋仔原生摇杆（`StarterGui:SetCoreGuiEnabled(Enums.CoreGuiType.Joystick, enabled)`）并订阅 `UserInputService.JoystickStart / JoystickMove / JoystickEnd`。
+  - **事件实测语义**：`JoystickMove(x, y, length)` 派发屏幕空间单位向量 `(x, y)`（右为 `+x`、上为 `+y`）与像素偏移 `length`（按下首帧可能派发 `(0, 0, 0)`，须待越过死区后再激活）；`JoystickEnd` 在松手时触发，在 `SetCoreGuiEnabled(Joystick, false)` 关闭原生摇杆时同样触发。
+  - **相机基底映射与快拨保护**：世界方向仍按当前相机 `CFrame.RightVector` 与 `CFrame.LookVector` 的水平投影换算（屏幕右 = `RightVector` 水平投影，屏幕上 = `LookVector` 水平投影）。2026-12-22 实机测得默认相机 `RightVector=(-1,0,0)`、`LookVector=(0,-0.819,-0.574)`，且 `WorldToViewportPoint` 证实 `+X` 落在屏幕左、`-Z` 落在屏幕上，因此默认/无相机回退为右拖映射世界 `-X`、上拖映射世界 `-Z`，不能硬编码右拖世界 `+X`。松手（`JoystickEnd`）发送 `(0,0)`；服务端对同一 tick 内先非零后零的方向指令，须保留本拍一次转向并在移动后清除方向输入，防止 33 ms 内快拨被同拍归零抵消（转向仍受 `360°/s` 上限约束）。
+  - **五模式动态门控**：`CoreGuiType.Joystick` 仅在 `HUD` 模式下启用，在 `SelectColor`、`ReviveWaiting`、`Leaderboard`、`DevGM` 模式及 `dispose()` 时一律禁用；其余六个原生动作 CoreGui 按钮（`JumpButton`、`RollButton`、`RushButton`、`LiftButton`、`BattleButton`、`ResetButton`）保持永久禁用。
+  - **服务端自动隐藏原生蛋仔角色**：`server/gate/host.lua` 对已存在的 `player.Character` 与 `player.CharacterAdded` 回调均执行 `Character.Visible = false`，实测可自动同步隐藏各端 `EggyUnit` 外观与阴影且不影响客户端原生摇杆输入，同时不访问在 SE 运行期会抛错的 `EnableController`。
+  - **布局避让区保留**：不再创建自定义摇杆 EUI 节点，但 `client/arena_panels/ui_layout.lua` 仍保留 `frame.joystick` 作为左下角独占区供 GM 抽屉避让计算使用。
 - **RenderUnit 皮肤与四槽 `ModelColor` 实测约束（2026-12-22 对照实验修订）**：`ModelColor1~4` 是 4 个独立材质槽的颜色（`FColor3`），不是同一颜色的四个分量。`SetRenderMeshWithDefaultSkin(mesh)` 会同时设置 `SkinId` 与四槽默认颜色：例如 `59274_0` 默认槽 1 为 `(247,161,161)`（粉球来源），而食物模型四槽各不相同（`Food10` 奶油蛋糕靠四槽配色呈现草莓与奶油）。创建后**只写 `ModelColor1`** 会立即更新原生渲染，`ModelAlpha` 原地写入同样立即生效；但写入 `ModelColor2~4` 会触发原生皮肤默认色重载，把槽 1 重置回默认色，导致“读 `ModelColor1` 已是目标色、画面仍是粉球”。因此：
   - 统一通过 `SetRenderMeshWithDefaultSkin` 装载 mesh（`UseSkinList=false`），不走 `SetSlotModelColor`；需要自定义单色的对象（蛇头/蛇身、属性球、预警圈/泥坑/斩击/火环几何、护盾、被同色染色的炮台）只原地写 `ModelColor1`。
   - 需要保留官方自然多槽配色的食物与技能模型（`Food1/3/5/10`、墨汁炸弹、削笔刀、金钟、扫把、加速鞋、沙漏等）在装载默认皮肤后不改 `ModelColor1`；只有从自定义槽 1 染色切回自然外观时才把槽 1 恢复为 `MESH_SPECS[mesh].tint1`。

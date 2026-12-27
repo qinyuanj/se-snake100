@@ -107,14 +107,36 @@ describe("真实桌面指针抽检参数与纯函数映射", function()
     assert.is_true(pointer.judge_revive_drag(rv, held, 1, 0, basis, { before_heading = 0.2 }))
     held.knob_dx = 0
     assert.is_false(pointer.judge_revive_drag(rv, held, 1, 0, basis, { before_heading = 0.2 }))
+
+    local native_held = {
+      mode = "HUD", joystick = { visible = true, w = 194 },
+      joystick_vec = { x = 1, y = 0 }, joystick_len = 48, heading_rad = math.pi - 0.05,
+    }
+    assert.is_true(pointer.judge_revive_drag(rv, native_held, 1, 0, basis, { before_heading = 0.2 }))
+    native_held.joystick_vec = { x = 0, y = 0 }
+    native_held.joystick_len = 0
+    assert.is_false(pointer.judge_revive_drag(rv, native_held, 1, 0, basis, { before_heading = 0.2 }))
   end)
 
-  it("松手归零要求圆点回中且连续两次朝向采样稳定", function()
+  it("松手归零要求圆点或原生摇杆向量/长度回中且连续两次朝向采样稳定", function()
     local a = { knob_dx = 1, knob_dy = -1, joystick_size = 180, heading_rad = 0.5 }
     local b = { knob_dx = -1, knob_dy = 0.5, joystick_size = 180, heading_rad = 0.51 }
     assert.is_true(pointer.check_release_centering(a, b))
     assert.is_false(pointer.check_release_centering(a, { knob_dx = 25, knob_dy = 0, joystick_size = 180, heading_rad = 0.5 }))
     assert.is_false(pointer.check_release_centering(a, { knob_dx = 0, knob_dy = 0, joystick_size = 180, heading_rad = 0.7 }))
+
+    assert.is_true(pointer.check_release_centering(
+      { joystick_vec = { x = 0, y = 0 }, joystick_len = 0, heading_rad = 0.5 },
+      { joystick_vec = { x = 0, y = 0 }, joystick_len = 0, heading_rad = 0.51 }
+    ))
+    assert.is_false(pointer.check_release_centering(
+      { joystick_vec = { x = 0, y = 0 }, joystick_len = 0, heading_rad = 0.5 },
+      { joystick_vec = { x = 0, y = 0 }, joystick_len = 30, heading_rad = 0.5 }
+    ))
+    assert.is_false(pointer.check_release_centering(
+      { joystick_vec = { x = 0, y = 0 }, joystick_len = 0, heading_rad = 0.5 },
+      { joystick_vec = { x = 0.8, y = 0 }, joystick_len = 0, heading_rad = 0.5 }
+    ))
   end)
 
   it("环境判定纯函数区分无窗口、跨桌面、虚拟屏无表面、最小化与零视口", function()
@@ -306,7 +328,7 @@ describe("真实桌面指针抽检编排", function()
     assert.is_true(first_click.points[1].x > 100 and first_click.points[1].y > 60)
   end)
 
-  it("C1：POINTER_STATE_CODE 暴露倒计时剩余 tick 且不再依赖免费复活按钮", function()
+  it("C1：POINTER_STATE_CODE 暴露倒计时剩余 tick、读取原生摇杆状态且不再依赖旧节点", function()
     local path = lfs.currentdir() .. "/tools/playtest_pointer.lua"
     local f = assert(io.open(path, "rb"))
     local body = f:read("a")
@@ -314,6 +336,11 @@ describe("真实桌面指针抽检编排", function()
     assert.is_truthy(body:find("revive_remaining", 1, true))
     assert.is_nil(body:find("revive_mode_free_button", 1, true))
     assert.is_nil(body:find("revive_available_free", 1, true))
+    assert.is_truthy(body:find("StarterGui", 1, true))
+    assert.is_truthy(body:find("CoreGuiType", 1, true))
+    assert.is_truthy(body:find("GetJoystickMoveVector", 1, true))
+    assert.is_truthy(body:find("GetJoystickMoveLength", 1, true))
+    assert.is_nil(body:find("joystick_move", 1, true))
   end)
 
   it("pointer_input.ps1 具备 Win32 SendInput 真实指针与窗口/视口枚举实现且无 CRLF/BOM", function()

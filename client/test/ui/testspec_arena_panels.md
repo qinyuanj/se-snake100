@@ -39,7 +39,7 @@
 | `stat_magnet_caption` / `stat_magnet_value` | EUITextLabel | `hud_card_bg` | 吸收行 |
 | `skill_caption` / `skill_name` / `skill_icon` / `skill_slot_bg` | EUITextLabel / EUIImage | `hud_skill_bg` | 头顶技能卡 |
 | `status_<id>_icon` / `status_<id>_name` / `status_<id>_time` | EUIImage / EUITextLabel | `hud_status_bg` | 六行增益减益 |
-| `joystick_move` | EUIJoystick | 无 | 左下摇杆 |
+| （蛋仔原生摇杆） | CoreGuiType.Joystick | 宿主原生 | 移动由蛋仔原生摇杆（`CoreGuiType.Joystick` + `UserInputService.JoystickStart/Move/End`）控制，无自定义 `joystick_move` EUI 节点；仅 HUD 态启用 |
 | `btn_cast_skill` | EUIImage + 子 EUITextLabel | 无 | 右下技能键 |
 | `btn_toggle_leaderboard` | EUIImage + 子 EUITextLabel | 无 | 右上榜单开关 |
 

@@ -34,7 +34,7 @@ local function u2(p, dx, dz)
   local l = x and z and math.sqrt(x * x + z * z) or 0
   return l > 1e-6 and x / l or dx, l > 1e-6 and z / l or dz
 end
-local u, c, wd = sv('UserInputService'), sv('CameraService'), sv('World')
+local u, c, wd, sg = sv('UserInputService'), sv('CameraService'), sv('World'), sv('StarterGui')
 local cam = wd and wd.CurrentCamera
 local function u2s(o)
   return u and sf(function() return u:ConvertUIToScreenPosition(o:GetWorldPosition()) end)
@@ -65,14 +65,22 @@ local s
 for _, it in ipairs(type(v.snakes) == 'table' and v.snakes or {}) do
   if v.local_entity_id ~= nil and it.entity_id == v.local_entity_id then s = it end
 end
-local joy, kn = gm(bn.joystick_move or bn.joystick_move_button), gm(bn.joystick_move_knob)
+local jtype = Enums and Enums.CoreGuiType and Enums.CoreGuiType.Joystick
+local joy_vis = sg and jtype and sf(function() return sg:GetCoreGuiEnabled(jtype) end) == true
+local mv = u and sf(function() return u:GetJoystickMoveVector() end)
+local ml = u and sf(function() return u:GetJoystickMoveLength() end)
+local mvx, mvy = xy(mv)
+local mlen = tn(ml) or 0
+local jw = math.max(160, math.floor(math.min(rw, rh) * 0.18 + 0.5))
+local joy = { cx = rw * 0.156, cy = rh * 0.182, w = jw, visible = joy_vis == true }
 local lp, cf = v.local_player, cam and cam.CFrame
 local rx, rz = u2(pr(cf, 'RightVector'), -1, 0)
 local lx, lz = u2(pr(cf, 'LookVector'), 0, -1)
 local mode = v.mode or (s and 'HUD' or (lp and lp.revive and 'ReviveWaiting' or 'SelectColor'))
 return { root_w = rw, root_h = rh, vp_w = vw, vp_h = vh, mode = tostring(mode), has_snake = s ~= nil,
-  heading_rad = s and tn(s.heading_rad), joystick = joy, color_button = gm(bn.color_3_button),
-  knob_dx = kn and joy and (kn.cx - joy.cx) or 0, knob_dy = kn and joy and (kn.cy - joy.cy) or 0,
+  heading_rad = s and tn(s.heading_rad), joystick = joy, joystick_vec = { x = mvx, y = mvy },
+  joystick_len = mlen, color_button = gm(bn.color_3_button),
+  knob_dx = mvx * (jw * 0.5), knob_dy = mvy * (jw * 0.5),
   revive_remaining = lp and lp.revive and lp.revive.remaining_ticks,
   camera_basis = { right_x = rx, right_z = rz, look_x = lx, look_z = lz } }
 ]]
@@ -91,10 +99,41 @@ local function ok_node(n)
   return tbl(n) and n.exists ~= false and n.visible and is_fin(ton(n.cx)) and is_fin(ton(n.cy))
 end
 
+local function joy_vec_len(s)
+  local v = tbl(s.joystick_vec)
+  local l = ton(s.joystick_len)
+  if v == nil and l == nil then return nil, nil, nil, false end
+  return v and ton(v.x) or 0, v and ton(v.y) or 0, l, v ~= nil
+end
+
 local function knob_xy(s)
   local j = tbl(s.joystick)
-  return ton(s.knob_dx or s.knob_offset_x), ton(s.knob_dy or s.knob_offset_y),
-    num(s.joystick_size, j and num(j.w, 120) or 120)
+  local sz = num(s.joystick_size, j and num(j.w, 120) or 120)
+  local kx, ky = ton(s.knob_dx or s.knob_offset_x), ton(s.knob_dy or s.knob_offset_y)
+  if kx ~= nil and ky ~= nil then return kx, ky, sz end
+  local vx, vy, _, has_vec = joy_vec_len(s)
+  if has_vec then return vx * (sz * 0.5), vy * (sz * 0.5), sz end
+  return nil, nil, sz
+end
+
+local function is_released_sample(s, tol, vec_tol)
+  local vx, vy, len, has_vec = joy_vec_len(s)
+  local kx, ky = ton(s.knob_dx or s.knob_offset_x), ton(s.knob_dy or s.knob_offset_y)
+  local has_any = false
+  if len ~= nil then
+    has_any = true
+    if abs(len) > tol then return false, "未回中" end
+  end
+  if has_vec then
+    has_any = true
+    if hypot(vx, vy) > vec_tol then return false, "未回中" end
+  end
+  if kx ~= nil and ky ~= nil then
+    has_any = true
+    if hypot(kx, ky) > tol then return false, "未回中" end
+  end
+  if not has_any then return false, "缺圆点" end
+  return true
 end
 
 -- 几何与判定纯函数（17 项公开导出）。
@@ -186,11 +225,13 @@ end
 function M.check_release_centering(a, b, o)
   if not tbl(a) or not tbl(b) then return false, "缺采样" end
   o = o or {}
-  local ax, ay, sz = knob_xy(a)
-  local bx, by = knob_xy(b)
-  if not (ax and ay and bx and by) then return false, "缺圆点" end
+  local _, _, sz = knob_xy(a)
   local tol = num(o.knob_tolerance_ui, max(2, (sz > 0 and sz or num(o.joystick_size, 120)) * 0.04))
-  if hypot(ax, ay) > tol or hypot(bx, by) > tol then return false, "未回中" end
+  local vec_tol = num(o.vec_tolerance, 0.05)
+  local ok_a, err_a = is_released_sample(a, tol, vec_tol)
+  if not ok_a then return false, err_a end
+  local ok_b, err_b = is_released_sample(b, tol, vec_tol)
+  if not ok_b then return false, err_b end
   local ha, hb = ton(a.heading_rad), ton(b.heading_rad)
   if not (ha and hb) then return false, "缺朝向" end
   if abs(M.signed_angle_diff(ha, hb)) > num(o.heading_still_rad, 0.04) then return false, "未稳" end
@@ -207,7 +248,12 @@ function M.judge_revive_drag(rv, held, dx, dy, basis, o)
   if not (j and j.visible) then return false, { reason = "未显示" } end
   local kx, ky, sz = knob_xy(held)
   local off = kx and ky and hypot(kx, ky) or 0
-  if off < num(o.min_knob_offset_ui, max(2, sz * 0.03)) then return false, { reason = "未响应" } end
+  local vx, vy, len, has_vec = joy_vec_len(held)
+  local vec_mag = has_vec and hypot(vx, vy) or 0
+  local active = (len ~= nil and len > 0)
+    or vec_mag >= num(o.min_vec_mag, 0.05)
+    or off >= num(o.min_knob_offset_ui, max(2, sz * 0.03))
+  if not active then return false, { reason = "未响应" } end
   return M.evaluate_drag_turn(ton(o.before_heading) or ton(held.heading_before_rad),
     ton(held.heading_rad), dx, dy, basis, o)
 end
