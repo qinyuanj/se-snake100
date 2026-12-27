@@ -166,9 +166,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     cur.local_player.revive.remaining_ticks = 27
     upd({ { "revive_countdown_value", 1 } })
     assert.are.equal("0.9s", cd.Text)
-    item.level, item.price_gold_beans = 2, 42
+    item.level, item.price_gold_beans = 2, 42.0
     upd({ { "revive_shop_SPEED_level", 1 }, { "revive_shop_SPEED_price", 1 } })
-    assert.is_true(g("shop_SPEED_level").Text == "2/30" and g("shop_SPEED_price").Text == "42 金豆")
+    assert.is_true(g("shop_SPEED_level").Text == "2/30" and g("shop_SPEED_price").Text == "42")
     item.unavailable = true
     upd(btn_d)
     assert_btn(btn, false, C.BTN_BLUE, "未上架", "不可用")
@@ -279,11 +279,11 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       { "countdown_effect", "倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化" },
       { "mode_paradise_coin_effect", "立即复活，重置本局成长属性，仅保留商城永久强化" },
       { "mode_keep_revive_effect", "跳过倒计时立即复活，保留阵亡前全部状态" },
-      { "mode_paradise_coin_status", "不可用" }, { "mode_keep_revive_status", "可复活" },
-      { "mode_paradise_coin_price", "100 乐园币" }, { "mode_keep_revive_price", "5 金豆" },
-      { "shop_SNAKE_BODY_name", "永久蛇身" }, { "shop_SNAKE_BODY_price", "5 金豆" },
+      { "mode_paradise_coin_status", "不可用" }, { "mode_keep_revive_status", "" },
+      { "mode_paradise_coin_price", "100" }, { "mode_keep_revive_price", "5" },
+      { "shop_SNAKE_BODY_name", "永久蛇身" }, { "shop_SNAKE_BODY_price", "5" },
       { "shop_SNAKE_BODY_level", "99/99" }, { "shop_SNAKE_BODY_status", "出生蛇身 +1 节" },
-      { "shop_SPEED_level", "2/30" }, { "shop_SPEED_price", "15 金豆" }, { "shop_SPEED_status", "出生速度 +10%" },
+      { "shop_SPEED_level", "2/30" }, { "shop_SPEED_price", "15" }, { "shop_SPEED_status", "出生速度 +10%" },
     }) do assert.are.equal(pair[2], g(pair[1]).Text, pair[1]) end
     for _, b in ipairs({
       { coin_btn, false, C.BTN_GOLD, "乐园币", "乐园币复活" }, { keep_btn, true, C.BTN_GOLD, "保级", "保级复活" },
@@ -351,18 +351,23 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
         MAGNET = { 1, 30, 20, true }, REVIVE_TIME_CARD = { 2, 12, 5 },
       }),
     }))
-    assert.is_true(cd:is_effectively_visible() and cd.Text == "0.0s" and g("mode_paradise_coin_price").Text == "100 乐园币"
-      and g("mode_paradise_coin_status").Text == "可复活" and g("mode_keep_revive_status").Text == "不可用")
+    assert.is_true(cd:is_effectively_visible() and cd.Text == "0.0s" and g("mode_paradise_coin_price").Text == "100"
+      and g("mode_paradise_coin_status").Text == "" and g("mode_keep_revive_status").Text == "不可用")
     assert_btn(coin_btn, true, C.BTN_GOLD, "乐园币", "乐园币复活")
     assert_btn(keep_btn, false, C.BTN_GOLD, "保级")
     for i, s in ipairs({
-      { "SNAKE_BODY", "永久蛇身", "5 金豆", "99/99", "出生蛇身 +1 节", "已满级", true },
-      { "SIZE", "永久变大", "10 金豆", "30/30", "体型间距 +10%", "已满级", true },
-      { "SPEED", "永久加速", "15 金豆", "3/30", "出生速度 +10%", "购买", false },
-      { "MAGNET", "永久吸力", "20 金豆", "1/30", "吸收半径 +0.5m", "不可用", true },
-      { "REVIVE_TIME_CARD", "减时卡", "5 金豆", "2/12", "复活等待 -5s", "购买", false },
+      { "SNAKE_BODY", "永久蛇身", "5", "99/99", "出生蛇身 +1 节", "已满级", true },
+      { "SIZE", "永久变大", "10", "30/30", "体型间距 +10%", "已满级", true },
+      { "SPEED", "永久加速", "15", "3/30", "出生速度 +10%", "购买", false },
+      { "MAGNET", "永久吸力", "20", "1/30", "吸收半径 +0.5m", "不可用", true },
+      { "REVIVE_TIME_CARD", "减时卡", "5", "2/12", "复活等待 -5s", "购买", false },
     }) do
       local k = "shop_" .. s[1]
+      local icon = g(k .. "_price_icon")
+      assert.is_true(icon ~= nil and icon.Image == Tokens.ASSET.ICON_GOLD_BEAN, k)
+      assert.are.same({ w = 156, h = 156, icon = true }, Tokens.ASSET_META[icon.Image])
+      assert_rgba(icon.Color, Tokens.COLOR.TINT_WHITE, k)
+      assert.is_true(icon.parent == g("shop_card") and icon:is_effectively_visible() and not icon.TouchEnabled, k)
       assert.is_true(ready.shop[i].id == s[1] and g(k .. "_name").Text == s[2]
         and g(k .. "_price").Text == s[3] and g(k .. "_level").Text == s[4] and g(k .. "_status").Text == s[5])
       assert_btn(g(k .. "_button"), not s[7], C.BTN_BLUE, s[2], s[6])
@@ -371,6 +376,26 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.has_error(function() ready.remaining_ticks = 1 end)
     assert.has_error(function() ready.shop_by_id.SPEED.enabled = false end)
     assert.are.equal(init_cnt, f.create_count)
+  end)
+
+  it("两张付费复活卡以原色货币图标和配置金额展示价格", function()
+    local _, _, g = open_panel(make_snap({
+      rev = { 180, { MODES.FREE, MODES.PARADISE_COIN, MODES.KEEP_REVIVE } },
+    }))
+    for _, expected in ipairs({
+      { mode = MODES.PARADISE_COIN, image = "official://image/15056", amount = "100" },
+      { mode = MODES.KEEP_REVIVE, image = "official://image/15055", amount = "5" },
+    }) do
+      local prefix = "mode_" .. expected.mode
+      local icon = assert(g(prefix .. "_price_icon"), prefix)
+      assert.are.equal(expected.image, icon.Image, prefix)
+      assert.is_not_nil(Tokens.ASSET_META[icon.Image], prefix)
+      assert.are.same({ w = 156, h = 156, icon = true }, Tokens.ASSET_META[expected.image])
+      assert_rgba(icon.Color, Tokens.COLOR.TINT_WHITE, prefix)
+      assert.is_true(icon.parent == g(prefix .. "_card"))
+      assert.is_true(icon:is_effectively_visible() and not icon.TouchEnabled)
+      assert.are.equal(expected.amount, g(prefix .. "_price").Text)
+    end
   end)
 
   it("异步回执状态机：乐园币/失败反馈/超时旧单/乱序双确认/迟到复活/旧世代减时卡/pending 互锁", function()
@@ -478,7 +503,11 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     }))
     local kb, cb = g("mode_keep_revive_button"), g("mode_paradise_coin_button")
     for _, b in ipairs({ { kb, true }, { cb, true } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "初态") end
+    assert.are.equal("", g("mode_keep_revive_status").Text)
+    assert.are.equal("", g("mode_paradise_coin_status").Text)
     begin_ok(p, false, MODES.KEEP_REVIVE, "keep-lock-1")
+    assert.are.equal("待确认", g("mode_keep_revive_status").Text)
+    assert.are.equal("", g("mode_paradise_coin_status").Text)
     for _, b in ipairs({ { kb, false }, { cb, false } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "锁态") end
     assert.is_false(cb:simulate_click())
     begin_ok(p, false, MODES.PARADISE_COIN, "coin-lock-2", false)
@@ -518,7 +547,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
         local card_rects, texts = {}, {}
         for _, key in ipairs(CARD_KEYS) do chk_rect(g(key), sh, bg_r, card_rects, true) end
         local sr, cdr, cr, kr = card_rects[4], card_rects[1], card_rects[2], card_rects[3]
-        assert.is_true(sr.y + sr.h < cdr.y and cdr.y + cdr.h < cr.y and cr.y == kr.y and cr.x + cr.w < kr.x
+        local title_r = g("shop_title"):world_rect()
+        assert.is_true(cdr.y + cdr.h < title_r.y and title_r.y + title_r.h < sr.y
+          and sr.y + sr.h < cr.y and cr.y == kr.y and cr.x + cr.w < kr.x and cr.y + cr.h < fb_r.y
           and g("shop_SIZE_name"):world_rect().y < g("shop_SPEED_name"):world_rect().y
           and g("shop_SPEED_name"):world_rect().y < g("shop_MAGNET_name"):world_rect().y)
         local tf, bf, btf, cf = sp[4], sp[5], sp[6], sp[7]
@@ -527,14 +558,19 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           and g("mode_keep_revive_effect").FontSize == cf and g("shop_SNAKE_BODY_name").FontSize == bf
           and g("shop_SNAKE_BODY_button")._label.FontSize == btf and tf >= 12 and bf >= 12 and btf >= 12 and cf >= 12)
         for _, nd in ipairs(f.order) do
-          if nd.kind == "EUITextLabel" then
+          if nd.kind == "EUITextLabel" or nd.name:match("_price_icon$") then
             local r = chk_rect(nd, sh, bg_r, texts)
             assert.is_true(r.x >= 0 and r.y >= 0 and r.x + r.w <= sw and r.y + r.h <= sh
-              and nd.FontSize >= 12 and not nd.TouchEnabled, nd.name)
+              and not nd.TouchEnabled, nd.name)
+            if nd.kind == "EUITextLabel" then
+              assert.is_true(nd.FontSize >= 12, nd.name)
+            else
+              assert.are.equal(r.w, r.h, nd.name)
+            end
             assert_in(r, nd.parent:world_rect(), nd.name)
           end
         end
-        assert.is_true(#texts >= 40)
+        assert.is_true(#texts >= 47)
         measured[sw] = { bg_w = bg_r.w, tf = tf, btf = btf }
       end
     end

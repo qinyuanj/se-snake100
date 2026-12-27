@@ -196,7 +196,6 @@ local function wh(w, h) return { width = ton(w), height = ton(h) } end
 local function pos_wh(t) return tbl(t) and t.width and t.height and t.width > 0 and t.height > 0 end
 local function near(a, b, tol) return a and b and math.abs(a - b) <= tol end
 local function near_wh(a, b, tol) return near(a.width, b.width, tol) and near(a.height, b.height, tol) end
-local function ratio_4x3(t) return t.height and t.height > 0 and near(t.width / t.height, 4 / 3, 0.02) end
 
 local function valid_stamp(s)
   if not is_s(s) then return false end
@@ -624,20 +623,43 @@ end
 
 -- 多画幅矩阵编排与 PNG 尺寸校验（A3）。
 local function check_a3(d, r, vp, shots)
-  local first
+  local details = {}
+  r.screenshot_details = details
   for _, s in ipairs(shots or {}) do
     local b = d.read_file and d.read_file(s.path)
     local png = is_s(b) and #b >= 24 and b:sub(2, 4) == "PNG"
-    first = png and wh(string.unpack(">I4I4", b, 17)) or (ton(s.width) and ton(s.height) and wh(s.width, s.height))
-    if first then break end
+    local dims = png and wh(string.unpack(">I4I4", b, 17)) or {}
+    dims.path = s.path
+    details[#details + 1] = dims
   end
-  if not first then return false, "缺 PNG 尺寸" end
-  r.screenshot_size = first
-  local dev, cam = r.device_resolution or {}, r.camera_viewport_size or {}
-  local vp_ok = vp.ratio == "Free" and near_wh(dev, vp, 1) and near_wh(cam, vp, 2)
-    or (vp.ratio ~= "Free" and ratio_4x3(dev) and ratio_4x3(cam))
-  if not vp_ok then return false, "A3 视口不符" end
-  if not (near_wh(first, dev, 2) and near_wh(first, cam, 2)) then return false, "A3 PNG 不符" end
+  if not details[1] then return false, "未获取到截图 PNG 实测尺寸" end
+  r.screenshot_size = wh(details[1].width, details[1].height)
+
+  -- #158 实测 1280×720 相机对应 1920×1080 EUI，设计尺寸与物理像素按各自来源核对。
+  local dev, root, cam = r.device_resolution or {}, r.root_size or {}, r.camera_viewport_size or {}
+  local aspect = vp.ratio == "Free" and vp.width / vp.height or 4 / 3
+  if not pos_wh(dev) or not near(dev.width / dev.height, aspect, 0.02) then
+    return false, fmt("A3 EUI 比例偏离请求画幅 %s：device=%sx%s", vp.label, str(dev.width), str(dev.height))
+  end
+  if not pos_wh(root) or math.abs(root.width - dev.width) > 1 or math.abs(root.height - dev.height) > 1 then
+    return false, fmt("A3 EUI 根尺寸与设计分辨率不一致：root=%sx%s device=%sx%s",
+      str(root.width), str(root.height), str(dev.width), str(dev.height))
+  end
+  if vp.ratio == "Free" then
+    if not near_wh(cam, vp, 2) then
+      return false, fmt("A3 相机视口与请求画幅不符：请求 %s，camera_viewport_size=%sx%s",
+        vp.label, str(cam.width), str(cam.height))
+    end
+  elseif not pos_wh(cam) or not near(cam.width / cam.height, aspect, 0.02) then
+    return false, fmt("A3 相机视口比例偏离 4x3：camera=%sx%s", str(cam.width), str(cam.height))
+  end
+  for _, dims in ipairs(details) do
+    if not pos_wh(dims) then return false, "未获取到截图 PNG 实测尺寸：" .. str(dims.path) end
+    if not near_wh(dims, cam, 2) then
+      return false, fmt("A3 截图 PNG 尺寸与相机视口不一致：png=%sx%s camera=%sx%s 文件 %s",
+        str(dims.width), str(dims.height), str(cam.width), str(cam.height), str(dims.path))
+    end
+  end
   return true
 end
 

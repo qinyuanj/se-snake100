@@ -121,14 +121,17 @@ local function assert_clean(nodes, sw, sh, label)
         local st = nd.StretchArea
         push(st.top + st.bottom >= r.h or st.left + st.right >= r.w, "九宫格折叠: " .. name)
       end
-      if nd.kind == "EUITextLabel" or nd.kind == "EUIButton" then inter[#inter + 1] = { name = name, rect = r } end
+      if nd.name:match("_price_icon$") then push(nd.TouchEnabled == true, "价格图标拦截触控: " .. name) end
+      if nd.kind == "EUITextLabel" or nd.kind == "EUIButton" or name:match("_price_icon$") ~= nil then
+        inter[#inter + 1] = { name = name, rect = r }
+      end
     end
   end
   assert.is_true(vis_cnt > 0, label .. " 无可见节点")
 
   for i = 1, #inter do
     for j = i + 1, #inter do
-      push(overlaps(inter[i].rect, inter[j].rect), "文本重叠: " .. inter[i].name .. " / " .. inter[j].name)
+      push(overlaps(inter[i].rect, inter[j].rect), "节点重叠: " .. inter[i].name .. " / " .. inter[j].name)
     end
   end
 
@@ -160,6 +163,22 @@ local function full_lb_msg(bid, ver)
   local entries, kind = {}, Protocol.ENTITY_KINDS.PLAYER
   for i = 1, 10 do entries[i] = { rank = i, account_id = "acc-" .. bid .. "-" .. i, value = 1000 - i, kind = kind } end
   return { type = Protocol.MESSAGE_TYPES.LEADERBOARD, board = bid, data_version = ver, entries = entries }
+end
+
+local function full_revive_snap()
+  local M, shop = Protocol.REVIVE_MODES, {}
+  for _, sp in ipairs({
+    { "SNAKE_BODY", 99 }, { "SIZE", 30 }, { "SPEED", 30 }, { "MAGNET", 30 }, { "REVIVE_TIME_CARD", 12 },
+  }) do
+    shop[sp[1]] = { level = 1, max_level = sp[2], price_gold_beans = 5, at_max_level = false }
+  end
+  return {
+    tick = 100,
+    local_player = {
+      entity_id = 7, shop = shop,
+      revive = { total_ticks = 240, remaining_ticks = 180, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
+    },
+  }
 end
 
 local function project_full_states(sw, sh)
@@ -312,6 +331,85 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert_clean(st.factory.order, vp[1], vp[2], st.name .. " " .. vp[1] .. "x" .. vp[2])
       end
     end
+  end)
+
+  it("复活内容在实测 1280×720 和 4:3 相机画面内避开原生购物车", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    for _, shot in ipairs({
+      { w = 1280, h = 720, root_h = 1080, cart = { x = 32, y = 214, w = 58, h = 60 } },
+      { w = 1345, h = 1009, root_h = 1441, cart = { x = 32, y = 224, w = 64, h = 64 } },
+    }) do
+      local root_w = 1920
+      assert.is_true(panel:Relayout(root_w, shot.root_h))
+      assert_clean(factory.order, root_w, shot.root_h, "复活等待")
+      local bg = factory.nodes.revive_modal_bg
+      local content_count = 0
+      for _, node in ipairs(factory.order) do
+        if node:is_effectively_visible() then
+          if node.parent == bg then content_count = content_count + 1 end
+          if node ~= bg and node ~= factory.nodes.revive_modal_mask and node ~= factory.nodes.revive_root then
+            local r = node:world_rect()
+            local pixels = {
+              x = r.x * shot.w / root_w, y = r.y * shot.h / shot.root_h,
+              w = r.w * shot.w / root_w, h = r.h * shot.h / shot.root_h,
+            }
+            assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡")
+          end
+        end
+      end
+      assert.are.equal(6, content_count, "倒计时、商城标题和商品卡、两张复活卡、反馈")
+    end
+    panel:dispose()
+  end)
+
+  it("复活等待跨八档画幅原地重排，七组图标与完整金额均在安全区内", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    local created = factory.create_count
+    local source = full_revive_snap()
+    source.local_player.shop.SNAKE_BODY.price_gold_beans = 1000000000 -- 协议允许的最大报价
+    panel:Update(source)
+    for _, viewport in ipairs(VIEWPORTS) do
+      local sw, sh = viewport[1], viewport[2]
+      local frame = UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      panel:Relayout(sw, sh)
+      assert.are.equal(created, factory.create_count)
+      local nodes = factory.nodes
+      local countdown = nodes.revive_countdown_card:world_rect()
+      local title = nodes.revive_shop_title:world_rect()
+      assert.is_true(countdown.y >= frame.modal_top and countdown.y + countdown.h < title.y)
+      assert.are.equal("1000000000", nodes.revive_shop_SNAKE_BODY_price.Text)
+      local count = 0
+      for _, icon in ipairs(factory.order) do
+        local name = icon.name:match("^(revive_.*_price)_icon$")
+        if name then
+          count = count + 1
+          local price = assert(nodes[name])
+          local tag = name .. " " .. sw .. "x" .. sh
+          assert.is_true(icon:is_effectively_visible() and price:is_effectively_visible(), tag)
+          local image, amount = icon:world_rect(), price:world_rect()
+          assert.are.equal(image.w, image.h, tag)
+          assert.are.equal(0, image.w % UiKit.Tokens.GRID, tag)
+          assert.is_true(image.w >= price.FontSize, tag)
+          assert.are.equal(image.y + image.h / 2, amount.y + amount.h / 2, tag)
+          assert.is_true(image.x + image.w < amount.x, tag)
+          assert.matches("^%d+$", price.Text, tag)
+          assert.is_true(amount.w >= #price.Text * price.FontSize and amount.h >= price.FontSize, tag .. " 金额可能截断")
+          local card = icon.parent:world_rect()
+          for _, rect in ipairs({ image, amount }) do
+            assert.is_true(rect.x >= card.x and rect.x + rect.w <= card.x + card.w
+              and rect.y >= card.y and rect.y + rect.h <= card.y + card.h, tag)
+            assert.is_true(rect.x >= frame.margin and rect.x + rect.w <= sw - frame.margin
+              and rect.y >= frame.modal_top and rect.y + rect.h <= sh - frame.bottom_margin, tag)
+          end
+        end
+      end
+      assert.are.equal(7, count)
+    end
+    panel:dispose()
   end)
 
   it("八档画幅下四榜选择零越界零重叠且保持节点句柄", function()

@@ -353,13 +353,17 @@ describe("server.arena 公开门面：AutoTurret 自动炮台", function()
     step_to(sim, cast_tick - 1)
     local turret_id = cast_at(sim, "acc-caster", 3, SKILLS.AUTO_TURRET, cast_tick).placed[1].entity_id
 
-    step_to(sim, cast_tick + 1)
+    H.kill_at(sim, "acc-caster", cast_tick + 1)
     assert.is_nil(H.find_snake(sim:snapshot(), "acc-caster"))
     assert_fields(sim:snapshot().placed[1], {
       entity_id = turret_id, owner_id = c_pre.entity_id,
       remaining_ticks = DURATION_TICKS - 1, cooldown_ticks = SHORT_CD,
     })
-    assert_fields(sim:drain_events()[1], { event_type = EVENTS.DEATH, cause = DEATH_CAUSES.WALL })
+    local owner_death_events = sim:drain_events()
+    assert.are.equal(3, #owner_death_events)
+    assert_fields(owner_death_events[1], { event_type = EVENTS.GM_INJECT })
+    assert_fields(owner_death_events[2], { event_type = EVENTS.DEATH, cause = DEATH_CAUSES.WALL })
+    assert_fields(owner_death_events[3], { event_type = EVENTS.DROP })
 
     step_to(sim, cast_tick + LONG_CD)
     assert.is_nil(H.find_snake(sim:snapshot(), "acc-victim"))
@@ -393,7 +397,7 @@ describe("server.arena 公开门面：AutoTurret 自动炮台", function()
       account_contexts = { ["acc-caster"] = { paradise_coins = Config.REVIVE.PARADISE_COIN_REVIVE_PRICE } },
     })
     local old_id = sim2:snapshot().placed[1].owner_id
-    step_to(sim2, cast_tick + 1)
+    H.kill_at(sim2, "acc-caster", cast_tick + 1)
     revive_at(sim2, "acc-caster", 4, Protocol.REVIVE_MODES.PARADISE_COIN, cast_tick + 2)
     local revived = H.find_snake(sim2:snapshot(), "acc-caster")
     assert.is_true(revived ~= nil and old_id ~= revived.entity_id and sim2:snapshot().placed[1].owner_id == old_id)

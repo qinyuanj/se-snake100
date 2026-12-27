@@ -91,7 +91,5 @@ status: accepted
 
 - 7 个一方职责目录、单向依赖拓扑（`client/gate -> client/arena_view`、`client/gate -> client/arena_panels`、`client/arena_panels -> client/arena_view` 单向配色读取）、唯一公开门面 `*/api.lua` 形状及 SE 引擎全局白名单（仍仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua`）全部保持不变；`client/main.lua` 与 `client/gate/api.lua` 零改动。
 - `client/arena_view/` 内部由 11 文件收敛为 5 文件（`visual_config` → `projection` → `effects_model` → `arena_view` → `api`），`client/arena_view/api.lua` 继续仅导出 `{ ArenaView, Config }`。
-- `client/arena_panels/` 内部由 21 文件收敛为 9 文件（`ui_tokens`、`ui_layout` 吸收 `layout_util`、新建共享底座 `panel_base` 吸收 `panel_runtime`/`read_only`/技能真源、以及 5 个面板单文件合并 + `api`），`client/arena_panels/api.lua` 继续保持精确 9 键公开门面。
+- `client/arena_panels/` 从 21 个 Lua 文件收敛为 10 个。`ui_layout` 吸收 `layout_util`，`panel_base` 吸收 `panel_runtime`、`read_only` 和技能名称表。5 个面板各自合并模型与投影。`revive_panel` 和 `ui_layout` 共享 `revive_config` 的商城行和复活选项，复活几何由 `ui_layout` 统一计算。其余两个模块为 `ui_tokens` 和 `api`，公开门面保持 9 个键。
 - `client/gate/` 维持 4 文件结构（`channel`、`input`、`bootstrap`、`api`），内部合并统一 `UiNode` 适配器、4 标量按钮色缓存、共用 `Vector3` 写入与极简 Manual `SpokeTree` 壳，对外精确 14 个 `Bootstrap` 函数与 `Input` 接口全部保持不变。
-
-

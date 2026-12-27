@@ -29,7 +29,7 @@ local function dead_sim(ctx, acc)
   acc = acc or "acc-1"
   local sim = alive_sim(ctx, acc)
   local dead_id, dt = sim:snapshot().snakes[1].entity_id, SPAWN_TICK + PROT_TICKS
-  H.step_to(sim, dt)
+  H.kill_at(sim, acc, dt)
   sim:drain_events()
   return sim, dt, dead_id, assert(lp(sim, acc).revive)
 end
@@ -99,7 +99,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
     })
     local rev_t = H.step_until_revive(sim, "acc-1")
     sim:drain_events()
-    H.step_to(sim, rev_t + PROT_TICKS)
+    H.kill_at(sim, "acc-1", rev_t + PROT_TICKS)
     local ds = Config.REVIVE.WAIT_PER_SESSION_REVIVE_S - Config.REVIVE.WAIT_REDUCTION_PER_CARD_S
     assert.are.equal(WAIT_BASE + ds * Config.TICK_RATE, lp(sim).revive.total_ticks)
 
@@ -142,7 +142,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       paradise_coins = Config.REVIVE.PARADISE_COIN_REVIVE_PRICE * 30,
     }, "acc-cap", { rng = H.wall_spawn_rng(), npc_enabled = false }), SPAWN_TICK + PROT_TICKS
     for idx = 1, 30 do
-      H.step_to(sim, dt)
+      H.kill_at(sim, "acc-cap", dt)
       assert.is_not_nil(lp(sim, "acc-cap").revive)
       sim:drain_events()
       local m = H.choose_revive_message(idx * 10, "cap-" .. idx, Protocol.REVIVE_MODES.PARADISE_COIN)
@@ -151,7 +151,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       sim:drain_events()
       dt = dt + 1 + PROT_TICKS
     end
-    H.step_to(sim, dt)
+    H.kill_at(sim, "acc-cap", dt)
     local before = lp(sim, "acc-cap").revive
     H.assert_fields(before, { total_ticks = 1800, remaining_ticks = 1800 })
     sim:drain_events()
@@ -270,7 +270,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE, balance = 0,
     })
     assert.are.equal(SPAWN_TICK, sim:snapshot().tick)
-    H.step_to(sim, dt)
+    H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     assert.are.same({ SNAKE_BODY = 0, SPEED = 2, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }, lp(sim).upgrades)
     for _, prod in ipairs({ "UNKNOWN_UPGRADE", "", 123, false }) do

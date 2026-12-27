@@ -8,7 +8,7 @@ local READ_ONLY_ERROR_PREFIX = "快照为只读副本，禁止修改字段: "
 local CLIP_RADIUS_M = Protocol.SNAPSHOT.CLIP_RADIUS_M
 local CLIP_RADIUS_SQ = CLIP_RADIUS_M * CLIP_RADIUS_M
 local DROP_POOL, SCALPEL_SLASH = Protocol.PICKUP_POOLS.DROP, Protocol.EFFECT_KINDS.SCALPEL_SLASH
-local EXTENT_NONE, EXTENT_RADIUS, EXTENT_EFFECT = 0, 1, 2
+local PATH_MARGIN_M = Config.SNAKE.BASE_FOLLOW_SPACING_M
 local UPGRADE_KEYS = {
   Protocol.UPGRADES.SNAKE_BODY, Protocol.UPGRADES.SPEED, Protocol.UPGRADES.SIZE,
   Protocol.UPGRADES.MAGNET, Protocol.UPGRADES.REVIVE_TIME_CARD,
@@ -159,12 +159,16 @@ local function within_clip(x_m, y_m, cx, cy, range_sq)
   return dx * dx + dy * dy <= range_sq
 end
 
-local function snake_within_radius(snake, cx, cy, radius_sq)
-  if within_clip(snake.x_m, snake.y_m, cx, cy, radius_sq) then return true end
+local function snake_within_radius(snake, cx, cy)
+  local dx, dy = snake.x_m - cx, snake.y_m - cy
+  local distance_sq = dx * dx + dy * dy
+  if distance_sq <= CLIP_RADIUS_SQ then return true end
+  local reach_m = CLIP_RADIUS_M + snake.path_total_length_m + PATH_MARGIN_M
+  if distance_sq > reach_m * reach_m then return false end
   local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
   if seg_x == nil or seg_y == nil then return false end
   for i = 1, snake.segment_count or 0 do
-    if within_clip(seg_x[i], seg_y[i], cx, cy, radius_sq) then return true end
+    if within_clip(seg_x[i], seg_y[i], cx, cy, CLIP_RADIUS_SQ) then return true end
   end
   return false
 end
@@ -194,62 +198,67 @@ local function resolve_local_and_clip(state, local_account_id)
 end
 
 -- 只传标量与静态行/方法引用，避免为每个实体或每次快照创建闭包、临时表。
-local function write_entities(
-  source, require_in_use, extent_mode, row, fill_fn, add_fn, end_fn,
-  encoder, clip_enabled, cx, cy
-)
-  if source ~= nil then
-    local list, count = require_in_use and source.slots or source, require_in_use and source.capacity or #source
-    for i = 1, count do
-      local entity = list[i]
-      if entity ~= nil and (not require_in_use or entity.in_use) then
-        local visible = not clip_enabled
-        if not visible then
-          local extra = extent_mode == EXTENT_RADIUS and (entity.radius_m or 0)
-            or (extent_mode == EXTENT_EFFECT and (entity.radius_m or entity.length_m or 0) or 0)
-          local range_sq = extra == 0 and CLIP_RADIUS_SQ or ((CLIP_RADIUS_M + extra) ^ 2)
-          visible = within_clip(entity.x_m, entity.y_m, cx, cy, range_sq)
-        end
-        if visible then
-          fill_fn(row, entity)
-          add_fn(encoder)
-        end
+local function write_entities(source, include_extent, row, fill_fn, add_fn, encoder, clip_enabled, cx, cy)
+  local slots = source.slots
+  local list = slots or source
+  local remaining = slots and source.capacity - source.free_top or #list
+  for i = 1, #list do
+    if remaining == 0 then break end
+    local entity = list[i]
+    if not slots or entity.in_use then
+      remaining = remaining - 1
+      local range_sq = CLIP_RADIUS_SQ
+      if include_extent then
+        local range_m = CLIP_RADIUS_M + (entity.radius_m or entity.length_m or 0)
+        range_sq = range_m * range_m
+      end
+      if (not clip_enabled or within_clip(entity.x_m, entity.y_m, cx, cy, range_sq))
+        and not encoder:reuse_row(i, entity.entity_id)
+      then
+        fill_fn(row, entity)
+        add_fn(encoder, i)
       end
     end
   end
-  end_fn(encoder)
 end
 
 function Snapshot.write_wire(state, seq, local_account_id, encoder)
-  encoder:begin(seq, state.snapshot_tick)
+  local snapshot_identity = #state.session_order > 1 and state.snapshot_identity or nil
+  encoder:begin(seq, state.snapshot_tick, snapshot_identity)
   local local_snake, clip_enabled, cx, cy = resolve_local_and_clip(state, local_account_id)
   local snakes, row = state.snakes, encoder.snake_row
   for i = 1, state.snake_capacity do
     local snake = snakes[i]
     if snake ~= nil and snake.in_use
-      and (not clip_enabled or snake == local_snake or snake_within_radius(snake, cx, cy, CLIP_RADIUS_SQ))
+      and (not clip_enabled or snake == local_snake or snake_within_radius(snake, cx, cy))
+      and not encoder:reuse_row(i, snake.entity_id)
     then
       local seg_count, segments = snake.segment_count or 0, row.segments
-      for s = seg_count + 1, encoder.snake_segment_count do segments[s] = nil end
+      local pool = encoder.snake_segment_pool
+      for s = seg_count + 1, #segments do segments[s] = nil end
       local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
       for s = 1, seg_count do
-        local seg = segments[s]
-        if seg == nil then
-          seg = { x_m = 0, y_m = 0 }
-          segments[s] = seg
+        local segment = pool[s]
+        if segment == nil then
+          segment = { x_m = 0, y_m = 0 }
+          pool[s] = segment
         end
-        seg.x_m, seg.y_m = seg_x[s], seg_y[s]
+        segment.x_m, segment.y_m = seg_x[s], seg_y[s]
+        segments[s] = segment
       end
-      encoder.snake_segment_count = seg_count
       fill_snake_fields(row, snake)
-      encoder:add_snake()
+      encoder:add_snake(i)
     end
   end
   encoder:end_snakes()
-  write_entities(state.pickups, true, EXTENT_NONE, encoder.pickup_row, fill_pickup_row, encoder.add_pickup, encoder.end_pickups, encoder, clip_enabled, cx, cy)
-  write_entities(state.placed, false, EXTENT_RADIUS, encoder.placed_row, fill_placed_fields, encoder.add_placed, encoder.end_placed, encoder, clip_enabled, cx, cy)
-  write_entities(state.projectiles, true, EXTENT_RADIUS, encoder.projectile_row, fill_projectile_row, encoder.add_projectile, encoder.end_projectiles, encoder, clip_enabled, cx, cy)
-  write_entities(state.effects, true, EXTENT_EFFECT, encoder.effect_row, fill_effect_row, encoder.add_effect, encoder.end_effects, encoder, clip_enabled, cx, cy)
+  write_entities(state.pickups, false, encoder.pickup_row, fill_pickup_row, encoder.add_pickup, encoder, clip_enabled, cx, cy)
+  encoder:end_pickups()
+  write_entities(state.placed, true, encoder.placed_row, fill_placed_fields, encoder.add_placed, encoder, clip_enabled, cx, cy)
+  encoder:end_placed()
+  write_entities(state.projectiles, true, encoder.projectile_row, fill_projectile_row, encoder.add_projectile, encoder, clip_enabled, cx, cy)
+  encoder:end_projectiles()
+  write_entities(state.effects, true, encoder.effect_row, fill_effect_row, encoder.add_effect, encoder, clip_enabled, cx, cy)
+  encoder:end_effects()
   local session = local_account_id ~= nil and state.sessions[local_account_id] or nil
   if session ~= nil and session.entity_id ~= nil then
     fill_local_player(encoder.local_player_row, state, local_account_id, session, encoder)

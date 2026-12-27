@@ -86,20 +86,20 @@ describe("server.arena 公开门面：DisguiseMine 伪装地雷", function()
       x_m = near(ctx1.holding.x_m), y_m = near(ctx1.holding.y_m - PLACE_BEHIND_M),
     })
 
-    -- 出生保护期内贴墙滑行至 x = -99.5，转向 +X 后释放，身后 2 m 越界应钳制至 -100。
     local edge = { account_id = "acc-caster", x_m = -90, y_m = 0, heading_rad = math.pi }
     local sim = stage_mine({ edge }, { cast = false })
     step_to(sim, 35)
     local wall = H.find_snake(sim:snapshot(), "acc-caster")
     assert.is_true(wall.buffs.protection_ticks > 0 and wall.held_skill == SKILLS.DISGUISE_MINE)
     assert.is_near(-HALF_W + BASE_RADIUS_M, wall.x_m, H.EPSILON)
-    for tick = 36, 46 do
+    local cast_tick = 40
+    for tick = 36, cast_tick - 1 do
       assert.is_true(sim:submit("acc-caster", H.direction_message(tick, 1, 0), tick))
       assert.are.equal(tick, sim:step())
     end
     local pre = H.find_snake(sim:snapshot(), "acc-caster")
     assert.is_true(pre.x_m - math.cos(pre.heading_rad) * PLACE_BEHIND_M < -HALF_W)
-    cast_at(sim, "acc-caster", 100, SKILLS.DISGUISE_MINE, 47)
+    cast_at(sim, "acc-caster", 100, SKILLS.DISGUISE_MINE, cast_tick)
     local mine = sim:snapshot().placed[1]
     assert.is_near(-HALF_W, mine.x_m, H.EPSILON)
     assert.is_true(mine.y_m >= -HALF_H and mine.y_m <= HALF_H)

@@ -183,6 +183,46 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
     return sim, face.npc_id, face.ox, face.oy, lure.entity_id
   end
 
+  it("高速 NPC 主动回场仍触及东墙时沿墙转向，下一拍继续回场", function()
+    local rng = FakeRng.scripted({ float_default = 0.99, int_default = FOOD1_ROLL })
+    local sim = Core.Simulation.new({ seed = 20261222, rng = rng })
+    spawn_player_at(sim, rng, "observer", 1, -89, -89, 0)
+    step_evs(sim, 1)
+    local npc_id = 3
+    local natural_max_x_m = HALF_W - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
+    local natural_max_y_m = HALF_H - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
+    -- 前两次刷新提供金钟罩、飞毛腿，之后在前方两拍处放速度道具。
+    for tick = 2, 464 do
+      if tick % 6 == 0 then
+        local npc = snk(sim, npc_id)
+        local step_m = Kernel.Formulas.effectiveSpeedMps(
+          0, npc.attributes.speed_tier, npc.buffs.speed_boots_ticks > 0, false, false
+        ) / TICK_RATE
+        local x = npc.x_m + math.cos(npc.heading_rad) * step_m * 2
+        local y = npc.y_m + math.sin(npc.heading_rad) * step_m * 2
+        if math.abs(x) <= natural_max_x_m and math.abs(y) <= natural_max_y_m then
+          rng:push_int(tick == 6 and 901 or tick == 12 and 941 or 651)
+          rng:push_float(H.unit_for_natural_x(x))
+          rng:push_float(H.unit_for_natural_y(y))
+        end
+      end
+      sim:step()
+    end
+    local before = snk(sim, npc_id)
+    assert.are.equal(Protocol.ENTITY_KINDS.NPC, before.kind)
+    assert.are.equal(24, before.attributes.speed_tier)
+    assert.is_true(before.buffs.speed_boots_ticks > 0)
+    assert.is_true(before.x_m > 95 and before.x_m < 99.5)
+    sim:step()
+    local contact = snk(sim, npc_id)
+    assert.is_near(99.5, contact.x_m, 1e-9)
+    assert.is_near(-math.pi / 2, contact.heading_rad, 1e-9)
+    sim:step()
+    local inside = snk(sim, npc_id)
+    assert.is_near(math.rad(-102), inside.heading_rad, 1e-9)
+    assert.is_near(99.5 - 44 / 30 * math.sin(math.rad(12)), inside.x_m, 1e-9)
+  end)
+
   for _, face in ipairs(WALL_FACES) do
     it("固定种子脚本化：" .. face.name .. " 边界 5 m 外仍追诱饵，进入后强制朝场内转向且不撞墙", function()
       local sim, id, ox, oy, lure_id = edge_lure(face, 0)

@@ -1,6 +1,7 @@
 -- 客户端视觉反馈资产映射入口：资源 ID 只允许出现在此配置层，内核与协议保持零资源依赖。
 local Kernel = require("common.arena_rules.api")
 local TICK_RATE, freeze = Kernel.Config.TICK_RATE, Kernel.freeze
+local BASE_DIAMETER_M = Kernel.Config.SNAKE.BASE_DIAMETER_M
 
 local function rgb(r, g, b)
   return { r = r, g = g, b = b }
@@ -42,6 +43,10 @@ local function app(shape, diameter_m, color, alpha, tint_color, material_key, ce
     shape = shape, diameter_m = diameter_m, center_height_m = height_m, ground_m = ground_m,
     color = color, alpha = alpha, tint_color = tint_color, material_key = material_key,
   }
+end
+
+local function food_appearance(color, material_key)
+  return app("sphere", BASE_DIAMETER_M, color, 1, nil, material_key, nil, 0)
 end
 
 -- 仅表现层瞬态脉冲时长；权威飞行、持续、冷却与攻击间隔必须来自 Kernel.Config 或服务端事件。
@@ -102,10 +107,10 @@ local VisualConfig = {
   APPEARANCE = {
     SnakeHead = app("sphere", 1.0, nil, 1, true, "solid", nil, 0),
     SnakeSegment = app("sphere", 1.0, nil, 0.42, true, "jelly", nil, 0),
-    Food1 = app("sphere", 0.7, rgb(240, 96, 96), 1, nil, nil, nil, 0),
-    Food3 = app("sphere", 1.2, rgb(250, 170, 80), 1, nil, nil, nil, 0),
-    Food5 = app("sphere", 1.8, rgb(180, 130, 70), 1, nil, "solid", nil, 0),
-    Food10 = app("sphere", 1.0, rgb(255, 215, 90), 1, nil, nil, nil, 0),
+    Food1 = food_appearance(rgb(240, 96, 96)),
+    Food3 = food_appearance(rgb(250, 170, 80)),
+    Food5 = food_appearance(rgb(180, 130, 70), "solid"),
+    Food10 = food_appearance(rgb(255, 215, 90)),
     SpeedPickup = app("sphere", 1.0, rgb(58, 154, 255), 1, true),
     SizePickup = app("sphere", 1.0, rgb(80, 200, 120), 1, true),
     MagnetPickup = app("sphere", 1.0, rgb(170, 120, 255), 1, true),

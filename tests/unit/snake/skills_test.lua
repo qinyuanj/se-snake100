@@ -193,12 +193,16 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
       protection_ticks = 0, golden_bell_ticks = full - (prot_end - cast_tick),
     })
     step_to(sim, cast_tick + full - 1)
-    assert.is_true(sim:snapshot().snakes[1].x_m >= 99.0)
-    assert_fields(sim:snapshot().snakes[1].buffs, { protection_ticks = 0, golden_bell_ticks = 1 })
+    local wall_guarded = assert(sim:snapshot().snakes[1])
+    assert.is_true(wall_guarded.x_m >= 99.0)
+    assert_fields(wall_guarded.buffs, { protection_ticks = 0, golden_bell_ticks = 1 })
     sim:drain_events()
     step_to(sim, cast_tick + full)
-    assert.is_nil(sim:snapshot().snakes[1])
-    assert_fields(H.events_of_type(sim:drain_events(), EVENTS.DEATH)[1], { cause = Protocol.DEATH_CAUSES.WALL })
+    local expired = assert(sim:snapshot().snakes[1])
+    assert.are.equal(0, expired.buffs.golden_bell_ticks)
+    assert.is_near(99.5, expired.x_m, 1e-9)
+    assert.is_near(wall_guarded.y_m - BASE_STEP_M, expired.y_m, 1e-9)
+    assert.are.same({}, sim:drain_events())
   end)
 
   it("重复释放同种 Buff 只刷新满时长整数 tick 且不叠加", function()
@@ -268,12 +272,14 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
     local at_90 = H.find_snake(wall_sim:snapshot(), "acc-gw")
     assert.is_true(at_90.buffs.protection_ticks == 1 and at_90.buffs.giantize_ticks > 0)
     assert.is_near(half_w - 2.5, at_90.x_m, EPSILON)
-    assert.is_near(5.0, at_90.x_m - at_90.segments[1].x_m, EPSILON)
+    assert.is_near(5.0, at_90.segments[1].y_m - at_90.y_m, EPSILON)
     wall_sim:drain_events()
     assert.are.equal(91, wall_sim:step())
-    local wd = H.events_of_type(wall_sim:drain_events(), EVENTS.DEATH)[1]
-    assert.are.equal(Protocol.DEATH_CAUSES.WALL, wd.cause)
-    assert.is_true(wd.x_m >= half_w - 2.5 - EPSILON and wd.x_m <= half_w - 2.5 + BASE_STEP_M + EPSILON)
+    local at_91 = assert(wall_sim:snapshot().snakes[1])
+    assert.are.equal(0, at_91.buffs.protection_ticks)
+    assert.is_near(97.5, at_91.x_m, 1e-9)
+    assert.is_near(at_90.y_m - BASE_STEP_M, at_91.y_m, 1e-9)
+    assert.are.same({}, wall_sim:drain_events())
 
     local function run_body(dy, cast_giant)
       local sim = make_giant30_sim({
@@ -329,7 +335,7 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
       { { roll = ROLLS.GOLDEN_BELL, x_m = 88.0 + NAT_INT * BASE_STEP_M + COLLISION_OFFSET_M, y_m = 0 } }, nil, 88.0
     )
     local death_tick = SPAWN_TICK + H.SPAWN_PROTECTION_TICKS
-    step_to(sim, death_tick)
+    H.kill_at(sim, "acc-1", death_tick)
     assert.are.same({}, sim:snapshot().snakes)
     sim:drain_events()
     cast_at(sim, "acc-1", 3, SKILLS.GOLDEN_BELL, death_tick + 1)
@@ -364,8 +370,10 @@ describe("R3技能到期边界：Giantize 与 Vacuum 在 expires_tick 当拍停�
     local prev_x = 0
     run_r3_expiry(
       { { account_id = "acc-giant", x_m = 80.0, y_m = 0.0, heading_rad = 0 } }, SKILLS.GIANTIZE, 0.5,
-      function(sim, tick)
-        if tick == 50 then
+      function(sim, tick, exp)
+        if tick == exp then
+          assert(sim:submit("acc-giant", H.direction_message(tick * 10 + 2, -1, 0), tick))
+        elseif tick == 50 then
           assert.is_true(sim:submit_gm("acc-giant", H.gm_message(tick, "r3-bell", "immortal.on", { value = 60 }), tick))
         end
       end,
@@ -375,11 +383,11 @@ describe("R3技能到期边界：Giantize 与 Vacuum 在 expires_tick 当拍停�
         assert.is_true(s.buffs.golden_bell_ticks > 0)
         if tick == exp - 1 then
           assert.is_true(s.buffs.giantize_ticks == 1)
-          assert.is_near(99.0, s.x_m, 1e-6)
+          assert.is_near(-99.0, s.x_m, 1e-6)
           prev_x = s.x_m
         else
           assert.are.equal(0, s.buffs.giantize_ticks)
-          assert.is_near(prev_x + BASE_STEP_M, s.x_m, 1e-6)
+          assert.is_near(prev_x - BASE_STEP_M * math.sin(math.rad(12)), s.x_m, 1e-6)
         end
       end
     )

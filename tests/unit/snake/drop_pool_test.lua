@@ -42,19 +42,8 @@ local function wall_death_sim(acc)
   local sim = Core.Simulation.new({ rng = H.wall_spawn_rng() })
   H.spawn_at_wall(sim, acc)
   local dead, death_t = sim:snapshot().snakes[1], SPAWN_TICK + PROT_TICKS
-  H.step_to(sim, death_t)
+  H.kill_at(sim, acc, death_t)
   return sim, dead, death_t
-end
-
-local function step_until_dead(sim, max_steps, drain_each)
-  local segs = #sim:snapshot().snakes[1].segments
-  for _ = 1, max_steps do
-    sim:step()
-    local evs, snakes = drain_each and sim:drain_events() or nil, sim:snapshot().snakes
-    if #snakes == 0 then return sim:snapshot().tick, segs, evs end
-    segs = #snakes[1].segments
-  end
-  error("测试蛇未在预期步数内死亡")
 end
 
 local function stage_turret_hit(opts)
@@ -128,15 +117,22 @@ local function build_wall_victim()
   assert.are.same({ 4, 4, v25.score + Config.FOOD.Food5.SCORE },
     { v25.stat_pickup_counts.speed, v32.stat_pickup_counts.speed, v32.score })
   sim:drain_events()
-  local _, segs, events = step_until_dead(sim, 600, true)
+  H.step_to(sim, PROT_TICKS)
+  local victim = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
+  assert.is_near(99.5, victim.x_m, 1e-9)
+  sim:drain_events()
+  H.kill_at(sim, "acc-wall-drop", PROT_TICKS + 1)
+  local events = sim:drain_events()
+  local death = assert(H.events_of_type(events, EV.DEATH)[1])
+  assert.are.equal(dead.entity_id, death.entity_id)
   return {
     sim = sim, rng = rng, vid = dead.entity_id,
-    death = H.events_of_type(events, EV.DEATH)[1], segs = segs, events = events,
+    death = death, segs = #victim.segments, events = events,
   }
 end
 
 describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", function()
-  it("撞墙死亡全部爆出物内缩到自然安全线且墙边属性道具先拾取不撞墙死", function()
+  it("沿墙阵亡全部爆出物内缩到自然安全线且墙边属性道具可拾取", function()
     local c, by_id, devs = build_wall_victim(), {}, {}
     assert.are.equal("wall", assert(c.death).cause)
     for _, p in ipairs(H.drops_in_snapshot(c.sim:snapshot())) do
@@ -216,12 +212,15 @@ describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", fun
     assert.are.same({ Config.SCORE.INITIAL + 20 + 4 * Config.FOOD.Food5.SCORE, 5 }, { s25.score, #s25.segments })
     sim:drain_events()
     local death_t = SPAWN_TICK + PROT_TICKS
-    H.step_to(sim, death_t)
-    local snap, drops = assert_death_drops(
+    H.kill_at(sim, "acc-grow", death_t)
+    local snap, drops, evs = assert_death_drops(
       sim, dead.entity_id, { [PK.FOOD10] = 3 }, 3, { kind = PK.FOOD10, tick = death_t }
     )
+    local death = assert(H.events_of_type(evs, EV.DEATH)[1])
     assert.are.same({}, snap.snakes)
-    for _, d in ipairs(drops) do assert.is_true(math.abs(d.x_m - HALF_W) < 6 + EPS and math.abs(d.y_m) < 6 + EPS) end
+    for _, d in ipairs(drops) do
+      assert.is_true(math.abs(d.x_m - HALF_W) < 6 + EPS and math.abs(d.y_m - death.y_m) < 6 + EPS)
+    end
   end)
 
   it("局内属性道具按 min(5, floor(n * 0.5)) 爆出同类，永久强化绝不爆出", function()
@@ -236,8 +235,8 @@ describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", fun
     H.step_to(sim, 97)
     assert.are.same({ speed = 2, size = 4, magnet = 10 }, sim:snapshot().snakes[1].stat_pickup_counts)
     sim:drain_events()
-    local death_t = step_until_dead(sim, 1000, false)
-    assert.is_true(death_t > 97)
+    local death_t = 98
+    H.kill_at(sim, "acc-stat", death_t)
     local _, drops, evs = assert_death_drops(sim, dead.entity_id, {
       [PK.FOOD10] = 1, [PK.SPEED_PICKUP] = 1, [PK.SIZE_PICKUP] = 2, [PK.MAGNET_PICKUP] = 5,
     }, 9)
@@ -255,7 +254,7 @@ describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", fun
     H.step_to(sim, 7)
     assert.are.equal(PK.INK_BOMB, sim:snapshot().snakes[1].held_skill)
     sim:drain_events()
-    H.step_to(sim, SPAWN_TICK + PROT_TICKS)
+    H.kill_at(sim, "acc-skill", SPAWN_TICK + PROT_TICKS)
     local _, drops, evs = assert_death_drops(sim, dead.entity_id, { [PK.FOOD10] = 1, [PK.INK_BOMB] = 1 }, 2)
     local death = assert(H.events_of_type(evs, EV.DEATH)[1])
     local sdrop = drops[1].pickup_kind == PK.INK_BOMB and drops[1] or drops[2]
@@ -355,21 +354,20 @@ describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", fun
     end
 
     for w = 1, 6 do
-      local specs, steps = {}, 0
+      local specs, accounts = {}, {}
       for i = 1, 60 do
-        specs[i] = { account_id = string.format("drop-wave-%d-%d", w, i), color_index = (i % 12) + 1 }
+        local acc = string.format("drop-wave-%d-%d", w, i)
+        specs[i] = { account_id = acc, color_index = (i % 12) + 1 }
+        accounts[i] = acc
         rng:push_float(1.0):push_float(H.unit_for_spawn_x(-88 + math.floor((i - 1) / 20) * 6))
           :push_float(H.unit_for_spawn_y(-76 + ((i - 1) % 20) * 8))
       end
       H.spawn_all(sim, specs, nil, sim:snapshot().tick + 1)
       assert.are.equal(0, #rng.floats)
       record(sim:snapshot())
-      while #sim:snapshot().snakes > 0 and steps < 130 do
-        steps = steps + 1
-        sim:step()
-        sim:drain_events()
-        record(sim:snapshot())
-      end
+      H.kill_at(sim, accounts, sim:snapshot().tick + PROT_TICKS)
+      sim:drain_events()
+      record(sim:snapshot())
       assert.are.equal(0, #sim:snapshot().snakes)
       for _, sp in ipairs(specs) do assert.is_true(sim:leave(sp.account_id)) end
     end

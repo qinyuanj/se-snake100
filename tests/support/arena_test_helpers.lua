@@ -287,6 +287,28 @@ function H.with_gm_enabled(fn)
   return table.unpack(results, 2, results.n)
 end
 
+-- 用开发通道指定阵亡拍，独立于玩家指令序号；只在执行该拍期间开启 GM。
+function H.kill_at(sim, account_id, tick)
+  H.step_to(sim, tick - 1)
+  local accounts = type(account_id) == "table" and account_id or { account_id }
+  local before = sim:snapshot()
+  for _, target in ipairs(accounts) do
+    assert.is_not_nil(H.find_snake(before, target), "阵亡前目标未在场：" .. target)
+  end
+  for _, target in ipairs(accounts) do
+    assert(sim:submit_gm(target, Protocol.new_message(MSG_TYPES.GM_COMMAND, tick, {
+      request_id = "kill-" .. target .. "-" .. tick,
+      action = "quick.kill",
+    }), tick))
+  end
+  local result = H.with_gm_enabled(function() return sim:step() end)
+  assert.are.equal(tick, result)
+  for _, target in ipairs(accounts) do
+    local player = assert(sim:snapshot(target).local_player)
+    assert.is_table(player.revive, "目标未进入复活等待：" .. target)
+  end
+end
+
 local REQ_ID_TYPES = {
   [MSG_TYPES.ENTER_ROOM] = true, [MSG_TYPES.SELECT_COLOR] = true, [MSG_TYPES.CAST_SKILL] = true,
   [MSG_TYPES.CHOOSE_REVIVE] = true, [MSG_TYPES.PURCHASE_REQUEST] = true, [MSG_TYPES.GM_COMMAND] = true,

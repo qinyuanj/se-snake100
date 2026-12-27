@@ -178,19 +178,11 @@ describe("server.arena 公开门面：权威模拟骨架", function()
       assert.are.equal(rem, sim:snapshot().snakes[1].buffs.protection_ticks)
     end
     sim:step()
-    if sim:snapshot().snakes[1] ~= nil then
-      assert.are.equal(0, sim:snapshot().snakes[1].buffs.protection_ticks)
-    end
-    local death = nil
-    for _ = 1, 20 do
-      sim:step()
-      local deaths = H.events_of_type(sim:drain_events(), Protocol.EVENT_TYPES.DEATH)
-      if #deaths > 0 then
-        death = deaths[1]
-        break
-      end
-    end
-    assert.are.equal(Protocol.DEATH_CAUSES.WALL, assert(death).cause)
+    local expired = sim:snapshot().snakes[1]
+    assert.are.equal(0, expired.buffs.protection_ticks)
+    assert.is_near(99.5, expired.x_m, 1e-9)
+    assert.is_near(-17.5, expired.y_m, 1e-9)
+    assert.are.same({}, sim:drain_events())
   end)
 
   it("同一会话复活沿用已选配色，并在其他存活蛇净空之外重新出生", function()
@@ -199,7 +191,7 @@ describe("server.arena 公开门面：权威模拟骨架", function()
     })
     local sim = Core.Simulation.new({ rng = rng })
     H.spawn_all(sim, { { account_id = "acc-1", color_index = 9 }, { account_id = "acc-2", color_index = 3 } })
-    H.step_to(sim, 1 + PROT_TICKS)
+    H.kill_at(sim, "acc-1", 1 + PROT_TICKS)
     sim:drain_events()
     H.step_until_revive(sim, "acc-1")
     local rev, other = sim:snapshot().snakes[1], sim:snapshot().snakes[2]

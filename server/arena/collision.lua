@@ -6,8 +6,7 @@ local State = require("server.arena.state")
 local Pickups = require("server.arena.pickups")
 
 local Config = Kernel.Config
-local Events, Attributes, Revive, clamp = State.Events, State.Attributes, State.Revive, State.clamp
-local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
+local Events, Attributes, Revive = State.Events, State.Attributes, State.Revive
 local MAX_HEAD_RADIUS_M = Config.ATTRIBUTES.SIZE.TEMP_MAX_DIAMETER_M / 2
 local GRID_COLS, SEGMENT_STRIDE = SpatialGrid.GRID_COLS, SpatialGrid.SEGMENT_STRIDE
 local KILL_DISTANCE_TIE_EPSILON_SQ = 1e-12
@@ -30,15 +29,6 @@ end
 
 function Collision.effective_radius_m(snake, tick)
   return snake ~= nil and Attributes.head_collision_radius_m(snake, tick) or 0
-end
-
--- 无敌蛇贴墙滑行时钳制到接触内缘；非无敌蛇仅维持协议坐标范围，交由碰撞阶段判死。
-function Collision.clamp_to_arena(snake, tick)
-  if snake == nil then return end
-  local inset_m = Collision.is_invulnerable(snake, tick) and Collision.effective_radius_m(snake, tick) or 0.0
-  local max_x_m, max_y_m = HALF_WIDTH_M - inset_m, HALF_HEIGHT_M - inset_m
-  snake.x_m = clamp(snake.x_m, -max_x_m, max_x_m)
-  snake.y_m = clamp(snake.y_m, -max_y_m, max_y_m)
 end
 
 local function mark_death_fields(snake, cause, killer_id, killer_kind, killer_account_id, pre_death_score)
@@ -138,17 +128,6 @@ end
 
 function Collision.step(state)
   local tick, snakes, capacity = state.tick, state.snakes, state.snake_capacity
-  for i = 1, capacity do
-    local snake = snakes[i]
-    if snake ~= nil and snake.in_use and not Collision.is_invulnerable(snake, tick) then
-      local r = Collision.effective_radius_m(snake, tick)
-      if snake.x_m - r <= -HALF_WIDTH_M or snake.x_m + r >= HALF_WIDTH_M
-        or snake.y_m - r <= -HALF_HEIGHT_M or snake.y_m + r >= HALF_HEIGHT_M
-      then
-        mark_death_fields(snake, Protocol.DEATH_CAUSES.WALL, 0, nil, nil)
-      end
-    end
-  end
   local grid = SpatialGrid.ensure(state)
   SpatialGrid.rebuild_snakes(grid, state)
   local segment_head = grid.segment_head

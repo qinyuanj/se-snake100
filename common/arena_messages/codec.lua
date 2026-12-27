@@ -13,8 +13,18 @@ local function to_set(tbl)
 end
 local KNOWN_CHANNELS, KNOWN_ERRORS = to_set(definitions.CHANNELS), to_set(ERRORS)
 
----@type table<string, string>
-local KEY_TOKENS = {}
+local function packed_values(spec, key)
+  if spec.type == "int" then return { [0] = key .. "0" } end
+  if spec.type == "bool" then return { [false] = key .. "false", [true] = key .. "true" } end
+  if spec.type == "enum" then
+    local tokens = {}
+    for item in pairs(spec.set) do
+      if item:match("^[%w_]+$") then tokens[item] = key .. '"' .. item .. '"' end
+    end
+    return tokens
+  end
+end
+
 local function compile(node)
   local kind = node.type
   if kind == "enum" then
@@ -25,15 +35,17 @@ local function compile(node)
     local defs, order, allowed, fields = {}, {}, {}, node.fields
     for i = 1, #fields do
       local f = fields[i]
-      local name = f[1]
-      defs[name] = { name = name, spec = compile(f[2]), optional = f[3] == true }
+      local name, spec = f[1], compile(f[2])
+      local key = '"' .. name .. '":'
+      defs[name] = {
+        name = name, spec = spec, optional = f[3] == true,
+        first_key = "{" .. key, next_key = "," .. key, packed = packed_values(spec, "," .. key),
+      }
       order[i], allowed[name] = name, true
-      KEY_TOKENS[name] = KEY_TOKENS[name] or ('"' .. name .. '":')
     end
     return { type = "object", defs = defs, order = order, allowed = allowed }
   elseif kind == "variant" then
     local disc, variants = node.discriminator, {}
-    KEY_TOKENS[disc] = KEY_TOKENS[disc] or ('"' .. disc .. '":')
     for k, v in pairs(node.variants) do variants[k] = compile(v) end
     return { type = "variant", discriminator = disc, variants = variants }
   end
@@ -70,6 +82,29 @@ for i = 1, 32 do DIGIT_BUFFER[i] = "0" end
 for i = 1, 12 do FRACTION_BUFFER[i] = 0 end
 for b = 0, 31 do ESCAPE_BYTES[b] = "\\u00" .. string.format("%02x", b) end
 local ESCAPE_OUT = wire.ESCAPE_OUT
+---@type table<integer, string>
+local SMALL_INT_TOKENS = { [0] = "0" }
+---@type table<integer, string>
+local FIXED_3_FRACTION_TOKENS = {}
+---@type table<string, table<boolean, string[]>>
+local COORDINATE_TOKENS = {}
+
+local function prepare_snapshot_tokens()
+  if SMALL_INT_TOKENS[1] then return end
+  for i = 1, 999 do
+    SMALL_INT_TOKENS[i] = tostring(i)
+    FIXED_3_FRACTION_TOKENS[i] = string.format(".%03d", i):gsub("0+$", "")
+  end
+  local fields = SNAKE_SCHEMA.defs
+  for _, key in ipairs({ fields.x_m.first_key, fields.x_m.next_key, fields.y_m.next_key }) do
+    local positive, negative = {}, {}
+    for i = 0, LIMITS.ARENA_HALF_EXTENT_M do
+      local digits = SMALL_INT_TOKENS[i] or tostring(i)
+      positive[i], negative[i] = key .. digits, key .. "-" .. digits
+    end
+    COORDINATE_TOKENS[key] = { [false] = positive, [true] = negative }
+  end
+end
 
 local function push(enc, token)
   local count = enc.count + 1
@@ -82,7 +117,8 @@ local function write_uint(enc, value)
     push(enc, "-")
     value = -value
   end
-  if value == 0 then return push(enc, "0") end
+  local token = SMALL_INT_TOKENS[value]
+  if token then return push(enc, token) end
   local digits = 0
   while value > 0 do
     digits = digits + 1
@@ -92,15 +128,25 @@ local function write_uint(enc, value)
   for i = digits, 1, -1 do push(enc, DIGIT_BUFFER[i]) end
 end
 
-local function write_fixed(enc, value, decimals)
-  if not wire.is_finite_number(value) then return push(enc, "0") end
-  local scale_value, negative = SCALES[decimals], value < 0
-  if negative then value = -value end
-  local scaled = assert(math.tointeger(math.floor(value * scale_value + 0.5)))
-  if scaled > 0 and negative then push(enc, "-") end
-  write_uint(enc, scaled // scale_value)
-  local fraction = scaled % scale_value
-  if fraction ~= 0 then
+local function write_fixed(enc, value, decimals, key)
+  if not wire.is_finite_number(value) then value = 0 end
+  local scale = SCALES[decimals]
+  local scaled = assert(math.tointeger(math.floor(math.abs(value) * scale + 0.5)))
+  local negative = value < 0 and scaled > 0
+  local integer_part, fraction = scaled // scale, scaled % scale
+  local tokens = COORDINATE_TOKENS[key]
+  local token = tokens and tokens[negative][integer_part]
+  if token then
+    push(enc, token)
+  else
+    if key then push(enc, key) end
+    if negative then push(enc, "-") end
+    write_uint(enc, integer_part)
+  end
+  if fraction == 0 then return end
+  if decimals == 3 then
+    push(enc, FIXED_3_FRACTION_TOKENS[fraction])
+  else
     push(enc, ".")
     local frac_len = decimals
     while fraction % 10 == 0 do fraction, frac_len = fraction // 10, frac_len - 1 end
@@ -131,12 +177,16 @@ local function write_string(enc, value)
 end
 
 -- 统一序列化器：enc.decimals 非空时按流式快照定点数与原序写出（零分配），为空时按通用浮点与判别键置顶写出。
-local function serialize_value(enc, spec, value)
+local function serialize_value(enc, spec, value, key)
   local kind = spec.type
+  if enc.decimals and (kind == "number" or kind == "angle") then
+    return write_fixed(enc, value, enc.decimals, key)
+  end
+  if key then push(enc, key) end
   if kind == "int" then
     write_uint(enc, value)
   elseif kind == "number" or kind == "angle" then
-    if enc.decimals then write_fixed(enc, value, enc.decimals) else push(enc, wire.format_number(value)) end
+    push(enc, wire.format_number(value))
   elseif kind == "bool" then
     push(enc, value and "true" or "false")
   elseif kind == "string" or kind == "enum" then
@@ -155,24 +205,27 @@ local function serialize_value(enc, spec, value)
       spec = spec.variants[value[dn]]
       if not enc.decimals then disc_name = dn end
     end
-    push(enc, "{")
     local first = true
     if disc_name then
-      push(enc, KEY_TOKENS[disc_name])
+      push(enc, spec.defs[disc_name].first_key)
       write_string(enc, value[disc_name])
       first = false
     end
     for i = 1, #spec.order do
       local name = spec.order[i]
-      if name ~= disc_name then
-        local fv = value[name]
-        if fv ~= nil then
-          if first then first = false else push(enc, ",") end
-          push(enc, KEY_TOKENS[name])
-          serialize_value(enc, spec.defs[name].spec, fv)
+      local fv = value[name]
+      if name ~= disc_name and fv ~= nil then
+        local field = spec.defs[name]
+        local packed = not first and field.packed and field.packed[fv]
+        if packed then
+          push(enc, packed)
+        else
+          serialize_value(enc, field.spec, fv, first and field.first_key or field.next_key)
         end
+        first = false
       end
     end
+    if first then push(enc, "{") end
     push(enc, "}")
   end
 end
@@ -323,9 +376,8 @@ local function run_encode(message)
     local name = spec.order[i]
     local fv = payload[name]
     if fv ~= nil then
-      push(enc, ",")
-      push(enc, KEY_TOKENS[name])
-      serialize_value(enc, spec.defs[name].spec, fv)
+      local field = spec.defs[name]
+      serialize_value(enc, field.spec, fv, field.next_key)
     end
   end
   push(enc, "}")
@@ -384,12 +436,23 @@ function M.decode_payload(payload)
   return M.decode(encoded)
 end
 
+---@class SnapshotRowCache
+---@field entity_ids integer[]
+---@field starts integer[]
+---@field ends integer[]
+---@field batch_ids integer[]
+
+---@return SnapshotRowCache
+local function new_row_cache()
+  return { entity_ids = {}, starts = {}, ends = {}, batch_ids = {} }
+end
+
 ---@class SnapshotEncoder
 ---@field out string[]
 ---@field count integer
 ---@field decimals integer
 ---@field snake_row table
----@field snake_segment_count integer
+---@field snake_segment_pool table[]
 ---@field pickup_row table
 ---@field placed_row table
 ---@field projectile_row table
@@ -397,6 +460,18 @@ end
 ---@field local_player_row table
 ---@field local_mode_count integer
 ---@field section_first boolean
+---@field memo string[]
+---@field memo_size integer
+---@field batch_source table?
+---@field batch_tick integer?
+---@field batch_decimals integer?
+---@field batch_id integer
+---@field current_cache SnapshotRowCache?
+---@field snake_cache SnapshotRowCache
+---@field pickup_cache SnapshotRowCache
+---@field placed_cache SnapshotRowCache
+---@field projectile_cache SnapshotRowCache
+---@field effect_cache SnapshotRowCache
 local Encoder = {}
 Encoder.__index = Encoder
 
@@ -404,6 +479,7 @@ local SnapshotEncoder = {}
 
 ---@return SnapshotEncoder
 function SnapshotEncoder.new()
+  prepare_snapshot_tokens()
   local shop = {}
   for _, key in pairs(definitions.UPGRADES) do
     shop[key] = { level = 0, max_level = 1, price_gold_beans = 0, at_max_level = false }
@@ -412,41 +488,84 @@ function SnapshotEncoder.new()
   return setmetatable({
     out = {}, count = 0, decimals = definitions.SNAPSHOT.POSITION_DECIMALS,
     snake_row = { segments = {}, attributes = {}, stat_pickup_counts = {}, buffs = {} },
-    snake_segment_count = 0, pickup_row = {}, placed_row = {}, projectile_row = {}, effect_row = {},
+    snake_segment_pool = {}, pickup_row = {}, placed_row = {}, projectile_row = {}, effect_row = {},
     local_player_row = { upgrades = {}, shop = shop, revive = revive, revive_backing = revive },
     local_mode_count = 0, section_first = true,
+    memo = {}, memo_size = 0, batch_id = 0,
+    snake_cache = new_row_cache(), pickup_cache = new_row_cache(), placed_cache = new_row_cache(),
+    projectile_cache = new_row_cache(), effect_cache = new_row_cache(),
   }, Encoder)
 end
 
-local function write_item(enc, item_schema, row)
+local function write_item(enc, item_schema, row, slot_index)
   if enc.section_first then enc.section_first = false else push(enc, ",") end
+  local first = enc.count + 1
   serialize_value(enc, item_schema, row)
+  local cache = enc.current_cache
+  if not cache or not slot_index or cache.batch_ids[slot_index] == enc.batch_id then return end
+  local start = enc.memo_size + 1
+  enc.memo[start] = ","
+  table.move(enc.out, first, enc.count, start + 1, enc.memo)
+  enc.memo_size = start + enc.count - first + 1
+  cache.starts[slot_index], cache.ends[slot_index] = start, enc.memo_size
+  cache.entity_ids[slot_index], cache.batch_ids[slot_index] = row.entity_id, enc.batch_id
 end
-local function end_section(enc, token)
+
+local function begin_section(enc, token, cache)
   push(enc, token)
+  enc.current_cache = enc.batch_source and cache
   enc.section_first = true
 end
 
-function Encoder:begin(seq, tick)
-  self.count, self.section_first = 0, true
+---@param snapshot_identity table? 同一模拟在同一拍内可共享公共行，省略时逐条编码
+function Encoder:begin(seq, tick, snapshot_identity)
+  if self.batch_source ~= snapshot_identity or self.batch_tick ~= tick or self.batch_decimals ~= self.decimals then
+    self.batch_source, self.batch_tick, self.batch_decimals = snapshot_identity, tick, self.decimals
+    self.batch_id = self.batch_id + 1
+    self.memo_size = 0
+  end
+  self.count = 0
   push(self, '{"version":')
   write_uint(self, definitions.VERSION)
   push(self, ',"channel":"snake:snapshot","type":"snapshot","seq":')
   write_uint(self, seq)
   push(self, ',"tick":')
   write_uint(self, tick)
-  push(self, ',"snakes":[')
+  begin_section(self, ',"snakes":[', self.snake_cache)
 end
-function Encoder:add_snake() write_item(self, SNAKE_SCHEMA, self.snake_row) end
-function Encoder:end_snakes() end_section(self, '],"pickups":[') end
-function Encoder:add_pickup() write_item(self, PICKUP_SCHEMA, self.pickup_row) end
-function Encoder:end_pickups() end_section(self, '],"placed":[') end
-function Encoder:add_placed() write_item(self, PLACED_SCHEMA, self.placed_row) end
-function Encoder:end_placed() end_section(self, '],"projectiles":[') end
-function Encoder:add_projectile() write_item(self, PROJECTILE_SCHEMA, self.projectile_row) end
-function Encoder:end_projectiles() end_section(self, '],"effects":[') end
-function Encoder:add_effect() write_item(self, EFFECT_SCHEMA, self.effect_row) end
-function Encoder:end_effects() end_section(self, "]") end
+
+---@param slot_index integer
+---@param entity_id integer
+---@return boolean
+function Encoder:reuse_row(slot_index, entity_id)
+  local cache = self.current_cache
+  if not cache or cache.batch_ids[slot_index] ~= self.batch_id or cache.entity_ids[slot_index] ~= entity_id then
+    return false
+  end
+  local first = assert(cache.starts[slot_index])
+  local last = assert(cache.ends[slot_index])
+  if self.section_first then
+    first = first + 1
+    self.section_first = false
+  end
+  table.move(self.memo, first, last, self.count + 1, self.out)
+  self.count = self.count + last - first + 1
+  return true
+end
+
+function Encoder:add_snake(index) write_item(self, SNAKE_SCHEMA, self.snake_row, index) end
+function Encoder:end_snakes() begin_section(self, '],"pickups":[', self.pickup_cache) end
+function Encoder:add_pickup(index) write_item(self, PICKUP_SCHEMA, self.pickup_row, index) end
+function Encoder:end_pickups() begin_section(self, '],"placed":[', self.placed_cache) end
+function Encoder:add_placed(index) write_item(self, PLACED_SCHEMA, self.placed_row, index) end
+function Encoder:end_placed() begin_section(self, '],"projectiles":[', self.projectile_cache) end
+function Encoder:add_projectile(index) write_item(self, PROJECTILE_SCHEMA, self.projectile_row, index) end
+function Encoder:end_projectiles() begin_section(self, '],"effects":[', self.effect_cache) end
+function Encoder:add_effect(index) write_item(self, EFFECT_SCHEMA, self.effect_row, index) end
+function Encoder:end_effects()
+  push(self, "]")
+  self.current_cache = nil
+end
 function Encoder:add_local_player()
   push(self, ',"local_player":')
   serialize_value(self, LOCAL_PLAYER_SCHEMA, self.local_player_row)

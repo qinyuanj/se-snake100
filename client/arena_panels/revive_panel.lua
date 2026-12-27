@@ -5,59 +5,33 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
+local ReviveConfig = require("client.arena_panels.revive_config")
 
-local Config = Kernel.Config
-local TICK_RATE, REVIVE, UPGRADES = Config.TICK_RATE, Config.REVIVE, Config.PERMANENT_UPGRADES
-local MAX_WAIT_TENTHS = math.tointeger(REVIVE.WAIT_MAX_S * 10) or 600
-local REVIVE_MODES, UPGRADE_IDS = Protocol.REVIVE_MODES, Protocol.UPGRADES
-local REASONS, MSG_TYPES = Protocol.REJECTION_REASONS, Protocol.MESSAGE_TYPES
-local TIME_CARD, PURCHASE_TIMEOUT = UPGRADE_IDS.REVIVE_TIME_CARD, REASONS.PURCHASE_TIMEOUT
+local TICK_RATE = Kernel.Config.TICK_RATE
+local MAX_WAIT_TENTHS = math.tointeger(Kernel.Config.REVIVE.WAIT_MAX_S * 10) or 600
+local MSG_TYPES = Protocol.MESSAGE_TYPES
+local TIME_CARD, PURCHASE_TIMEOUT = Protocol.UPGRADES.REVIVE_TIME_CARD, Protocol.REJECTION_REASONS.PURCHASE_TIMEOUT
 local MAX_TRACKED_REQUESTS = Protocol.LIMITS.MAX_TRACKED_REQUESTS
 
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, pair_text, set_visible_list = Layout.Util.round4, PanelBase.pair_text, PanelBase.set_visible_list
+local expect, place = PanelBase.expect, PanelBase.place
+local pair_text, set_visible_list = PanelBase.pair_text, PanelBase.set_visible_list
 
 local REQUIRED_METHODS = { "create_container", "create_label", "create_image", "create_button" }
-local EMPTY_TEXT, GOLD_BEAN_UNIT, PARADISE_COIN_UNIT = "", " 金豆", " 乐园币"
-local STATUS_PENDING, STATUS_READY, STATUS_UNAVAILABLE, STATUS_BUY = "待确认", "可复活", "不可用", "购买"
-local STATUS_MAX_LEVEL, STATUS_PURCHASE_OK, STATUS_REVIVE_OK = "已满级", "购买成功", "复活成功"
-local STATUS_PURCHASE_FAILED, STATUS_REVIVE_FAILED = "购买失败", "复活失败"
--- 三种复活方式的效果说明分别展示在各自区域（对齐 docs/design/gameplay-spec.md 第 5.4 节）。
-local COUNTDOWN_EFFECT_TEXT = "倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化"
+local MODE_ROWS, SHOP_ROWS = ReviveConfig.MODE_ROWS, ReviveConfig.SHOP_ROWS
+local EMPTY_TEXT, COUNTDOWN_EFFECT_TEXT = ReviveConfig.STATUS_EMPTY, ReviveConfig.COUNTDOWN_EFFECT_TEXT
+local STATUS_PENDING, STATUS_UNAVAILABLE, STATUS_BUY =
+  ReviveConfig.STATUS_PENDING, ReviveConfig.STATUS_UNAVAILABLE, ReviveConfig.STATUS_BUY
+local STATUS_MAX_LEVEL, STATUS_PURCHASE_OK, STATUS_REVIVE_OK =
+  ReviveConfig.STATUS_MAX_LEVEL, ReviveConfig.STATUS_PURCHASE_OK, ReviveConfig.STATUS_REVIVE_OK
+local STATUS_PURCHASE_FAILED, STATUS_REVIVE_FAILED = ReviveConfig.STATUS_PURCHASE_FAILED, ReviveConfig.STATUS_REVIVE_FAILED
+local PURCHASE_FAIL_TEXT, REVIVE_FAIL_TEXT = ReviveConfig.PURCHASE_FAIL_TEXT, ReviveConfig.REVIVE_FAIL_TEXT
 
--- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
-local MODE_ROWS = {
-  { id = REVIVE_MODES.PARADISE_COIN, label = "乐园币复活",
-    price_text = pair_text("p", REVIVE.PARADISE_COIN_REVIVE_PRICE, PARADISE_COIN_UNIT, ""),
-    effect_text = "立即复活，重置本局成长属性，仅保留商城永久强化" },
-  { id = REVIVE_MODES.KEEP_REVIVE, label = "保级复活",
-    price_text = pair_text("p", REVIVE.KEEP_REVIVE_PRICE_GOLD_BEANS, GOLD_BEAN_UNIT, ""),
-    effect_text = "跳过倒计时立即复活，保留阵亡前全部状态" },
-}
-local SHOP_ROWS = {
-  { id = UPGRADE_IDS.SNAKE_BODY, label = "永久蛇身", effect_text = "出生蛇身 +1 节", cfg = UPGRADES.SNAKE_BODY },
-  { id = UPGRADE_IDS.SIZE, label = "永久变大", effect_text = "体型间距 +10%", cfg = UPGRADES.SIZE },
-  { id = UPGRADE_IDS.SPEED, label = "永久加速", effect_text = "出生速度 +10%", cfg = UPGRADES.SPEED },
-  { id = UPGRADE_IDS.MAGNET, label = "永久吸力", effect_text = "吸收半径 +0.5m", cfg = UPGRADES.MAGNET },
-  { id = TIME_CARD, label = "减时卡", effect_text = "复活等待 -5s", cfg = UPGRADES.REVIVE_TIME_CARD },
-}
-for _, row in ipairs(SHOP_ROWS) do
-  pair_text("p", row.cfg.PRICE_GOLD_BEANS, GOLD_BEAN_UNIT, "")
-  for lv = 0, row.cfg.MAX_LEVELS do pair_text("l", lv, row.cfg.MAX_LEVELS, "/") end
+local function price_text(price)
+  return PanelBase.number_text(assert(math.tointeger(price)))
 end
 
-local REASON_LABELS = {
-  [REASONS.INVALID_STATE] = "当前状态不可操作", [REASONS.INSUFFICIENT_FUNDS] = "余额不足",
-  [REASONS.MAX_LEVEL] = "已满级", [REASONS.NOT_FOUND] = "商品不存在",
-  [REASONS.NOT_FOR_SALE] = "商品未在售", [REASONS.DUPLICATE] = "请勿重复提交",
-  [REASONS.RATE_LIMITED] = "操作过快", [REASONS.CONFLICT] = "请求冲突",
-  [REASONS.INVALID_PAYLOAD] = "请求参数无效", [REASONS.STALE_SEQUENCE] = "请求已过期",
-  [REASONS.EXPIRED] = "请求已超时", [PURCHASE_TIMEOUT] = "付款已超时",
-}
-local PURCHASE_FAIL_TEXT, REVIVE_FAIL_TEXT = {}, {}
-for reason, label in pairs(REASON_LABELS) do
-  PURCHASE_FAIL_TEXT[reason] = STATUS_PURCHASE_FAILED .. ": " .. label
-  REVIVE_FAIL_TEXT[reason] = STATUS_REVIVE_FAILED .. ": " .. label
+for _, row in ipairs(SHOP_ROWS) do
+  for lv = 0, row.default_max_level do pair_text("l", lv, row.default_max_level, "/") end
 end
 
 ---@class ClientRevivePanel: ClientPanelRuntime
@@ -112,7 +86,7 @@ local function refresh_modes(m)
     local id = MODE_ROWS[i].id
     local e, allowed, pending = m.modes[id], vis and m.allowed[id] == true, pm == id
     e.available, e.pending, e.enabled = allowed, pending, allowed and pm == nil
-    e.status_text = pending and STATUS_PENDING or (allowed and STATUS_READY or STATUS_UNAVAILABLE)
+    e.status_text = pending and STATUS_PENDING or (allowed and EMPTY_TEXT or STATUS_UNAVAILABLE)
   end
 end
 
@@ -162,11 +136,10 @@ function RevivePanel.new(factory, options)
     mode_list[i] = mode_v[r.id]
   end
   for i, r in ipairs(SHOP_ROWS) do
-    local cfg = r.cfg
     local e = {
-      id = r.id, label = r.label, effect_text = r.effect_text, level = 0, max_level = cfg.MAX_LEVELS,
-      level_text = pair_text("l", 0, cfg.MAX_LEVELS, "/"), price_gold_beans = cfg.PRICE_GOLD_BEANS,
-      price_text = pair_text("p", cfg.PRICE_GOLD_BEANS, GOLD_BEAN_UNIT, ""), at_max_level = false,
+      id = r.id, label = r.label, effect_text = r.effect_text, level = 0, max_level = r.default_max_level,
+      level_text = pair_text("l", 0, r.default_max_level, "/"), price_gold_beans = r.default_price,
+      price_text = price_text(r.default_price), at_max_level = false,
       unavailable = false, pending = false, enabled = false, grayed = false, status_text = STATUS_UNAVAILABLE,
     }
     shops[r.id], shop_v[r.id] = e, PanelBase.readonly(e)
@@ -195,6 +168,7 @@ end
 function RevivePanel:Init()
   if not PanelBase.begin_init(self) then return self end
   local m, C, F, Z = self._m, Tokens.COLOR, Tokens.FONT_SIZE, Tokens.Z
+  m.layout = Layout.new_revive_frame(self._frame)
   local vis = m.vis
 
   local function lbl(name, parent, col, bold, sz, align, text, empty_init)
@@ -205,6 +179,13 @@ function RevivePanel:Init()
   local function card(name, parent)
     local opts = PanelBase.card_opts(parent, C.CARD_CREAM, Z.MODAL_CARD, Tokens.STRETCH.SUB_CARD, Tokens.OPACITY.SOLID)
     return PanelBase.create_image(self, name, opts, "slot", vis)
+  end
+
+  local function price_icon(name, parent, image)
+    return PanelBase.create_image(self, name, {
+      parent = parent, image = image, color = C.TINT_WHITE, opacity = Tokens.OPACITY.SOLID,
+      touch_enabled = false, z_order = Z.MODAL_LABEL,
+    }, "slot", vis)
   end
 
   local function mk_btn(name, parent, color, tc, init_t, opt_t, map_key, id, cb_key)
@@ -227,7 +208,7 @@ function RevivePanel:Init()
   m.mask, m.bg = PanelBase.modal_shell(self, "revive", m.root, "slot", vis)
   local bg = m.bg
   m.cd_card = card("revive_countdown_card", bg)
-  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.TITLE, "left", "复活倒计时")
+  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.COUNTDOWN_CAPTION)
   m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.TITLE, "left", nil, true)
   m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.SUBTITLE, "left", COUNTDOWN_EFFECT_TEXT)
   for i, row in ipairs(MODE_ROWS) do
@@ -236,15 +217,16 @@ function RevivePanel:Init()
     local mcard = card(p .. "_card", bg)
     m.mode_rows[i] = {
       card = mcard,
+      price_icon = price_icon(p .. "_price_icon", mcard, row.price_icon),
       button = mk_btn(p .. "_button", mcard, C.BTN_GOLD, C.BTN_GOLD_TEXT, row.label, nil,
         "modes_by_id", id, "on_revive"),
       label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.TITLE, "center", row.label),
-      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.SUBTITLE, "center", row.price_text),
+      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.SUBTITLE, "left", row.price_text),
       effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.SUBTITLE, "center", row.effect_text),
       status = lbl(p .. "_status", mcard, C.TEXT_SUB, false, F.SUBTITLE, "center", nil, true),
     }
   end
-  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.TITLE, "left", "复活商城")
+  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.SHOP_TITLE)
   m.shop_card = card("revive_shop_card", bg)
   for i, row in ipairs(SHOP_ROWS) do
     local id = row.id
@@ -253,6 +235,7 @@ function RevivePanel:Init()
       button = mk_btn(p .. "_button", m.shop_card, C.BTN_BLUE, C.BTN_BLUE_TEXT, nil, STATUS_BUY,
         "shop_by_id", id, "on_purchase"),
       name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.HEADING, "left", row.label),
+      price_icon = price_icon(p .. "_price_icon", m.shop_card, row.price_icon),
       price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.HEADING, "left", nil, true),
       level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.HEADING, "left", nil, true),
       status = lbl(p .. "_status", m.shop_card, C.TEXT_SUB, false, F.HEADING, "left", row.effect_text),
@@ -263,67 +246,43 @@ function RevivePanel:Init()
   return self
 end
 
-local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
-  local f, m = self._frame, self._m
-  local scale = f.scale
-  -- 全屏复活底板铺满视口，内部内容区落入 CoreGui 与安全区之内。
-  place(self, m.root, 0, 0, sw, sh, nil, sh)
-  place(self, m.mask, 0, 0, sw, sh)
-  place(self, m.bg, 0, 0, sw, sh)
-  -- 复活界面字号整体上调两档受控字阶（4px 栅格：24->32、20->28、16->24）。
-  local tf, bf = font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.HEADING, scale)
-  local cf, cx, iw = font(Tokens.FONT_SIZE.SUBTITLE, scale), f.margin, max1(f.modal_avail_width)
-  local g_sm, g_md, g_lg = s4(8, scale, 8), s4(12, scale, 8), s4(16, scale, 8)
-  local cg, ig, fbh = s4(4, scale, 4), s4(8, scale, 4), s4(32, scale, bf + 4)
-  local h36, h28, h44 = s4(36, scale, tf + 4), s4(28, scale, cf + 4), math.max(36, round4(44 * scale), bf + 12)
-  local sch, cd_ch = g_md * 2 + #SHOP_ROWS * h44 + (#SHOP_ROWS - 1) * cg, g_md * 2 + h36 + cg + h28
-  local mch = math.max(round4(224 * scale), g_md * 2 + h36 + h28 * 3 + h44 + cg * 4)
-  local ch, top = h36 + g_sm + sch + g_lg + cd_ch + g_md + mch + g_sm + fbh, f.modal_top
-  if f.modal_avail_height > ch then
-    top = top + math.floor((f.modal_avail_height - ch) * 0.5)
-  elseif sh > ch then
-    top = math.floor((sh - ch) * 0.5)
-  end
-  -- 复活商城在上，复活区域（倒计时自动复活区 + 付费复活选项卡）在下。
-  local scy, cdy = top + h36 + g_sm, top + h36 + g_sm + sch + g_lg
-  local mode_y, srw = cdy + cd_ch + g_md, max1(iw - g_md * 2)
-  place(self, m.shop_title, cx, top, iw, h36, tf)
-  place(self, m.shop_card, cx, scy, iw, sch)
-  local sbw = math.min(math.floor(srw), math.max(64, math.floor(round4(220 * scale))))
-  local rem = math.max(4.0, srw - sbw - ig * 4)
-  local nw, pw, lw = math.floor(rem * 0.28), math.floor(rem * 0.22), math.floor(rem * 0.18)
-  local px, lx, sx = g_md + nw + ig, g_md + nw + pw + ig * 2, g_md + nw + pw + lw + ig * 3
-  for i = 1, #m.shop_rows do
-    local row, ry = m.shop_rows[i], g_md + (i - 1) * (h44 + cg)
-    place(self, row.name, g_md, ry, nw, h44, bf)
-    place(self, row.price, px, ry, pw, h44, bf)
-    place(self, row.level, lx, ry, lw, h44, bf)
-    place(self, row.status, sx, ry, rem - nw - pw - lw, h44, bf)
-    place(self, row.button, g_md + srw - sbw, ry, sbw, h44, bf)
-  end
-  place(self, m.cd_card, cx, cdy, iw, cd_ch)
-  local cinw = max1(math.floor(iw) - math.floor(g_md * 2))
-  local ccw = math.floor(math.min(round4(208 * scale), cinw))
-  local cvw = math.floor(math.min(round4(120 * scale), max1(cinw - ccw - ig)))
-  place(self, m.cd_cap, g_md, g_md, ccw, h36, tf)
-  place(self, m.cd_val, g_md + ccw + ig, g_md, cvw, h36, tf)
-  place(self, m.cd_eff, g_md, g_md + h36 + cg, cinw, h28, cf)
+local function place_rect(panel, node, rect, font_size, root_height)
+  place(panel, node, rect.x, rect.y, rect.w, rect.h, font_size, root_height)
+end
 
-  local mn = #m.mode_rows
-  local mw = max1(math.floor((iw - g_md * (mn - 1)) / mn))
-  local miw, py = max1(mw - g_md * 2), g_md + h36 + cg
-  local ey, sy, by = py + h28 + cg, py + (h28 + cg) * 2, py + (h28 + cg) * 3
-  for i = 1, mn do
-    local row = m.mode_rows[i]
-    place(self, row.card, cx + (i - 1) * (mw + g_md), mode_y, mw, mch)
-    place(self, row.label, g_md, g_md, miw, h36, tf)
-    place(self, row.price, g_md, py, miw, h28, cf)
-    place(self, row.effect, g_md, ey, miw, h28, cf)
-    place(self, row.status, g_md, sy, miw, h28, cf)
-    place(self, row.button, g_md, by, miw, h44, bf)
+local function layout_nodes(self, sw, sh)
+  local m = self._m
+  local frame = m.layout
+  Layout.compute_revive_into(sw, sh, frame)
+  place_rect(self, m.root, frame.screen, nil, sh)
+  place_rect(self, m.mask, frame.screen)
+  place_rect(self, m.bg, frame.screen)
+  place_rect(self, m.shop_title, frame.shop_title, frame.title_font)
+  place_rect(self, m.shop_card, frame.shop_card)
+  for i, row in ipairs(m.shop_rows) do
+    local rects = frame.shop_rows[i]
+    place_rect(self, row.name, rects.name, frame.body_font)
+    place_rect(self, row.price_icon, rects.price_icon)
+    place_rect(self, row.price, rects.price, frame.body_font)
+    place_rect(self, row.level, rects.level, frame.body_font)
+    place_rect(self, row.status, rects.status, frame.body_font)
+    place_rect(self, row.button, rects.button, frame.body_font)
   end
-  place(self, m.fb_text, cx, mode_y + mch + g_sm, iw, fbh, bf)
+  place_rect(self, m.cd_card, frame.countdown_card)
+  place_rect(self, m.cd_cap, frame.countdown_caption, frame.title_font)
+  place_rect(self, m.cd_val, frame.countdown_value, frame.title_font)
+  place_rect(self, m.cd_eff, frame.countdown_effect, frame.caption_font)
+  for i, row in ipairs(m.mode_rows) do
+    local rects = frame.mode_rows[i]
+    place_rect(self, row.card, rects.card)
+    place_rect(self, row.label, rects.label, frame.title_font)
+    place_rect(self, row.price_icon, rects.price_icon)
+    place_rect(self, row.price, rects.price, frame.caption_font)
+    place_rect(self, row.effect, rects.effect, frame.caption_font)
+    place_rect(self, row.status, rects.status, frame.caption_font)
+    place_rect(self, row.button, rects.button, frame.body_font)
+  end
+  place_rect(self, m.fb_text, frame.feedback_text, frame.body_font)
 end
 
 local function project(panel, width, height, visible)
@@ -411,17 +370,17 @@ function RevivePanel:Update(source)
   local shop, upgrades = lp.shop, lp.upgrades
   for i = 1, #SHOP_ROWS do
     local row = SHOP_ROWS[i]
-    local id, cfg = row.id, row.cfg
+    local id = row.id
     local e, st = m.shops[id], m.shop_ticks[id]
     if st == nil or (tick ~= nil and tick > st) then
       m.shop_ticks[id] = nil
       local item = type(shop) == "table" and shop[id] or nil
       local has = type(item) == "table"
       local lv = has and (item.level or 0) or (type(upgrades) == "table" and (upgrades[id] or 0) or 0)
-      local mlv = has and (item.max_level or cfg.MAX_LEVELS) or cfg.MAX_LEVELS
-      local price = has and (item.price_gold_beans or cfg.PRICE_GOLD_BEANS) or cfg.PRICE_GOLD_BEANS
+      local mlv = has and item.max_level or row.default_max_level
+      local price = has and item.price_gold_beans or row.default_price
       e.level, e.max_level, e.price_gold_beans = lv, mlv, price
-      e.level_text, e.price_text = pair_text("l", lv, mlv, "/"), pair_text("p", price, GOLD_BEAN_UNIT, "")
+      e.level_text, e.price_text = pair_text("l", lv, mlv, "/"), price_text(price)
       e.at_max_level, e.unavailable = (has and item.at_max_level == true) or lv >= mlv, has and item.unavailable == true
     end
     refresh_shop_one(m, id)

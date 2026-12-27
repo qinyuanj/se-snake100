@@ -59,6 +59,7 @@ Tokens.ASSET = {
   ROUND_RECT = "official://image/11081", SKILL_SLOT = "official://image/11084",
   SKILL_BTN = "official://image/10059", SKILL_BTN_PRESS = "official://image/10060",
   MODAL_MASK = "official://image/14588", MODAL_PANEL = "official://image/31003",
+  ICON_PARADISE_COIN = "official://image/15056", ICON_GOLD_BEAN = "official://image/15055",
   ICON_INK_BOMB = "official://image/16577", ICON_FIRE_RING = "official://image/14008",
   ICON_MUD_SWAMP = "official://image/21675", ICON_AUTO_TURRET = "official://image/15178",
   ICON_SCALPEL = "official://image/15803", ICON_GOLDEN_BELL = "official://image/14095",
@@ -81,5 +82,7 @@ Tokens.ASSET_META = {
 for key, uri in pairs(Tokens.ASSET) do
   if key:sub(1, 5) == "ICON_" then Tokens.ASSET_META[uri] = { w = 64, h = 64, icon = true } end
 end
+Tokens.ASSET_META[Tokens.ASSET.ICON_PARADISE_COIN] = { w = 156, h = 156, icon = true }
+Tokens.ASSET_META[Tokens.ASSET.ICON_GOLD_BEAN] = { w = 156, h = 156, icon = true }
 
 return Tokens

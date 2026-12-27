@@ -282,12 +282,49 @@ describe("server.arena 公开门面：InkBomb 与 FireRing", function()
     assert.are.same({}, sim:drain_events())
   end)
 
+  it("火环命中沿墙蛇时普通蛇阵亡，金钟罩蛇免伤并继续前进", function()
+    for _, guarded in ipairs({ false, true }) do
+      local runner = { account_id = "runner", x_m = 80, y_m = 0, heading_rad = 0 }
+      local caster = { account_id = "caster", x_m = 65.5, y_m = -10.5, heading_rad = 0 }
+      local spawns = { runner, caster }
+      local sim = Core.Simulation.new({
+        rng = H.build_rng(spawns, {
+          [1] = { roll = ROLLS.FIRE_RING, at_spawn = caster },
+          [2] = { roll = ROLLS.GOLDEN_BELL, at_spawn = runner },
+        }),
+      })
+      H.submit_spawns(sim, spawns)
+      if guarded then
+        submit_cast(sim, "runner", 3, SKILLS.GOLDEN_BELL, 14)
+      end
+      step_to(sim, 90)
+      local before = assert(H.find_snake(sim:snapshot(), "runner"))
+      assert.is_near(99.5, before.x_m, H.EPSILON)
+      assert.is_near(-math.pi / 2, before.heading_rad, H.EPSILON)
+      sim:drain_events()
+      submit_cast(sim, "caster", 3, SKILLS.FIRE_RING, 91)
+      assert.are.equal(91, sim:step())
+      local events = sim:drain_events()
+      assert.are.equal(SKILLS.FIRE_RING, events[1].skill)
+      local deaths = H.events_of_type(events, EVENTS.DEATH)
+      local after = H.find_snake(sim:snapshot(), "runner")
+      if guarded then
+        assert.are.same({}, deaths)
+        assert.is_near(-10.5, after.y_m, H.EPSILON)
+      else
+        assert.is_nil(after)
+        assert.are.equal(DEATH_CAUSES.FIRE_RING, deaths[1].cause)
+        assert.are.equal(before.entity_id, deaths[1].entity_id)
+      end
+    end
+  end)
+
   it("阵亡后 InkBomb 与 FireRing 释放均被服务端拒绝且无残留", function()
     local sim = stage_area(SKILLS.INK_BOMB, {
       { account_id = "acc-caster", x_m = 88, y_m = 0, heading_rad = 0 },
     }, { cast = false })
     local death_tick = SPAWN_TICK + PROTECTION
-    step_to(sim, death_tick)
+    H.kill_at(sim, "acc-caster", death_tick)
     assert.are.same({}, sim:snapshot().snakes)
     sim:drain_events()
     for _, c in ipairs({ { 3, SKILLS.INK_BOMB, death_tick + 1 }, { 4, SKILLS.FIRE_RING, death_tick + 8 } }) do

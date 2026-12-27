@@ -18,6 +18,7 @@ end
 
 function Helpers.parse_seconds(t) return type(t) == "string" and tonumber(t:match("(%d+%.?%d*)s")) or nil end
 
+-- 开发构建下经公开门面为无操控试玩蛇续无敌，防止多步观察期间遇敌阵亡中断。
 function Helpers.ensure_dev_immortal(sec)
   return Kernel.DevConfig.GM_ENABLED == true
     and Bootstrap.send_gm({ action = "immortal.on", value = sec or 120 }) or false

@@ -8,7 +8,8 @@ local H = require("tests.support.arena_test_helpers")
 local Config, Formulas, EV, MODES = Kernel.Config, Kernel.Formulas, Protocol.EVENT_TYPES, Protocol.REVIVE_MODES
 local SPAWN_TICK, PROT_TICKS, HALF_W = H.SPAWN_TICK, H.SPAWN_PROTECTION_TICKS, Config.ARENA.WIDTH_M / 2
 local WAIT_BASE, WAIT_MIN = Config.REVIVE.WAIT_BASE_S * Config.TICK_RATE, Config.REVIVE.WAIT_MIN_S * Config.TICK_RATE
-local DEATH_X = HALF_W - Config.SNAKE.BASE_COLLISION_RADIUS_M + H.BASE_STEP_M
+local DEATH_X = HALF_W - Config.SNAKE.BASE_COLLISION_RADIUS_M
+local DEATH_Y = (Config.SPAWN.BOUNDARY_MARGIN_M - Config.SNAKE.BASE_COLLISION_RADIUS_M) - PROT_TICKS * H.BASE_STEP_M
 local ALL_MODES = { MODES.FREE, MODES.PARADISE_COIN, MODES.KEEP_REVIVE }
 local ZERO_UP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
 local FRESH_BUFFS = {
@@ -35,7 +36,7 @@ end
 local function dead_sim(ctx, rng)
   local sim = alive_sim(ctx, rng)
   local dead_id, dt = sim:snapshot().snakes[1].entity_id, SPAWN_TICK + PROT_TICKS
-  H.step_to(sim, dt)
+  H.kill_at(sim, "acc-1", dt)
   sim:drain_events()
   return sim, dt, dead_id, lp(sim)
 end
@@ -86,7 +87,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     })
     H.assert_fields(player.revive, {
       remaining_ticks = WAIT_BASE, total_ticks = WAIT_BASE, available_modes = ALL_MODES,
-      death_x_m = H.near(DEATH_X), death_y_m = H.near(0),
+      death_x_m = H.near(DEATH_X), death_y_m = H.near(DEATH_Y),
     })
     local dec = H.round_trip_snapshot(sim:snapshot("acc-1"), 1)
     assert.are.same({ player.revive, player.upgrades }, { dec.local_player.revive, dec.local_player.upgrades })
@@ -118,7 +119,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     H.step_to(sim, 7)
     local grown = sim:snapshot().snakes[1]
     assert.are.equal(Config.SCORE.INITIAL + Config.FOOD.Food1.SCORE, grown.score)
-    H.step_to(sim, SPAWN_TICK + PROT_TICKS)
+    H.kill_at(sim, "acc-1", SPAWN_TICK + PROT_TICKS)
     sim:drain_events()
     verify_revived(sim, grown.entity_id, H.step_until_revive(sim, "acc-1"), MODES.FREE, {
       account_id = "acc-1", score = Config.SCORE.INITIAL, held_skill = H.NIL,
@@ -134,7 +135,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     assert.are.same(up, lp(sim).upgrades)
     H.step_to(sim, 7)
     assert.are.equal(s0 + Config.FOOD.Food1.SCORE, sim:snapshot().snakes[1].score)
-    H.step_to(sim, SPAWN_TICK + PROT_TICKS)
+    H.kill_at(sim, "acc-1", SPAWN_TICK + PROT_TICKS)
     sim:drain_events()
     assert.are.equal(WAIT_MIN, lp(sim).revive.total_ticks)
     H.step_until_revive(sim, "acc-1")
@@ -150,7 +151,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     H.step_until_revive(sim, "acc-1")
     assert.are.equal(1, lp(sim).session_revive_count)
     sim:drain_events()
-    H.step_many(sim, PROT_TICKS)
+    H.kill_at(sim, "acc-1", sim:snapshot().tick + PROT_TICKS)
     local next_wait = WAIT_BASE + Config.REVIVE.WAIT_PER_SESSION_REVIVE_S * Config.TICK_RATE
     assert.is_true(lp(sim).session_revive_count == 1 and lp(sim).revive.total_ticks == next_wait)
   end)
@@ -171,7 +172,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
       gold_beans = 12, paradise_coins = 130, lifetime_revive_count = 5, session_revive_count = 0, upgrades = up,
     })
     sim:drain_events()
-    H.step_many(sim, PROT_TICKS)
+    H.kill_at(sim, "acc-1", sim:snapshot().tick + PROT_TICKS)
     assert.is_true(lp(sim).session_revive_count == 0 and lp(sim).revive.total_ticks == WAIT_MIN)
   end)
 
@@ -179,7 +180,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     local sim = Core.Simulation.new({ rng = H.wall_spawn_rng({ 0.5, H.unit_for_spawn_x(-60), 0.5 }) })
     H.spawn_all(sim, { { account_id = "acc-1", color_index = 8 }, { account_id = "acc-2", color_index = 3 } })
     local old_id = sim:snapshot().snakes[1].entity_id
-    H.step_to(sim, SPAWN_TICK + PROT_TICKS)
+    H.kill_at(sim, "acc-1", SPAWN_TICK + PROT_TICKS)
     sim:drain_events()
     H.step_until_revive(sim, "acc-1")
     local snap = sim:snapshot()
@@ -208,7 +209,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
       assert.is_true(ok == false and type(err) == "string")
     end
     H.spawn_at_wall(sim, "acc-1")
-    H.step_to(sim, SPAWN_TICK + PROT_TICKS)
+    H.kill_at(sim, "acc-1", SPAWN_TICK + PROT_TICKS)
     H.assert_fields(lp(sim), { gold_beans = 9, paradise_coins = 120, lifetime_revive_count = 7, upgrades = lv })
     assert.are.same(ALL_MODES, lp(sim).revive.available_modes)
     assert.are.same(ALL_MODES, H.round_trip_snapshot(sim:snapshot("acc-1"), 1).local_player.revive.available_modes)
@@ -226,7 +227,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     H.step_to(sim, 7)
     local grown, dt = sim:snapshot().snakes[1], SPAWN_TICK + PROT_TICKS
     assert.are.equal(Formulas.initialScore(1) + Config.FOOD.Food1.SCORE, grown.score)
-    H.step_to(sim, dt)
+    H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     assert.is_true(lp(sim).revive.remaining_ticks > 0)
     cmd_step(sim, H.choose_revive_message(3, "paradise-revive-1", MODES.PARADISE_COIN), dt + 1)
@@ -264,7 +265,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     assert.is_true(#before.segments == 2 and before.buffs.giantize_ticks > 0)
 
     local dt = SPAWN_TICK + PROT_TICKS
-    H.step_to(sim, dt)
+    H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     assert.is_true(#sim:snapshot().snakes == 0)
     assert.are.same(ALL_MODES, lp(sim).revive.available_modes)
@@ -290,7 +291,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     assert.are.same({}, alive:drain_events())
 
     local dt = SPAWN_TICK + PROT_TICKS
-    H.step_to(alive, dt)
+    H.kill_at(alive, "acc-1", dt)
     alive:drain_events()
     local lp0 = lp(alive)
     assert.is_true(alive:submit("acc-1", H.choose_revive_message(6, "bad-mode", "resurrect"), dt + 1))
@@ -329,7 +330,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
       cmd_step(sim, H.choose_revive_message(sc[1], sc[2], sc[3]), dt + 1)
       sim:drain_events()
       dt = dt + 1 + PROT_TICKS
-      H.step_to(sim, dt)
+      H.kill_at(sim, "acc-1", dt)
       sim:drain_events()
       assert.are.equal(idx, lp(sim).session_revive_count)
     end
@@ -357,7 +358,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     local spawned, dt = sim:snapshot("acc-1").snakes[1], 3 + PROT_TICKS
     cmd_step(sim, H.select_color_message(4, "color-alive-dup", 9), 4)
     H.assert_fields(sim:snapshot("acc-1").snakes[1], { color_index = 5, entity_id = spawned.entity_id })
-    H.step_to(sim, dt)
+    H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     H.assert_fields(lp(sim).revive, { total_ticks = 240, remaining_ticks = 240 })
     H.step_many(sim, 60)
@@ -379,7 +380,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     H.assert_fields(lp(sim), { revive = H.NIL, session_revive_count = 1 })
     sim:drain_events()
     local dt2 = dt + 90 + PROT_TICKS
-    H.step_to(sim, dt2)
+    H.kill_at(sim, "acc-1", dt2)
     sim:drain_events()
     assert.are.equal(150, lp(sim).revive.total_ticks)
     H.step_many(sim, 30)

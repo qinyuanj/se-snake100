@@ -158,7 +158,7 @@ describe("server.arena 固定 tick 第⑨阶段计时", function()
     local sim = Core.Simulation.new({ rng = H.build_rng({ spawn }, nil, { unit_default = 0.0 }), npc_enabled = false })
     H.submit_spawns(sim, { spawn })
     local death_tick = 1 + H.SPAWN_PROTECTION_TICKS
-    H.step_to(sim, death_tick)
+    H.kill_at(sim, "acc-revive", death_tick)
     local on_death = sim:snapshot("acc-revive")
     assert.are.equal(0, #on_death.snakes)
     local total = assert(on_death.local_player.revive).remaining_ticks

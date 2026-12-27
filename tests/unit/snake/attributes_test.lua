@@ -177,9 +177,7 @@ describe("server.arena 公开门面：StatPickup 与三层属性上限", functio
     )
     H.step_to(sim, NAT_TICK + 1)
     assert_tiers(sim:snapshot().snakes[1], 6, 2, 3, 1, 0, 0)
-    while #sim:snapshot().snakes > 0 do
-      sim:step()
-    end
+    H.kill_at(sim, "acc-1", H.SPAWN_TICK + H.SPAWN_PROTECTION_TICKS)
     H.step_until_revive(sim, "acc-1")
     local rev = sim:snapshot().snakes[1]
     assert.are.equal(Formulas.initialScore(0), rev.score)

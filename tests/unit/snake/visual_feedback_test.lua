@@ -15,6 +15,13 @@ local APPEARANCE_FIELDS = {
   "appearance_key", "shape", "model_id", "mesh_id", "fallback_mesh_id", "using_fallback", "effect_id", "audio_id",
   "icon_id", "color", "alpha", "tint_color", "material_key", "skin_mode", "diameter_m", "center_height_m", "ground_m",
 }
+
+local function assert_uniform_scale(descriptor, diameter_m)
+  assert.are.equal(diameter_m, descriptor.scale_x_m, descriptor.appearance_key)
+  assert.are.equal(diameter_m, descriptor.scale_y_m, descriptor.appearance_key)
+  assert.are.equal(diameter_m, descriptor.scale_z_m, descriptor.appearance_key)
+end
+
 local SKILL_COLORS = {
   { "InkBomb", { r = 35, g = 35, b = 48 } }, { "Scalpel", { r = 220, g = 244, b = 255 } },
   { "GoldenBell", { r = 255, g = 205, b = 76 } }, { "Vacuum", { r = 105, g = 210, b = 255 } },
@@ -41,6 +48,15 @@ local function pickup(id, kind, x, y, pool)
   return { entity_id = id, pickup_kind = kind, x_m = x, y_m = y, pool = pool or Protocol.PICKUP_POOLS.NATURAL }
 end
 
+local function food_row()
+  return {
+    pickup(11, PK.FOOD1, 2, 0),
+    pickup(12, PK.FOOD3, 4, 0),
+    pickup(13, PK.FOOD5, 6, 0),
+    pickup(14, PK.FOOD10, 8, 0, Protocol.PICKUP_POOLS.DROP),
+  }
+end
+
 local function placed_of(id, kind, x, y, rem, extra)
   local p = { entity_id = id, kind = kind, owner_id = 7, color_index = 8, x_m = x, y_m = y, radius_m = 10,
     remaining_ticks = rem or 900, activation_ticks = 0 }
@@ -52,6 +68,15 @@ local function mine(x, y)
   local m = ArenaHelpers.disguise_mine()
   if x ~= nil then m.x_m, m.y_m = x, y end
   return m
+end
+
+local function mine_states(snake)
+  snake.held_skill = PSK.DISGUISE_MINE
+  return {
+    snakes = { snake },
+    pickups = { pickup(96, PK.DISGUISE_MINE, 8, 7) },
+    placed = { mine() },
+  }
 end
 
 local function ink_proj(x, y, rem, ty)
@@ -141,10 +166,47 @@ describe("client 视觉反馈配置、外观映射与生命周期", function()
       { "SnakeHead", { entity_id = 7, x_m = 4, y_m = 5, color = { r = 67, g = 97, b = 238 } } },
       { "SnakeSegment", { segment_index = 1, x_m = 3, alpha = 0.42 } },
       { "HeldSkill", { appearance_key = PSK.INK_BOMB, height_m = 2.0 } },
-      { "Pickup", { appearance_key = PK.FOOD1, diameter_m = 0.7, height_m = 0.35 } },
+      { "Pickup", { appearance_key = PK.FOOD1, diameter_m = 1.0, height_m = 0.5 } },
     }) do check_desc(f3, s[1], s[2]) end
     snap3(2, 63)
     fields(f3, { active_count = 0, destroy_count = 4 })
+  end)
+
+  it("同一镜头下四种食物与默认蛇身节等大，体型成长和巨大化只放大蛇体", function()
+    local av, factory, snap = new_vf(nil, { assert_read_only = true })
+    local snake = make_snake(7, 0, 0, 8, 0, 0)
+    av:set_local_account_id(snake.account_id)
+    local camera = av:view().camera
+    local distance_m = camera.distance_m
+    local stages = {
+      { size_tier = 0, giantize_ticks = 0, diameter_m = 1.0 },
+      { size_tier = 5, giantize_ticks = 0, diameter_m = 1.5 },
+      { size_tier = 5, giantize_ticks = 30, diameter_m = 2.5 },
+    }
+    for seq, stage in ipairs(stages) do
+      snake.attributes.size_tier = stage.size_tier
+      snake.buffs.giantize_ticks = stage.giantize_ticks
+      snap(seq, seq * Protocol.SNAPSHOT.INTERVAL_TICKS, { snakes = { snake }, pickups = food_row() })
+      assert.are.equal(7, camera.entity_id)
+      assert.are.equal(distance_m, camera.distance_m)
+      for _, kind in ipairs({ "SnakeHead", "SnakeSegment" }) do
+        assert_uniform_scale(factory:find_active(kind).descriptor, stage.diameter_m)
+      end
+
+      local foods = {}
+      for _, record in ipairs(factory:active_records("Pickup")) do
+        local food = record.descriptor
+        foods[food.appearance_key] = food
+      end
+      for _, kind in ipairs({ "Food1", "Food3", "Food5", "Food10" }) do
+        local food = assert(foods[kind], kind)
+        assert.are.equal(1.0, food.diameter_m, kind)
+        assert_uniform_scale(food, 1.0)
+        assert.are.equal(0.5, food.height_m, kind)
+        assert.are.equal(0, food.ground_m, kind)
+      end
+    end
+    av:dispose()
   end)
 
   it("六大技能生命周期与伪装地雷外观一致", function()
@@ -239,16 +301,27 @@ describe("client 视觉反馈配置、外观映射与生命周期", function()
     snap(4, 62, { snakes = { make_snake(7, 4, 5, 8, 0, 0) } })
     assert.is_true(f.active_count == 2 and prot.destroyed)
 
-    local _, fm, msnap = new_vf()
-    local _, ff, fsnap = new_vf()
-    fsnap(1, 70, { pickups = { ArenaHelpers.food5_pickup() } })
-    local food5 = ff:find_active("Pickup").descriptor
-    msnap(1, 70, { placed = { mine() } })
-    local m = check_desc(fm, "DisguiseMine", { appearance_key = "Food5", disguised_as = "Food5", shape = "sphere",
-      diameter_m = 1.8, scale_x_m = food5.diameter_m, height_m = food5.center_height_m })
-    for _, k in ipairs(APPEARANCE_FIELDS) do assert.are.same(food5[k], m.descriptor[k], k) end
-    msnap(2, 71)
-    assert.is_true(fm.active_count == 0 and fm.records[m.id].destroyed)
+    _, f, snap = new_vf()
+    local _, food_factory, food_snap = new_vf()
+    food_snap(1, 70, { pickups = { ArenaHelpers.food5_pickup() } })
+    local food5 = food_factory:find_active("Pickup").descriptor
+    snap(1, 70, mine_states(make_snake(7, 4, 5, 8, 0, 0)))
+    local m = check_desc(f, "DisguiseMine", { appearance_key = "Food5", disguised_as = "Food5", shape = "sphere" })
+    assert.are.equal("Food5", food5.appearance_key)
+    assert.are.equal("sphere", food5.shape)
+    for _, kind in ipairs({ "Pickup", "HeldSkill", "DisguiseMine" }) do
+      local descriptor = f:find_active(kind).descriptor
+      for _, field in ipairs(APPEARANCE_FIELDS) do
+        assert.are.same(food5[field], descriptor[field], field)
+      end
+      assert.are.equal(1.0, descriptor.diameter_m, kind)
+      assert_uniform_scale(descriptor, 1.0)
+    end
+    assert.are.equal(0.5, m.descriptor.height_m)
+    assert.are.equal(0.5, f:find_active("Pickup").descriptor.height_m)
+    assert.is_near(2.1, f:find_active("HeldSkill").descriptor.height_m, 1e-9)
+    snap(2, 71)
+    assert.is_true(f.active_count == 0 and f.records[m.id].destroyed)
   end)
 
   it("双渲染流同 ID 描述符隔离回收与 R1地雷头顶 跨快照复用", function()
@@ -409,36 +482,70 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     h2:destroy()
   end)
 
-  it("官模包围盒贴地：AutoTurret、食物地雷、三属性球保护壳与 Food5/Food10 缩放", function()
+  it("官模包围盒贴地：AutoTurret、四种食物与三态地雷、三属性球保护壳", function()
     local world = mount_world()
-    fire_snap(1, 70, {
-      snakes = { make_snake(7, 0, 0, 3, 0, 60) },
-      placed = { placed_of(90, PLK.AUTO_TURRET, 2, 3, 900), mine(30, 30) },
-      pickups = {
-        pickup(11, PK.FOOD3, 1, 2), pickup(12, PK.FOOD5, 5, 6), pickup(13, PK.FOOD10, 8, 9, Protocol.PICKUP_POOLS.DROP),
-        pickup(21, PK.SPEED_PICKUP, 10, 0), pickup(22, PK.SIZE_PICKUP, 14, 0), pickup(23, PK.MAGNET_PICKUP, 18, 0),
-      },
-    })
+    local snap_fields = mine_states(make_snake(7, 4, 5, 3, 0, 60))
+    snap_fields.placed[#snap_fields.placed + 1] = placed_of(90, PLK.AUTO_TURRET, 2, 3, 900)
+    for _, row in ipairs(food_row()) do snap_fields.pickups[#snap_fields.pickups + 1] = row end
+    snap_fields.pickups[#snap_fields.pickups + 1] = pickup(21, PK.SPEED_PICKUP, 10, 0)
+    snap_fields.pickups[#snap_fields.pickups + 1] = pickup(22, PK.SIZE_PICKUP, 14, 0)
+    snap_fields.pickups[#snap_fields.pickups + 1] = pickup(23, PK.MAGNET_PICKUP, 18, 0)
+    fire_snap(1, 70, snap_fields)
     check_u(assert(find_u(world, 2, 3)), {
       mesh_attempts = { "official://mesh/57287" }, SkinId = "official://skin/57287_0",
       Position = { x = 2, y = 0, z = 3 }, default_tint1 = { r = 210, g = 170, b = 123 },
       rendered_color1 = { r = 67, g = 97, b = 238 }, secondary_slot_writes = 0,
     }, { 0.3, 0.3, 0.3 }, { 0.75, 1.2, 1.2, 1e-6 })
-    local food5, m = assert(find_u(world, 5, 6)), assert(find_u(world, 30, 30))
-    check_u(assert(find_u(world, 1, 2)), {
-      mesh_id = "official://mesh/58178", rendered_color1 = { r = 229, g = 119, b = 169 }, secondary_slot_writes = 0,
-    }, nil, { 1.2, 1.2 * 3.5 / 10, 1.2, 1e-6 }, { 0, 1e-9 })
-    check_u(food5, { mesh_id = "official://mesh/58149" }, { 1.8 / 6.5, 1.8 / 6.5, 1.8 / 6.5 }, nil, { 0, 1e-9 })
-    fields(food5.Size, { x = near(1.8, 1e-6), z = near(1.8, 1e-6) })
-    check_u(assert(find_u(world, 8, 9)), { mesh_id = "official://mesh/58068" },
-      { 1.0 / 1.54, 1.0 / 1.54, 1.0 / 1.54 }, nil, { 0, 1e-9 })
-    assert.is_true(math.abs(m.Size.x - 1.8) < 1e-6 and m.Position.y == food5.Position.y)
-    fields(m, { mesh_id = food5.mesh_id, Scale = food5.Scale, rendered_color1 = food5.rendered_color1,
-      rendered_alpha = food5.rendered_alpha })
+    local food_expectations = {
+      { x = 2, mesh = "55702", scale = 1.0 },
+      { x = 4, mesh = "58178", scale = 0.1 },
+      { x = 6, mesh = "58149", scale = 1 / 6.5 },
+      { x = 8, mesh = "58068", scale = 1 / 1.54 },
+    }
+    for _, food in ipairs(food_expectations) do
+      local unit = assert(find_u(world, food.x, 0), food.mesh)
+      assert.are.equal("official://mesh/" .. food.mesh, unit.mesh_id)
+      assert.are.equal("official://skin/" .. food.mesh .. "_0", unit.SkinId)
+      assert.are.equal(0, unit.model_color1_writes)
+      assert.are.equal(0, unit.secondary_slot_writes)
+      assert.is_near(0, unit.Position.y, 1e-9)
+      assert.is_near(food.scale, unit.Scale.x, 1e-9)
+      assert.is_near(food.scale, unit.Scale.y, 1e-9)
+      assert.is_near(food.scale, unit.Scale.z, 1e-9)
+      assert.is_near(1.0, math.max(unit.Size.x, unit.Size.y, unit.Size.z), 1e-6)
+    end
+    local donut = assert(find_u(world, 4, 0))
+    assert.is_near(1.0, donut.Size.x, 1e-6)
+    assert.is_near(0.35, donut.Size.y, 1e-6, "甜甜圈必须保持自然扁平比例")
+    assert.is_near(1.0, donut.Size.z, 1e-6)
+    assert.are.same({ r = 229, g = 119, b = 169 }, donut.rendered_color1)
+
+    local food5 = assert(find_u(world, 6, 0))
+    assert.is_near(1.0, food5.Size.x, 1e-6)
+    assert.is_near(1.0, food5.Size.z, 1e-6)
+    assert.is_near(0, food5.Position.y, 1e-9)
+    local placed, pickup_mine = assert(find_u(world, 6, 7)), assert(find_u(world, 8, 7))
+    local held = assert(find_u(world, function(u)
+      return u.mesh_id == "official://mesh/58149" and u.Position.x == 4 and u.Position.z == 5
+    end))
+    assert.are.equal(food5.Position.y, placed.Position.y)
+    assert.are.equal(food5.Position.y, pickup_mine.Position.y)
+    assert.is_near(1.6, held.Position.y, 1e-9, "底面悬在默认蛇头上方 0.6 m")
+    for _, mine_unit in ipairs({ placed, pickup_mine, held }) do
+      assert.are.equal(food5.SkinId, mine_unit.SkinId)
+      assert.are.same(food5.Scale, mine_unit.Scale)
+      assert.are.same(food5.rendered_color1, mine_unit.rendered_color1)
+      assert.are.equal(food5.rendered_alpha, mine_unit.rendered_alpha)
+      assert.are.equal(0, mine_unit.model_color1_writes)
+      assert.are.equal(0, mine_unit.secondary_slot_writes)
+    end
+
     for _, c in ipairs({
       { 10, { r = 58, g = 154, b = 255 } }, { 14, { r = 80, g = 200, b = 120 } }, { 18, { r = 170, g = 120, b = 255 } },
     }) do check_u(assert(find_u(world, c[1], 0)), { rendered_color1 = c[2] }, nil, { 1, 1, 1, 1e-6 }, { 0.5, 1e-6 }) end
-    local shield = assert(find_u(world, function(u) return u.Position.x == 0 and u.rendered_alpha < 1 end))
+    local shield = assert(find_u(world, function(u)
+      return u.Position.x == 4 and u.Position.z == 5 and u.rendered_alpha < 1
+    end))
     fields(shield, { rendered_alpha = near(0.2, 1e-6), rendered_color1 = { r = 105, g = 210, b = 255 } })
     assert.is_true(math.abs(shield.Size.x - 1.55) < 1e-6 and math.abs(shield.Position.y - 0.5) < 1e-6)
   end)

@@ -14,6 +14,7 @@ local DEFAULT_SEED, NPC_RNG_SEED_SALT, SEGMENT_STRIDE = 1, 0x9e3779b9, SpatialGr
 ---@class SimulationState
 ---@field tick integer
 ---@field snapshot_tick integer
+---@field snapshot_identity table
 ---@field next_entity_id integer
 ---@field snakes table[]
 ---@field snake_capacity integer
@@ -497,6 +498,7 @@ local function reset_snake_runtime(s)
   s.protection_ticks, s.protection_start_tick, s.protection_expires_tick = 0, 0, 0
   s.mud_slowed, s.held_skill, s.leaving, s.spawn_tick = false, nil, false, 0
   s.has_direction_input, s.release_after_move, s.last_direction_input_tick, s.target_heading_rad = false, false, nil, 0
+  s.leaving_corner, s.wall_turn_sign, s.wall_tangent_rad = false, 0, 0
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0
   s.pending_death_cause, s.pending_killer_id, s.pending_killer_kind, s.pending_killer_account_id = nil, 0, nil, nil
   s.ai_target_id, s.ai_target_is_placed, s.ai_next_decision_tick, s.ai_decision_phase = 0, false, 0, 0
@@ -525,7 +527,7 @@ function State.new(options)
   local pickups = SlotPool.new(MAX_PICKUPS, reset_pickup_slot, PickupPool)
   pickups.natural_count, pickups.drop_count = 0, 0
   return setmetatable({
-    tick = 0, snapshot_tick = 0, next_entity_id = MIN_ENTITY_ID,
+    tick = 0, snapshot_tick = 0, snapshot_identity = {}, next_entity_id = MIN_ENTITY_ID,
     snakes = snakes, snake_capacity = MAX_SNAKES,
     rng = rng, npc_rng = npc_rng, npc_enabled = options.npc_enabled ~= false,
     sessions = {}, session_order = {}, account_contexts = {}, unavailable_products = {},

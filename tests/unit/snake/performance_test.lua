@@ -327,55 +327,36 @@ describe("满员性能与热路径契约", function()
     )
   end)
 
-  it("致死撞墙与死亡掉落边界拍在单拍步进下零新增堆分配并产出完整事件", function()
+  it("触边并过角的单拍全速转向零新增堆分配且不产生死亡掉落", function()
     local sim = Core.Simulation.new({
       npc_enabled = false,
-      rng = scripted_rng({ 0, 88, 0 }),
+      rng = scripted_rng({ 0, 69.4, -89.9 }),
     })
-    assert(sim:submit("wall-victim", enter_room_message(1, "wall-enter"), 1))
-    assert(sim:submit("wall-victim", select_color_message(2, "wall-color", 1), 1))
-    sim:step()
-    local snake = assert(find_snake_by_account(sim:snapshot(), "wall-victim"))
-    local snake_id = snake.entity_id
+    assert(sim:submit("wall-runner", enter_room_message(1, "wall-enter"), 1))
+    assert(sim:submit("wall-runner", select_color_message(2, "wall-color", 1), 1))
+    for _ = 1, 91 do
+      sim:step()
+    end
+    local before = assert(find_snake_by_account(sim:snapshot(), "wall-runner"))
+    assert.are.equal(0, before.buffs.protection_ticks)
     sim:drain_events()
 
-    for _ = 2, SPAWN_PROTECTION_TICKS do
+    for tick = 92, 121 do
+      collectgarbage("collect")
+      collectgarbage("stop")
+      local before_kb = heap_kb()
       sim:step()
-      sim:drain_events()
+      local delta_kb = heap_kb() - before_kb
+      collectgarbage("restart")
+      assert.is_true(delta_kb <= 0.5, "触边第 " .. tick .. " 拍堆增长 " .. delta_kb .. " KB")
     end
-    assert.is_not_nil(find_snake_by_account(sim:snapshot(), "wall-victim"))
+
+    local after = assert(find_snake_by_account(sim:snapshot(), "wall-runner"))
+    assert.are.equal(before.entity_id, after.entity_id)
+    assert.is_near(99.2, after.x_m, 1e-9)
+    assert.is_near(-99.5, after.y_m, 1e-9)
+    assert.is_near(math.pi, after.heading_rad, 1e-9)
     assert.are.same({}, sim:drain_events())
-
-    collectgarbage("collect")
-    collectgarbage("collect")
-    collectgarbage("stop")
-    local before_kb = heap_kb()
-    sim:step()
-    local delta_kb = heap_kb() - before_kb
-    collectgarbage("restart")
-
-    local drained = sim:drain_events()
-    local death_event = nil
-    local drop_event = nil
-    for i = 1, #drained do
-      local event = drained[i]
-      if event.event_type == Protocol.EVENT_TYPES.DEATH then
-        death_event = event
-      elseif event.event_type == Protocol.EVENT_TYPES.DROP then
-        drop_event = event
-      end
-    end
-    assert.is_not_nil(death_event, "撞墙边界拍必须产出死亡事件")
-    assert.are.equal(snake_id, death_event.entity_id)
-    assert.are.equal(Protocol.DEATH_CAUSES.WALL, death_event.cause)
-    assert.is_not_nil(drop_event, "撞墙死亡边界拍必须产出死亡掉落事件")
-    assert.are.equal(Protocol.PICKUP_KINDS.FOOD10, drop_event.pickup_kind)
-    assert.are.equal(snake_id, drop_event.source_entity_id)
-    assert.are.same({}, sim:drain_events(), "真实排空后事件队列必须清空")
-    assert.is_true(
-      delta_kb <= 0.5,
-      "致死撞墙边界拍堆增长应接近 0 KB，实际 " .. tostring(delta_kb) .. " KB"
-    )
   end)
 
   it("真人有主头撞身致死、归属、击杀与榜单热分支在边界拍零新增堆分配", function()
@@ -689,35 +670,103 @@ describe("满员性能与热路径契约", function()
     assert.are.equal(grid, SpatialGrid.ensure(state))
   end)
 
-  it("流式快照编码复用缓冲，稳态堆分配不超过最终线格式字符串体积", function()
+  it("同拍快照按收件人裁剪并读取最新账号数据，跨拍与跨模拟复用编码器时更新实体", function()
     local room = FullRoom.new()
     local encoder = Protocol.SnapshotEncoder.new()
-    local local_account_id = room.account_ids[1]
-    assert.is_string(room:write_snapshot(1, local_account_id, encoder))
+    local function receive(source, seq, index)
+      local account_id = source.account_ids[index]
+      local wire = source:write_snapshot(seq, account_id, encoder)
+      local message = assert(Protocol.decode(wire))
+      assert.are.equal(seq, message.seq)
+      assert.are.equal(account_id, message.local_player.account_id)
+      local fresh = Protocol.SnapshotEncoder.new()
+      fresh.decimals = encoder.decimals
+      assert.is_true(wire == source:write_snapshot(seq, account_id, fresh), "复用后快照字节不一致，序号 " .. seq)
+      return message
+    end
+
+    assert(room.sim:set_account_context("acc-1", { gold_beans = 17 }))
+    local first = receive(room, 1, 1)
+    assert.are.equal(17, first.local_player.gold_beans)
+    local snake = assert(find_snake_by_account(first, "acc-1"))
+    assert.are.equal(10, snake.score)
+    assert.are.equal(1, #snake.segments)
+    assert.is_nil(find_snake_by_account(first, "acc-100"))
+
+    local neighbor = receive(room, 2, 2)
+    assert.are.same(snake, find_snake_by_account(neighbor, "acc-1"))
+    assert.are.equal(0, neighbor.local_player.gold_beans)
+    local far = receive(room, 3, 100)
+    assert.is_nil(find_snake_by_account(far, "acc-1"))
+    assert.is_not_nil(find_snake_by_account(far, "acc-100"))
+    assert(room.sim:set_account_context("acc-1", { gold_beans = 42 }))
+    assert.are.equal(42, receive(room, 4, 1).local_player.gold_beans)
+
+    local other = FullRoom.new({ segment_scores = { 80 } })
+    local alternate = receive(other, 5, 1)
+    assert.are.equal(first.tick, alternate.tick)
+    local longer = assert(find_snake_by_account(alternate, "acc-1"))
+    assert.are.equal(80, longer.score)
+    assert.are.equal(8, #longer.segments)
+    other:step()
+    local moved = receive(other, 6, 2)
+    assert.are.equal(first.tick + 1, moved.tick)
+    assert.are.equal(-87.667, find_snake_by_account(moved, "acc-1").x_m)
+    encoder.decimals = 0
+    assert.are.equal(-88, find_snake_by_account(receive(other, 7, 1), "acc-1").x_m)
+    encoder.decimals = Protocol.SNAPSHOT.POSITION_DECIMALS
+    assert.are.same(snake, find_snake_by_account(receive(room, 8, 1), "acc-1"))
+  end)
+
+  it("同拍退房导致炮台移入地雷原槽位时，下一个收件人仍收到正确的炮台", function()
+    local room = FullRoom.new()
+    local encoder = Protocol.SnapshotEncoder.new()
+    local before = assert(Protocol.decode(room:write_snapshot(1, "acc-81", encoder)))
+    assert.are.equal(1, before.placed[1].owner_id)
+    assert.are.equal(Protocol.PLACED_KINDS.DISGUISE_MINE, before.placed[2].kind)
+    assert.are.equal(2, before.placed[3].owner_id)
+    assert.is_true(room.sim:leave("acc-1"))
+    local after = assert(Protocol.decode(room:write_snapshot(2, "acc-92", encoder)))
+    assert.are.equal(before.tick, after.tick)
+    assert.are.equal(Protocol.PLACED_KINDS.AUTO_TURRET, after.placed[1].kind)
+    assert.are.same(before.placed[3], after.placed[1])
+    for _, placed in ipairs(after.placed) do
+      assert.are_not.equal(1, placed.owner_id)
+    end
+  end)
+
+  it("跨拍给两个收件人编码长短蛇时，预热后 20 份快照的额外分配合计不超过 8 KiB", function()
+    local room = FullRoom.new()
+    local encoder = Protocol.SnapshotEncoder.new()
+    assert.is_string(room:write_snapshot(1, nil, encoder))
+    assert.is_string(room:write_snapshot(2, room.account_ids[1], encoder))
     collectgarbage("collect")
     collectgarbage("collect")
     collectgarbage("stop")
-    local before_kb = heap_kb()
+    local growth_kb = 0
     local total_bytes = 0
-    local iterations = 20
     local non_string_count = 0
-    for i = 1, iterations do
-      local wire = room:write_snapshot(10 + i, local_account_id, encoder)
-      if type(wire) == "string" then
-        total_bytes = total_bytes + #wire
-      else
-        non_string_count = non_string_count + 1
+    for batch = 1, 10 do
+      room:step()
+      local before_kb = heap_kb()
+      for index = 1, 2 do
+        local wire = room:write_snapshot(2 * batch + index, room.account_ids[index], encoder)
+        if type(wire) == "string" then
+          total_bytes = total_bytes + #wire
+        else
+          non_string_count = non_string_count + 1
+        end
       end
+      growth_kb = growth_kb + (heap_kb() - before_kb)
     end
-    local growth_kb = heap_kb() - before_kb
     collectgarbage("restart")
     assert.are.equal(0, non_string_count, "快照编码每帧都必须返回线格式字符串")
     local wire_kb = total_bytes / KB
-    local budget_kb = wire_kb * 1.25 + 8
+    local budget_kb = wire_kb + 8
     assert.is_true(
       growth_kb <= budget_kb,
       "快照编码堆增长应主要来自最终字符串，实际 " .. tostring(growth_kb)
-        .. " KB，预算 " .. tostring(budget_kb) .. " KB"
+        .. " KiB，预算 " .. tostring(budget_kb) .. " KiB"
     )
   end)
 
@@ -841,7 +890,7 @@ describe("宿主快照广播定标行为", function()
     end
   end)
 
-  it("确定性快照裁剪保留近处实体与拾取物，并剔除远处实体与拾取物", function()
+  it("快照裁剪保留近处实体和仅蛇尾落在半径边界的蛇，并剔除远处实体", function()
     local radius_m = Protocol.SNAPSHOT.CLIP_RADIUS_M
     local sim = Core.Simulation.new({
       npc_enabled = false,
@@ -849,10 +898,11 @@ describe("宿主快照广播定标行为", function()
         -- 第 6 拍与第 12 拍生成近处与远处自然拾取物（权重 1 = Food1，错开蛇头避免出生即被拾取）
         1, 4, 0,
         1, radius_m + 15, 10,
-        -- 第 13 拍依次出生本地蛇、近处蛇与远处蛇
+        -- 第 13 拍依次出生本地蛇、近处蛇、远处蛇和仅蛇尾入圈的蛇
         0, 0, 0,
         0, radius_m - 5, 0,
         0, radius_m + 15, 0,
+        0, radius_m + 8, 0,
       }),
     })
     for _ = 1, NATURAL_SPAWN_INTERVAL_TICKS * 2 do
@@ -865,6 +915,9 @@ describe("宿主快照广播定标行为", function()
     assert(sim:submit("acc-near", select_color_message(2, "clip-near-color", 2), spawn_tick))
     assert(sim:submit("acc-far", enter_room_message(1, "clip-far-enter"), spawn_tick))
     assert(sim:submit("acc-far", select_color_message(2, "clip-far-color", 3), spawn_tick))
+    assert(sim:set_account_context("acc-tail", { permanent_levels = { SNAKE_BODY = 7 } }))
+    assert(sim:submit("acc-tail", enter_room_message(1, "clip-tail-enter"), spawn_tick))
+    assert(sim:submit("acc-tail", select_color_message(2, "clip-tail-color", 4), spawn_tick))
     sim:step()
 
     local full_snapshot = sim:snapshot()
@@ -885,6 +938,10 @@ describe("宿主快照广播定标行为", function()
     assert.is_true(snake_ids[local_snake.entity_id], "本地蛇头必须保留")
     assert.is_true(snake_ids[near_snake.entity_id], "确定性近处蛇头必须保留")
     assert.is_nil(snake_ids[far_snake.entity_id], "确定性远处蛇头必须剔除")
+    local tail_only = assert(find_snake_by_account(snapshot, "acc-tail"))
+    assert.are.equal(radius_m + 8, tail_only.x_m)
+    assert.are.equal(8, #tail_only.segments)
+    assert.are.equal(radius_m, tail_only.segments[8].x_m)
 
     local pickup_ids = {}
     for i = 1, #snapshot.pickups do
@@ -899,9 +956,9 @@ describe("宿主快照广播定标行为", function()
     local sim = Core.Simulation.new({
       npc_enabled = false,
       rng = scripted_rng({
-        -- 本地蛇在右侧贴墙出生，保护到期即撞右墙进入真实复活等待
+        -- 本地蛇沿东墙向南前进至 (99.5, -18.5) 时触发阵亡
         0, 88, 0,
-        -- 近处蛇沿 +X 行进 90 拍后约在 (60, -20)，距死亡点 (99.5, 0) 约 44 m < 50 m
+        -- 近处蛇沿 +X 行进 90 拍后约在 (60, -20)，距死亡点约 40 m < 50 m
         0, 30, -20,
         -- 远处蛇沿 -X 行进，距死亡点超过 150 m > 50 m
         math.pi, -40, -20,
@@ -920,9 +977,8 @@ describe("宿主快照广播定标行为", function()
     local near_entity_id = assert(find_snake_by_account(initial, "acc-near")).entity_id
     local far_entity_id = assert(find_snake_by_account(initial, "acc-far")).entity_id
 
-    for _ = 1, SPAWN_PROTECTION_TICKS + 1 do
-      sim:step()
-    end
+    local Helpers = require("tests.support.arena_test_helpers")
+    Helpers.kill_at(sim, "acc-local", SPAWN_PROTECTION_TICKS + 1)
     local waiting_full = sim:snapshot("acc-local")
     assert.is_not_nil(waiting_full.local_player.revive)
     assert.is_number(waiting_full.local_player.revive.death_x_m)

@@ -315,6 +315,9 @@ describe("R5技能与放置物节拍边界", function()
       assert.is_true(p_ev ~= nil and c_ev ~= nil)
     end
 
+    local chase_slowdown_tick = 250
+    local fire_range_speed_tier = 5
+    local chase_speed_delta = fire_range_speed_tier - Config.ATTRIBUTES.SPEED.MAX_BASE_TIERS
     for _, c in ipairs({ { 1, 7 + GB_TICKS - 1, false }, { 2, 7 + GB_TICKS, false }, { 3, 7 + GB_TICKS + 1, true } }) do
       local drv = drivers[c[1]]
       local before = drv.sim:snapshot()
@@ -323,9 +326,17 @@ describe("R5技能与放置物节拍边界", function()
         local npc, caster = H.find_snake_by_id(before, npc_id), H.find_snake(before, "r5-gb-caster")
         if t == c[2] then d = dist(assert(caster), assert(npc)) end
         if npc ~= nil and caster ~= nil then drv:dir("r5-gb-caster", npc.x_m - caster.x_m, npc.y_m - caster.y_m, t) end
-        if t == c[2] - 1 then drv:gm("r5-gb-caster", "skill.grant", { skill = SK.FIRE_RING }, t) end
+        if t == chase_slowdown_tick then
+          drv:gm("r5-gb-caster", "attr.speed.delta", { value = chase_speed_delta }, t)
+        elseif t == c[2] - 1 then
+          drv:gm("r5-gb-caster", "skill.grant", { skill = SK.FIRE_RING }, t)
+        end
         if t == c[2] then drv:cast("r5-gb-caster", SK.FIRE_RING, t) end
         local after, evs = step_one(drv)
+        if t == chase_slowdown_tick then
+          local slowed_caster = assert(H.find_snake(after, "r5-gb-caster"))
+          assert.are.equal(fire_range_speed_tier, slowed_caster.attributes.speed_tier, "追击减速后须维持火环覆盖")
+        end
         before = after
         local cev = find_match(evs, { event_type = EV.SKILL_CAST, entity_id = cid, skill = SK.FIRE_RING })
         if cev ~= nil then cast_tick = cev.tick end

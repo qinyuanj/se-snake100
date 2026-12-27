@@ -188,7 +188,7 @@ describe("真实引擎宿主接入与入口启动", function()
       end)
     end
     if cfg.host then
-      ok_t(Host.mount())
+      if cfg.gm_mount then HH.mount_with_gm() else ok_t(Host.mount()) end
       fake:add_player(fake.local_player)
     end
     if opts == false then return engine, unhook end
@@ -222,8 +222,11 @@ describe("真实引擎宿主接入与入口启动", function()
   end
 
   local function drive_revive(wait_alive)
-    local lim = Config.ARENA.WIDTH_M / Config.MOVEMENT.BASE_SPEED_MPS + 10
-    if wait_alive then lim = Config.REVIVE.WAIT_MAX_S end
+    if not wait_alive then
+      HH.wait_until_revive_waiting(fake, fake.local_player)
+      return latest_snap()
+    end
+    local lim = Config.REVIVE.WAIT_MAX_S
     for _ = 1, math.ceil(lim * Config.TICK_RATE / SNAP_TICKS) do
       fake:advance_time(SNAP_DT)
       local s = latest_snap()
@@ -354,14 +357,14 @@ describe("真实引擎宿主接入与入口启动", function()
 
     local orig_lp, store = fake.local_player, fake:account_store()
 
-    local function remount(p, rec)
+    local function remount(p, rec, gm)
       go({ "hd" }, { "bd" })
       if p ~= nil then
         fake:set_player(p)
         ps.LocalPlayer = p
       end
       if rec ~= nil then store.data["acc-1"] = rec end
-      ok_t(Host.mount())
+      if gm then HH.mount_with_gm() else ok_t(Host.mount()) end
     end
 
     local function join_as(acc, color)
@@ -436,24 +439,14 @@ describe("真实引擎宿主接入与入口启动", function()
     local during, loaded = latest_snap(), enter_select(3)
     ok_t(during.local_player == nil and #during.snakes == 0 and loaded.local_player ~= nil and #loaded.snakes >= 1)
 
-    local rev_s, min_depth, calls = fake:ordered_store("snake_revives"), math.huge, 0
-
-    local function obs() calls, min_depth = calls + 1, math.min(min_depth, fake.task_service.depth) end
-    store.on_call, rev_s.on_call = obs, obs
-    remount(nil, HH.make_account_record(0, Config.REVIVE.PARADISE_COIN_REVIVE_PRICE, nil, 0, 0))
-    go({ "e", 4 }, { "r" }, { "cmd", H.choose_revive_message(3, "revive-1", Protocol.REVIVE_MODES.PARADISE_COIN), DT })
-    ok_t(calls > 0 and fake.task_service.spawn_calls > 0 and min_depth >= 1)
-
-    store.on_call, rev_s.on_call = nil, nil
     fake:remove_player(orig_lp)
     remount(nil, HH.make_account_record(20, 100, nil, 0, 0))
     fake:add_player(orig_lp)
     local s0 = enter_select(7)
-    local eid, score0, events, revives = s0.snakes[1].entity_id, s0.snakes[1].score, {}, {}
+    local eid, score0, events = s0.snakes[1].entity_id, s0.snakes[1].score, {}
     fake:remote(CH.EVENT).OnClientEvent:Connect(function(p)
       for _, ev in ipairs(assert(Protocol.decode(p)).events) do events[#events + 1] = ev end
     end)
-    fake:remote(CH.REVIVE).OnClientEvent:Connect(function(p) revives[#revives + 1] = assert(Protocol.decode(p)) end)
     assert.is_nil(fake.remote_events[DevConfig.GM_CHANNEL])
     for _, pl in ipairs({
       { action = "score.set", target_id = eid, x_m = 12.5, y_m = -4.5, value = 999, text = "GM" },
@@ -470,9 +463,25 @@ describe("真实引擎宿主接入与入口启动", function()
     local latest = latest_snap()
     ok_t(latest.type == MSG.SNAPSHOT and assert(HH.find_snake_by_account(latest, "acc-1")).heading_rad ~= h0)
 
+    local rev_s, min_depth, calls = fake:ordered_store("snake_revives"), math.huge, 0
+    local function obs() calls, min_depth = calls + 1, math.min(min_depth, fake.task_service.depth) end
+    store.on_call, rev_s.on_call = obs, obs
+    fake:remove_player(orig_lp)
+    remount(nil, HH.make_account_record(0, Config.REVIVE.PARADISE_COIN_REVIVE_PRICE, nil, 0, 0), true)
+    fake:add_player(orig_lp)
+    go({ "e", 4 }, { "r" }, { "cmd", H.choose_revive_message(3, "revive-1", Protocol.REVIVE_MODES.PARADISE_COIN), DT })
+    ok_t(calls > 0 and fake.task_service.spawn_calls > 0 and min_depth >= 1)
+    store.on_call, rev_s.on_call = nil, nil
+
+    fake:remove_player(orig_lp)
+    remount(nil, HH.make_account_record(20, 100, nil, 0, 0), true)
+    fake:add_player(orig_lp)
+    enter_select(6)
+    local revives = {}
+    fake:remote(CH.REVIVE).OnClientEvent:Connect(function(p) revives[#revives + 1] = assert(Protocol.decode(p)) end)
     local dead = drive_revive()
     ok_t(assert(dead.local_player).account_id == "acc-1" and dead.local_player.revive ~= nil)
-    for _, c in ipairs({ { 4, "revive-free-1", false }, { 5, "revive-after-auto", true } }) do
+    for _, c in ipairs({ { 3, "revive-free-1", false }, { 4, "revive-after-auto", true } }) do
       if c[3] then
         assert.is_not_nil(drive_revive(true))
         eq(1, #revives)
@@ -722,7 +731,7 @@ describe("真实引擎宿主接入与入口启动", function()
 
     fake:account_store().data["acc-1"] = HH.make_account_record(50, 100, nil, 0, 0)
     fake.commodity_service.auto_complete = true
-    boot(AUTO, { host = true })
+    boot(AUTO, { host = true, gm_mount = true })
     local n_init = #engine.nodes
     go(
       { "u", { "leaderboard_title", false, "hud_card_bg", false, "btn_cast_skill", false,
@@ -756,7 +765,7 @@ describe("真实引擎宿主接入与入口启动", function()
       SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0,
     }
     fake:account_store().data["acc-1"] = HH.make_account_record(50, 100, max_up, 0, 0)
-    boot(AUTO, { host = true })
+    boot(AUTO, { host = true, gm_mount = true })
     local purchases = collect_cmds(MSG.PURCHASE_REQUEST)
     go(
       { "e", 6 }, { "r" },

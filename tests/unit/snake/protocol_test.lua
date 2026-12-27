@@ -620,6 +620,8 @@ describe("双端协议与安全编解码", function()
       held_skill = Protocol.SKILLS.INK_BOMB, leaving = false,
     })
     r.segments[1], r.segments[2] = { x_m = 11.3456, y_m = -7.8904 }, { x_m = 10.3456, y_m = -7.8904 }
+    r.segments[3] = { x_m = -0.0005, y_m = -0.0004 }
+    r.segments[4] = { x_m = 99.9996, y_m = -99.9996 }
     copy_into(r.attributes, { speed_tier = 1, size_tier = 0, magnet_tier = 2 })
     copy_into(r.stat_pickup_counts, { speed = 1, size = 0, magnet = 2 })
     copy_into(r.buffs, {
@@ -642,6 +644,8 @@ describe("双端协议与安全编解码", function()
     local first = decode_ok(first_wire)
     H.assert_fields(first, { version = 3, seq = 11, tick = 6 })
     H.assert_fields(first.snakes[1], { x_m = 12.346, y_m = -7.89, heading_rad = 1.235 })
+    assert.are.same({ x_m = -0.001, y_m = 0 }, first.snakes[1].segments[3])
+    assert.are.same({ x_m = 100, y_m = -100 }, first.snakes[1].segments[4])
     assert.are.equal("acc-1", first.local_player.account_id)
     assert.are.equal(first_wire, encode_ok(first))
 

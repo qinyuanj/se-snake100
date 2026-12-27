@@ -198,13 +198,14 @@ describe("购买交错时序", function()
     reset()
     local p3 = join()
     local first, paid = stage_A_B(p3)
-    local o3, limit = join("other-buyer", 2), Protocol.LIMITS.MAX_TRACKED_REQUESTS
     run(p3, {
       { "w" }, { "t", "late", UP.MAGNET }, { "pe", "not_for_sale" }, { "b", "prompt-failed", UP.SPEED },
       { "pe", nil }, { "r", CH.SHOP, 4, { request_id = "prompt-failed", ok = false } }, { "c", 4 },
-      { "f", first, 1, o3 }, { "p", UP.SIZE, 1, o3 }, { "sa", UP.SPEED, false },
     })
+    local o3, limit = join("other-buyer", 2), Protocol.LIMITS.MAX_TRACKED_REQUESTS
+    run(p3, { { "f", first, 1, o3 } })
     eq(o3, assert(com.prompt_calls[5]).player)
+    run(p3, { { "p", UP.SIZE, 1, o3 }, { "sa", UP.SPEED, false } })
     for i = 1, limit do send(p3, MT.PURCHASE_REQUEST, "unlisted-" .. i, { product = UP.SPEED }) end
     local rc = limit + 5
     run(p3, {
