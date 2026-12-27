@@ -298,6 +298,27 @@ describe("真实引擎宿主接入与入口启动", function()
     return lcounts(u.JoystickStart, u.JoystickMove, u.JoystickEnd)
   end
 
+  local function input_lcounts()
+    local u = engine.user_input_service
+    return lcounts(u.JoystickStart, u.JoystickMove, u.JoystickEnd, u.InputBegan, u.InputEnded)
+  end
+
+  local function key_obj(key_name, input_type)
+    local E = _G.Enums
+    return {
+      UserInputType = input_type ~= nil and input_type or E.UserInputType.Keyboard,
+      KeyCode = type(key_name) == "string" and E.KeyCode[key_name] or key_name,
+    }
+  end
+
+  local function key_down(key_name, processed, input_type)
+    engine.user_input_service.InputBegan:Fire(key_obj(key_name, input_type), processed == true)
+  end
+
+  local function key_up(key_name, processed, input_type)
+    engine.user_input_service.InputEnded:Fire(key_obj(key_name, input_type), processed == true)
+  end
+
   local function assert_no_custom_js()
     assert.is_nil(engine:find("joystick_move"))
     assert.is_nil(engine:find("joystick_move_knob"))
@@ -1789,5 +1810,249 @@ describe("真实引擎宿主接入与入口启动", function()
     local after_dispose = { Visible = true }
     p_online.CharacterAdded:Fire(after_dispose)
     assert.is_true(after_dispose.Visible)
+  end)
+
+  it("PC 端 WASD 方向映射、过滤、摇杆仲裁、五模式门控、失焦防卡键与回滚清理", function()
+    local uis, dirs = mount_joystick(true)
+    same({ 1, 1, 1, 1, 1 }, input_lcounts())
+    local diag = -math.sqrt(0.5)
+
+    local function expect_last(ex, ey, lbl)
+      local last = assert(dirs[#dirs], lbl)
+      ok_t(math.abs(last[1] - ex) <= 1e-6 and math.abs(last[2] - ey) <= 1e-6,
+        string.format("%s: 期望 (%.4f, %.4f)，实际 (%.4f, %.4f)", lbl, ex, ey, last[1], last[2]))
+    end
+
+    -- 1. 单键 W/A/S/D、组合斜向 W+D 归一化、OS 连发去重、对冲归零与松键幂等。
+    key_down("W")
+    expect_last(0, -1, "单键 W（屏幕上 -> 世界 -Z）")
+    local n_after_w = #dirs
+    key_down("W")
+    eq(n_after_w, #dirs, "OS 连发重复 InputBegan 不重复发包")
+
+    adv()
+    key_down("D")
+    expect_last(diag, diag, "斜向 W+D 归一化到 (-√2/2, -√2/2)")
+
+    adv()
+    key_up("W")
+    expect_last(-1, 0, "松开 W 后切回单键 D（屏幕右 -> 世界 -X）")
+
+    adv()
+    key_down("A")
+    expect_last(0, 0, "A+D 对冲归零")
+    adv()
+    key_up("A")
+    expect_last(-1, 0, "松开 A 后恢复单键 D")
+    adv()
+    key_up("D")
+    expect_last(0, 0, "全部松键归零")
+    local n_idle = #dirs
+    adv()
+    key_up("D")
+    eq(n_idle, #dirs, "重复松键幂等不发多余零包")
+
+    adv()
+    key_down("S")
+    expect_last(0, 1, "单键 S（屏幕下 -> 世界 +Z）")
+    adv()
+    key_down("W")
+    expect_last(0, 0, "W+S 对冲归零")
+    adv()
+    key_up("W")
+    expect_last(0, 1, "松开 W 后恢复单键 S")
+    adv()
+    key_up("S")
+    expect_last(0, 0, "松开 S 归零")
+
+    adv()
+    key_down("A")
+    expect_last(1, 0, "单键 A（屏幕左 -> 世界 +X）")
+    adv()
+    key_up("A")
+    expect_last(0, 0, "松开 A 归零")
+
+    -- 2. gameProcessedEvent、非键盘 UserInputType、非 WASD 键与非法 input_obj 过滤；InputEnded 不受 processed 拦截。
+    local n_before_filter = #dirs
+    adv()
+    key_down("W", true)
+    key_down("W", false, _G.Enums.UserInputType.MouseButton1)
+    key_down("Space")
+    uis.InputBegan:Fire(nil, false)
+    uis.InputBegan:Fire(setmetatable({}, { __index = function() error("bad input") end }), false)
+    eq(n_before_filter, #dirs, "processed/非键盘/无关键/异常对象均应忽略")
+    assert.is_false(uis:IsKeyDown(_G.Enums.KeyCode.W), "非键盘与 processed 事件不得置位 IsKeyDown")
+
+    key_down("W")
+    expect_last(0, -1, "正常按下 W 生效")
+    adv()
+    key_up("W", true)
+    expect_last(0, 0, "gameProcessedEvent=true 时 InputEnded 仍正常松键归零")
+
+    -- 3. 相机旋转与非法基底回退：WASD 与摇杆映射保持完全一致。
+    local rot_cf = { RightVector = { x = 0, y = 0, z = -1 }, LookVector = { x = -0.8, y = -0.6, z = 0 } }
+    local bad_cf = { RightVector = { x = math.huge, y = 0, z = 0 }, LookVector = { x = 0, y = -0.8, z = -0.6 } }
+    adv()
+    engine.camera.CFrame = rot_cf
+    key_down("W")
+    expect_last(-1, 0, "旋转相机下 W 映射 LookVector 水平投影")
+    adv()
+    engine.camera.CFrame = rot_cf
+    key_down("D")
+    expect_last(diag, diag, "旋转相机下 W+D 归一化投影")
+    adv()
+    engine.camera.CFrame = rot_cf
+    key_up("W")
+    expect_last(0, -1, "旋转相机下 D 映射 RightVector 水平投影")
+    adv()
+    engine.camera.CFrame = rot_cf
+    key_up("D")
+    expect_last(0, 0, "旋转相机松键归零")
+
+    adv()
+    engine.camera.CFrame = bad_cf
+    key_down("W")
+    expect_last(0, -1, "非法相机基底回退 W -> (0, -1)")
+    adv()
+    engine.camera.CFrame = bad_cf
+    key_up("W")
+    expect_last(0, 0, "非法基底松键归零")
+    engine.camera.CFrame = nil
+
+    -- 4. 摇杆优先于 WASD；摇杆松手或回中后平滑接管仍按住的 WASD 方向。
+    adv()
+    key_down("W")
+    expect_last(0, -1, "先按住 W")
+    adv()
+    go({ "jd", 1, 0 })
+    expect_last(-1, 0, "摇杆激活时优先于 WASD")
+    local n_joy = #dirs
+    adv()
+    key_down("D")
+    key_up("D")
+    eq(n_joy, #dirs, "摇杆活跃期间离散按键切换不覆盖摇杆")
+    adv()
+    go({ "je" })
+    expect_last(0, -1, "摇杆松手后平滑接管仍按住的 W")
+
+    adv()
+    go({ "jd", 1, 0 })
+    expect_last(-1, 0, "再次由摇杆接管")
+    adv()
+    go({ "jm", 0.01, 0, 0.01 })
+    expect_last(0, -1, "摇杆回中死区后平滑接管仍按住的 W")
+    adv()
+    key_up("W")
+    expect_last(0, 0, "最终松开 W 归零")
+
+    -- 5. 窗口失焦丢 InputEnded：修改 _keys_down 后推进 1 帧自动防卡键。
+    adv()
+    key_down("W")
+    expect_last(0, -1, "失焦测试先按住 W")
+    uis._keys_down[_G.Enums.KeyCode.W] = false
+    adv()
+    expect_last(0, 0, "失焦丢 InputEnded 后推进 1 帧自动归零")
+
+    adv()
+    key_down("W")
+    adv()
+    key_down("D")
+    expect_last(diag, diag, "失焦组合键先按住 W+D")
+    uis._keys_down[_G.Enums.KeyCode.W] = false
+    adv()
+    expect_last(-1, 0, "仅丢 W 松键后推进 1 帧自动切到仍按住的 D")
+    adv()
+    key_up("D")
+    expect_last(0, 0, "松开 D 归零")
+
+    -- 6. 五模式门控：SelectColor / DevGM / Leaderboard / ReviveWaiting / left 拦截与释放，切回 HUD 自动同步。
+    boot(ACC_AUTO, { gm = true })
+    local gate_dirs = {}
+    fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
+      local m = Protocol.decode(payload)
+      if m ~= nil and m.type == MSG.DIRECTION_INPUT then gate_dirs[#gate_dirs + 1] = { m.direction_x, m.direction_y } end
+    end)
+    key_down("W")
+    eq(0, #gate_dirs, "SelectColor 模式下忽略按键按下")
+    -- 保持 W 按住切入 HUD，切入瞬间自动同步并生效。
+    snap(1)
+    same({ { 0, -1 } }, gate_dirs, "切入 HUD 时按住的 W 自动生效")
+
+    -- 切入 DevGM 立刻归零，DevGM 下忽略新按键。
+    adv()
+    click("gm_toggle")
+    same({ 0, 0 }, gate_dirs[#gate_dirs], "切入 DevGM 立刻归零")
+    local n_gm = #gate_dirs
+    key_down("D")
+    eq(n_gm, #gate_dirs, "DevGM 模式下忽略按下")
+
+    -- 切入 Leaderboard 忽略按键；切出期间松开 W 与 D，回到 HUD 无残留。
+    click("btn_toggle_leaderboard")
+    key_down("A")
+    eq(n_gm, #gate_dirs, "Leaderboard 模式下忽略按下")
+    key_up("W")
+    key_up("D")
+    key_up("A")
+    click("btn_toggle_leaderboard")
+    eq(n_gm, #gate_dirs, "切出期间松键后回到 HUD 无残留方向")
+
+    -- HUD 下按 D，切入 Leaderboard 归零，不松手再关榜回 HUD 自动恢复 D。
+    adv()
+    key_down("D")
+    same({ -1, 0 }, gate_dirs[#gate_dirs], "HUD 按 D 生效")
+    adv()
+    click("btn_toggle_leaderboard")
+    same({ 0, 0 }, gate_dirs[#gate_dirs], "切入 Leaderboard 立刻归零")
+    adv()
+    click("btn_toggle_leaderboard")
+    same({ -1, 0 }, gate_dirs[#gate_dirs], "未松手切回 HUD 自动恢复 D")
+
+    -- 阵亡进 ReviveWaiting 立刻归零，期间忽略按键；松开 D 回 HUD 无残留。
+    adv()
+    snap(2, "revive")
+    same({ 0, 0 }, gate_dirs[#gate_dirs], "进入 ReviveWaiting 立刻归零")
+    local n_rev = #gate_dirs
+    key_down("S")
+    eq(n_rev, #gate_dirs, "ReviveWaiting 模式下忽略按下")
+    key_up("D")
+    key_up("S")
+    snap(3)
+    eq(n_rev, #gate_dirs, "复活回 HUD 无残留")
+
+    -- 离开竞技场（left）立刻释放并归零。
+    adv()
+    key_down("W")
+    same({ 0, -1 }, gate_dirs[#gate_dirs], "HUD 按 W 生效")
+    adv()
+    snap(4, "left")
+    same({ 0, 0 }, gate_dirs[#gate_dirs], "离开竞技场立刻归零")
+    local n_left = #gate_dirs
+    key_down("A")
+    eq(n_left, #gate_dirs, "离场后忽略按下")
+    key_up("W")
+    key_up("A")
+
+    -- 7. InputEnded.Connect 抛错触发 Spoke 完整回滚全部 5 个信号，重试后恢复；dispose 断开全部 5 个连接并归零。
+    boot(false)
+    local r_end = patch(engine.user_input_service.InputEnded, "Connect", "sim_input_ended_fail", true)
+    local rb_dirs = {}
+    fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
+      local m = Protocol.decode(payload)
+      if m ~= nil and m.type == MSG.DIRECTION_INPUT then rb_dirs[#rb_dirs + 1] = { m.direction_x, m.direction_y } end
+    end)
+    ok_t(Boot.init(ACC_AUTO))
+    same({ 0, 0, 0, 0, 0 }, input_lcounts(), "InputEnded 连接失败须回滚全部 5 个输入信号")
+    r_end()
+    adv(1.1)
+    same({ 1, 1, 1, 1, 1 }, input_lcounts(), "重试挂载后全部 5 个输入信号恢复")
+    snap(1)
+    key_down("W")
+    same({ { 0, -1 } }, rb_dirs, "恢复挂载后 WASD 生效")
+    adv()
+    ok_t(Boot.dispose())
+    same({ { { 0, -1 }, { 0, 0 } }, { 0, 0, 0, 0, 0 } }, { rb_dirs, input_lcounts() }, "dispose 归零并断开全部 5 个连接")
+    key_down("D")
+    key_up("D")
+    eq(2, #rb_dirs, "dispose 后键盘事件不再触发方向包")
   end)
 end)

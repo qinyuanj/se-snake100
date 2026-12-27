@@ -71,6 +71,8 @@ local function default_ui_enums(fake)
       Joystick = 1, JumpButton = 2, RollButton = 3, RushButton = 4,
       LiftButton = 5, BattleButton = 6, ResetButton = 7,
     },
+    UserInputType = { None = 0, MouseButton1 = 1, Keyboard = 6, Touch = 7 },
+    KeyCode = { W = 87, A = 65, S = 83, D = 68, Space = 32, Escape = 27 },
     TextFontType = { YUANTI_REGULAR = "regular", YUANTI_BOLD = "bold" },
     EUITextHorizontalAlignment = { Left = 0, Center = 1, Right = 2 },
     EUITextVerticalAlignment = { Top = 0, Center = 1, Bottom = 2 },
@@ -342,10 +344,14 @@ function FakeWorld.install_engine(fake, opts)
     JoystickStart = Signal.new(),
     JoystickMove = Signal.new(),
     JoystickEnd = Signal.new(),
+    InputBegan = Signal.new(),
+    InputEnded = Signal.new(),
     _move_vec = { x = 0, y = 0 },
     _move_len = 0,
+    _keys_down = {},
   }
   local move_fire, end_fire = uis.JoystickMove.Fire, uis.JoystickEnd.Fire
+  local began_fire, ended_fire = uis.InputBegan.Fire, uis.InputEnded.Fire
   function uis.JoystickMove:Fire(x, y, len)
     uis._move_vec.x, uis._move_vec.y = type(x) == "number" and x or 0, type(y) == "number" and y or 0
     uis._move_len = type(len) == "number" and len or 0
@@ -355,8 +361,25 @@ function FakeWorld.install_engine(fake, opts)
     uis._move_vec.x, uis._move_vec.y, uis._move_len = 0, 0, 0
     end_fire(self, ...)
   end
+  local function read_key_input(obj) return obj.UserInputType, obj.KeyCode end
+  local kb_type = ctors.Enums.UserInputType.Keyboard
+  function uis.InputBegan:Fire(input_obj, processed)
+    if type(input_obj) == "table" and processed ~= true then
+      local ok, uit, kc = pcall(read_key_input, input_obj)
+      if ok and kc ~= nil and (uit == nil or uit == kb_type) then uis._keys_down[kc] = true end
+    end
+    began_fire(self, input_obj, processed)
+  end
+  function uis.InputEnded:Fire(input_obj, processed)
+    if type(input_obj) == "table" then
+      local ok, uit, kc = pcall(read_key_input, input_obj)
+      if ok and kc ~= nil and (uit == nil or uit == kb_type) then uis._keys_down[kc] = false end
+    end
+    ended_fire(self, input_obj, processed)
+  end
   function uis:GetJoystickMoveVector() return self._move_vec end
   function uis:GetJoystickMoveLength() return self._move_len end
+  function uis:IsKeyDown(key_code) return self._keys_down[key_code] == true end
   state.core_gui, state.starter_gui, state.user_input_service = core_gui, starter_gui, uis
   fake.services.StarterGui, fake.services.UserInputService = starter_gui, uis
   ctors.World = {
