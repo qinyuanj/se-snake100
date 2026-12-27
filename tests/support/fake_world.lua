@@ -29,6 +29,22 @@ local function ctor(keys, tbl, field, fake, tag)
   end
 end
 
+local function make_cframe_obj(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+  local cf = {
+    x = x or 0, y = y or 0, z = z or 0,
+    r00 = r00 or 1, r01 = r01 or 0, r02 = r02 or 0,
+    r10 = r10 or 0, r11 = r11 or 1, r12 = r12 or 0,
+    r20 = r20 or 0, r21 = r21 or 0, r22 = r22 or 1,
+  }
+  function cf:GetComponents()
+    return self.x, self.y, self.z,
+      self.r00, self.r01, self.r02,
+      self.r10, self.r11, self.r12,
+      self.r20, self.r21, self.r22
+  end
+  return cf
+end
+
 local function make_math_ctors(tbl, fake, vec3_class)
   return {
     Vector2 = { New = ctor({ "x", "y" }, tbl, "vector2_calls") },
@@ -36,7 +52,13 @@ local function make_math_ctors(tbl, fake, vec3_class)
     Vector4 = { New = ctor({ "x", "y", "z", "w" }) },
     Color = { New = ctor({ "r", "g", "b", "a" }) },
     Color3 = { FromRGB = ctor({ "r", "g", "b" }) },
-    CFrame = { LookAlong = ctor({ "position", "direction", "up" }, tbl, "cframe_lookalong_calls") },
+    CFrame = {
+      New = function(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+        if tbl ~= nil then tbl.cframe_new_calls = (tbl.cframe_new_calls or 0) + 1 end
+        return make_cframe_obj(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+      end,
+      LookAlong = ctor({ "position", "direction", "up" }, tbl, "cframe_lookalong_calls"),
+    },
   }
 end
 
@@ -64,6 +86,24 @@ local function make_unit(unit_type, values, world, is_engine, on_mesh)
   })
 
   function u.SetSlotModelColor(_, s, i, c) cc[#cc + 1] = { slot = s, color_index = i, color = c } end
+
+  function u.PivotTo(_, cf)
+    u.CFrame = cf
+    u.pivot_to_calls = (u.pivot_to_calls or 0) + 1
+    if type(cf) == "table" and cf.x ~= nil then
+      if type(u.Position) == "table" then
+        u.Position.x, u.Position.y, u.Position.z = cf.x, cf.y, cf.z
+      else
+        u.Position = { x = cf.x, y = cf.y, z = cf.z }
+      end
+    end
+  end
+
+  function u.GetPivot()
+    if u.CFrame ~= nil then return u.CFrame end
+    local p = u.Position or { x = 0, y = 0, z = 0 }
+    return make_cframe_obj(p.x, p.y, p.z)
+  end
 
   function u.Destroy()
     u.destroy_calls = u.destroy_calls + 1
@@ -114,6 +154,19 @@ local function install_render_unit(world, values)
   store = make_unit("RenderUnit", values, world, false, on_mesh)
   store.RenderMeshId, store.SkinId, store.Size = nil, "", { x = 1, y = 1, z = 1 }
   store.Scale, store.model_color1_writes, store.secondary_slot_writes = values.Scale or { x = 1, y = 1, z = 1 }, 0, 0
+  store.pivot_to_calls = 0
+  function store.PivotTo(_, cf)
+    if world.on_write ~= nil then world.on_write(store, "PivotTo", cf) end
+    store.CFrame = cf
+    store.pivot_to_calls = store.pivot_to_calls + 1
+    if type(cf) == "table" and cf.x ~= nil then
+      if type(store.Position) == "table" then
+        store.Position.x, store.Position.y, store.Position.z = cf.x, cf.y, cf.z
+      else
+        store.Position = { x = cf.x, y = cf.y, z = cf.z }
+      end
+    end
+  end
   for k in pairs(SECONDARY_COLORS) do store[k] = copy_rgb(WHITE_RGB) end
   store.default_tint1, store.rendered_color1, store.rendered_alpha =
     copy_rgb(DEFAULT_TINT), copy_rgb(store.ModelColor1), store.ModelAlpha

@@ -497,52 +497,65 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
       rendered_color1 = { r = 67, g = 97, b = 238 }, secondary_slot_writes = 0,
     }, { 0.3, 0.3, 0.3 }, { 0.75, 1.2, 1.2, 1e-6 })
     local food_expectations = {
-      { x = 2, mesh = "55702", scale = 1.0 },
-      { x = 4, mesh = "58178", scale = 0.1 },
-      { x = 6, mesh = "58149", scale = 1 / 6.5 },
-      { x = 8, mesh = "58068", scale = 1 / 1.54 },
+      { x = 2, kind = "Food1", mesh = "55702" },
+      { x = 4, kind = "Food3", mesh = "58178" },
+      { x = 6, kind = "Food5", mesh = "58149" },
+      { x = 8, kind = "Food10", mesh = "58068" },
     }
+    local function find_near(x, z, mesh)
+      return find_u(world, function(u)
+        return (mesh == nil or u.mesh_id == mesh)
+          and math.abs(u.Position.x - x) < 0.35 and math.abs(u.Position.z - z) < 0.35
+      end)
+    end
+    local trough_min = CFG.PICKUP_MOTION.HOVER_CENTER_CLEARANCE_M - CFG.PICKUP_MOTION.BOB_AMPLITUDE_M
     for _, food in ipairs(food_expectations) do
-      local unit = assert(find_u(world, food.x, 0), food.mesh)
+      local unit = assert(find_near(food.x, 0, "official://mesh/" .. food.mesh), food.mesh)
+      local cal = assert(CFG.PICKUP_CALIBRATION[food.kind], food.kind)
       assert.are.equal("official://mesh/" .. food.mesh, unit.mesh_id)
       assert.are.equal("official://skin/" .. food.mesh .. "_0", unit.SkinId)
       assert.are.equal(0, unit.model_color1_writes)
       assert.are.equal(0, unit.secondary_slot_writes)
-      assert.is_near(0, unit.Position.y, 1e-9)
-      assert.is_near(food.scale, unit.Scale.x, 1e-9)
-      assert.is_near(food.scale, unit.Scale.y, 1e-9)
-      assert.is_near(food.scale, unit.Scale.z, 1e-9)
-      assert.is_near(1.0, math.max(unit.Size.x, unit.Size.y, unit.Size.z), 1e-6)
+      assert.is_false(unit.IsStaticOptimization)
+      assert.is_true(unit.Position.y >= trough_min - 1e-6, food.kind .. " 悬空不得穿地")
+      assert.is_near(cal.scale, unit.Scale.x, 1e-9)
+      assert.is_near(cal.scale, unit.Scale.y, 1e-9)
+      assert.is_near(cal.scale, unit.Scale.z, 1e-9)
     end
-    local donut = assert(find_u(world, 4, 0))
-    assert.is_near(1.0, donut.Size.x, 1e-6)
-    assert.is_near(0.35, donut.Size.y, 1e-6, "甜甜圈必须保持自然扁平比例")
-    assert.is_near(1.0, donut.Size.z, 1e-6)
+    local donut = assert(find_near(4, 0, "official://mesh/58178"))
     assert.are.same({ r = 229, g = 119, b = 169 }, donut.rendered_color1)
+    assert.is_true(donut.Scale.x > 0.095 and donut.Scale.x < 0.11, "甜甜圈按 55° 投影包络 0.90m 档归一化")
 
-    local food5 = assert(find_u(world, 6, 0))
-    assert.is_near(1.0, food5.Size.x, 1e-6)
-    assert.is_near(1.0, food5.Size.z, 1e-6)
-    assert.is_near(0, food5.Position.y, 1e-9)
-    local placed, pickup_mine = assert(find_u(world, 6, 7)), assert(find_u(world, 8, 7))
+    local food5 = assert(find_near(6, 0, "official://mesh/58149"))
+    local placed, pickup_mine = assert(find_near(6, 7, "official://mesh/58149")),
+      assert(find_near(8, 7, "official://mesh/58149"))
     local held = assert(find_u(world, function(u)
       return u.mesh_id == "official://mesh/58149" and u.Position.x == 4 and u.Position.z == 5
     end))
-    assert.are.equal(food5.Position.y, placed.Position.y)
-    assert.are.equal(food5.Position.y, pickup_mine.Position.y)
-    assert.is_near(1.6, held.Position.y, 1e-9, "底面悬在默认蛇头上方 0.6 m")
-    for _, mine_unit in ipairs({ placed, pickup_mine, held }) do
+    assert.is_true(placed.Position.y >= trough_min - 1e-6)
+    assert.is_true(pickup_mine.Position.y >= trough_min - 1e-6)
+    assert.is_near(1.6, held.Position.y, 1e-9, "头顶持有技能底面悬在默认蛇头上方 0.6 m 不受地面悬空影响")
+    for _, mine_unit in ipairs({ placed, pickup_mine }) do
       assert.are.equal(food5.SkinId, mine_unit.SkinId)
       assert.are.same(food5.Scale, mine_unit.Scale)
       assert.are.same(food5.rendered_color1, mine_unit.rendered_color1)
       assert.are.equal(food5.rendered_alpha, mine_unit.rendered_alpha)
       assert.are.equal(0, mine_unit.model_color1_writes)
       assert.are.equal(0, mine_unit.secondary_slot_writes)
+      assert.is_true(mine_unit.pivot_to_calls >= 1)
     end
+    assert.are.equal(0, held.pivot_to_calls, "头顶持有技能不参与地面拾取物自转")
+    assert.are.equal(food5.SkinId, held.SkinId)
+    assert.are.same(food5.rendered_color1, held.rendered_color1)
 
     for _, c in ipairs({
       { 10, { r = 58, g = 154, b = 255 } }, { 14, { r = 80, g = 200, b = 120 } }, { 18, { r = 170, g = 120, b = 255 } },
-    }) do check_u(assert(find_u(world, c[1], 0)), { rendered_color1 = c[2] }, nil, { 1, 1, 1, 1e-6 }, { 0.5, 1e-6 }) end
+    }) do
+      local stat_u = assert(find_near(c[1], 0, "official://mesh/59274"))
+      fields(stat_u, { rendered_color1 = c[2], secondary_slot_writes = 0 })
+      assert.is_true(stat_u.Position.y >= trough_min - 1e-6)
+      assert.is_near(CFG.PICKUP_CALIBRATION.SpeedPickup.scale, stat_u.Scale.x, 1e-9)
+    end
     local shield = assert(find_u(world, function(u)
       return u.Position.x == 4 and u.Position.z == 5 and u.rendered_alpha < 1
     end))
