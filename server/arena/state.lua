@@ -15,6 +15,7 @@ local SEGMENT_STRIDE = SpatialGrid.SEGMENT_STRIDE
 ---@class SimulationState
 ---@field tick integer
 ---@field snapshot_tick integer
+---@field snapshot_identity table
 ---@field next_entity_id integer
 ---@field snakes table[]
 ---@field snake_capacity integer
@@ -179,6 +180,7 @@ function State.new(options)
   return setmetatable({
     tick = 0,
     snapshot_tick = 0,
+    snapshot_identity = {},
     next_entity_id = MIN_ENTITY_ID,
     snakes = snakes,
     snake_capacity = MAX_SNAKES,

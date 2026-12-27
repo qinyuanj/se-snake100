@@ -25,7 +25,10 @@ then
   error("快照流式编码器要求固定字段顺序")
 end
 
-local KEY_TOKENS = {}
+local NEXT_KEY_TOKENS = {}
+local FIRST_KEY_TOKENS = {}
+local PACKED_VALUE_TOKENS = {}
+
 local function collect_keys(spec)
   if spec == nil or type(spec) ~= "table" then
     return
@@ -35,17 +38,34 @@ local function collect_keys(spec)
     local order = spec.order
     for i = 1, #order do
       local name = order[i]
-      if KEY_TOKENS[name] == nil then
-        KEY_TOKENS[name] = '"' .. name .. '":'
+      if NEXT_KEY_TOKENS[name] == nil then
+        local token = '"' .. name .. '":'
+        NEXT_KEY_TOKENS[name] = "," .. token
+        FIRST_KEY_TOKENS[name] = "{" .. token
       end
-      collect_keys(spec.defs[name].spec)
+      local field = spec.defs[name]
+      local child = field.spec
+      if child.type == "enum" then
+        local tokens = {}
+        for item in pairs(child.set) do
+          if item:match("^[%w_]+$") then
+            tokens[item] = NEXT_KEY_TOKENS[name] .. '"' .. item .. '"'
+          end
+        end
+        PACKED_VALUE_TOKENS[field] = tokens
+      elseif child.type == "int" then
+        PACKED_VALUE_TOKENS[field] = { [0] = NEXT_KEY_TOKENS[name] .. "0" }
+      elseif child.type == "bool" then
+        PACKED_VALUE_TOKENS[field] = {
+          [false] = NEXT_KEY_TOKENS[name] .. "false",
+          [true] = NEXT_KEY_TOKENS[name] .. "true",
+        }
+      end
+      collect_keys(child)
     end
   elseif kind == "array" then
     collect_keys(spec.items)
   elseif kind == "variant" then
-    if KEY_TOKENS[spec.discriminator] == nil then
-      KEY_TOKENS[spec.discriminator] = '"' .. spec.discriminator .. '":'
-    end
     for _, variant in pairs(spec.variants) do
       collect_keys(variant)
     end
@@ -105,6 +125,12 @@ for i = 0, 12 do
 end
 
 local ZERO_TOKEN = "0"
+---@type table<integer, string>
+local SMALL_INT_TOKENS = {}
+---@type table<integer, string>
+local FIXED_3_FRACTION_TOKENS = {}
+---@type table<string, table<boolean, string[]>>
+local COORDINATE_TOKENS = {}
 
 ---@param enc SnapshotEncoder
 ---@param token string
@@ -121,8 +147,9 @@ local function write_uint(enc, value)
     push(enc, MINUS_TOKEN)
     value = -value
   end
-  if value == 0 then
-    push(enc, ZERO_TOKEN)
+  local token = SMALL_INT_TOKENS[value]
+  if token ~= nil then
+    push(enc, token)
     return
   end
   local digits = 0
@@ -139,10 +166,10 @@ end
 ---@param enc SnapshotEncoder
 ---@param value number
 ---@param decimals integer
-local function write_fixed(enc, value, decimals)
+---@param key string?
+local function write_fixed(enc, value, decimals, key)
   if value ~= value or value == math.huge or value == -math.huge then
-    push(enc, ZERO_TOKEN)
-    return
+    value = 0
   end
   local scale_value = assert(math.tointeger(SCALES[decimals]))
   local negative = value < 0
@@ -153,39 +180,39 @@ local function write_fixed(enc, value, decimals)
   if scaled == 0 then
     negative = false
   end
-  if negative then
-    push(enc, MINUS_TOKEN)
-  end
   local integer_part = scaled // scale_value
   local fraction = scaled % scale_value
-  if integer_part == 0 then
-    push(enc, ZERO_TOKEN)
+  local tokens = COORDINATE_TOKENS[key]
+  local token = tokens and tokens[negative][integer_part]
+  if token then
+    push(enc, token)
   else
-    local digits = 0
-    local remainder = integer_part
-    while remainder > 0 do
-      digits = digits + 1
-      DIGIT_BUFFER[digits] = assert(DIGIT_CHARS[(remainder % 10) + 1])
-      remainder = remainder // 10
+    if key then
+      push(enc, key)
     end
-    for i = digits, 1, -1 do
-      push(enc, DIGIT_BUFFER[i])
+    if negative then
+      push(enc, MINUS_TOKEN)
     end
+    write_uint(enc, integer_part)
   end
-  if fraction ~= 0 then
-    push(enc, DOT_TOKEN)
-    local remainder = fraction
-    for i = 1, decimals do
-      FRACTION_BUFFER[i] = remainder % 10
-      remainder = remainder // 10
-    end
-    local zero_suffix = 0
-    while zero_suffix < decimals and FRACTION_BUFFER[zero_suffix + 1] == 0 do
-      zero_suffix = zero_suffix + 1
-    end
-    for i = decimals, zero_suffix + 1, -1 do
-      push(enc, assert(DIGIT_CHARS[FRACTION_BUFFER[i] + 1]))
-    end
+  if fraction == 0 then
+    return
+  end
+  if decimals == 3 then
+    push(enc, FIXED_3_FRACTION_TOKENS[fraction])
+    return
+  end
+  push(enc, DOT_TOKEN)
+  for i = 1, decimals do
+    FRACTION_BUFFER[i] = fraction % 10
+    fraction = fraction // 10
+  end
+  local zero_suffix = 0
+  while zero_suffix < decimals and FRACTION_BUFFER[zero_suffix + 1] == 0 do
+    zero_suffix = zero_suffix + 1
+  end
+  for i = decimals, zero_suffix + 1, -1 do
+    push(enc, assert(DIGIT_CHARS[FRACTION_BUFFER[i] + 1]))
   end
 end
 
@@ -227,12 +254,18 @@ end
 ---@param enc SnapshotEncoder
 ---@param spec table
 ---@param value any
-local function serialize_value(enc, spec, value)
+---@param key string?
+local function serialize_value(enc, spec, value, key)
   local kind = spec.type
+  if kind == "number" or kind == "angle" then
+    write_fixed(enc, value, enc.decimals, key)
+    return
+  end
+  if key then
+    push(enc, key)
+  end
   if kind == "int" then
     write_uint(enc, value)
-  elseif kind == "number" or kind == "angle" then
-    write_fixed(enc, value, enc.decimals)
   elseif kind == "bool" then
     push(enc, value and TRUE_TOKEN or FALSE_TOKEN)
   elseif kind == "string" or kind == "enum" then
@@ -248,45 +281,85 @@ local function serialize_value(enc, spec, value)
       serialize_value(enc, items, value[i])
     end
     push(enc, RBRACKET)
-  elseif kind == "object" then
-    push(enc, LBRACE)
+  elseif kind == "object" or kind == "variant" then
+    if kind == "variant" then
+      spec = spec.variants[value[spec.discriminator]]
+    end
     local order = spec.order
-    local first = true
+    local keys = FIRST_KEY_TOKENS
     for i = 1, #order do
       local name = order[i]
       local field_value = value[name]
       if field_value ~= nil then
-        if first then
-          first = false
+        local field = spec.defs[name]
+        local value_tokens = PACKED_VALUE_TOKENS[field]
+        local packed_token = value_tokens and keys == NEXT_KEY_TOKENS and value_tokens[field_value]
+        if packed_token then
+          push(enc, packed_token)
         else
-          push(enc, COMMA)
+          serialize_value(enc, field.spec, field_value, keys[name])
         end
-        push(enc, KEY_TOKENS[name])
-        serialize_value(enc, spec.defs[name].spec, field_value)
+        keys = NEXT_KEY_TOKENS
       end
     end
-    push(enc, RBRACE)
-  elseif kind == "variant" then
-    local disc = value[spec.discriminator]
-    local variant = spec.variants[disc]
-    push(enc, LBRACE)
-    local order = variant.order
-    local first = true
-    for i = 1, #order do
-      local name = order[i]
-      local field_value = value[name]
-      if field_value ~= nil then
-        if first then
-          first = false
-        else
-          push(enc, COMMA)
-        end
-        push(enc, KEY_TOKENS[name])
-        serialize_value(enc, variant.defs[name].spec, field_value)
-      end
+    if keys == FIRST_KEY_TOKENS then
+      push(enc, LBRACE)
     end
     push(enc, RBRACE)
   end
+end
+
+---@class SnapshotRowCache
+---@field entity_ids integer[]
+---@field starts integer[]
+---@field ends integer[]
+---@field batch_ids integer[]
+
+---@return SnapshotRowCache
+local function new_row_cache()
+  return {
+    entity_ids = {},
+    starts = {},
+    ends = {},
+    batch_ids = {},
+  }
+end
+
+---@param enc SnapshotEncoder
+---@param key string
+---@param cache SnapshotRowCache
+local function begin_rows(enc, key, cache)
+  push(enc, key)
+  push(enc, LBRACKET)
+  enc.current_cache = enc.batch_source and cache
+  enc.first_row = true
+end
+
+---@param enc SnapshotEncoder
+---@param spec table
+---@param row table
+---@param slot_index integer?
+local function add_common_row(enc, spec, row, slot_index)
+  if enc.first_row then
+    enc.first_row = false
+  else
+    push(enc, COMMA)
+  end
+  local output_first = enc.count + 1
+  serialize_value(enc, spec, row)
+  local cache = enc.current_cache
+  if not cache or not slot_index or cache.batch_ids[slot_index] == enc.batch_id then
+    return
+  end
+  local memo_first = enc.memo_size + 1
+  local row_length = enc.count - output_first + 1
+  enc.memo[memo_first] = COMMA
+  table.move(enc.out, output_first, enc.count, memo_first + 1, enc.memo)
+  enc.memo_size = memo_first + row_length
+  cache.starts[slot_index] = memo_first
+  cache.ends[slot_index] = enc.memo_size
+  cache.entity_ids[slot_index] = row.entity_id
+  cache.batch_ids[slot_index] = enc.batch_id
 end
 
 local function new_item_row()
@@ -324,23 +397,48 @@ end
 ---@field count integer
 ---@field decimals integer
 ---@field snake_row table
----@field snake_segment_count integer
+---@field snake_segment_pool table[]
 ---@field pickup_row table
 ---@field placed_row table
 ---@field projectile_row table
 ---@field effect_row table
 ---@field local_player_row table
 ---@field local_mode_count integer
----@field first_snake boolean
----@field first_pickup boolean
----@field first_placed boolean
----@field first_projectile boolean
----@field first_effect boolean
+---@field memo string[]
+---@field memo_size integer
+---@field batch_source table?
+---@field batch_tick integer?
+---@field batch_decimals integer?
+---@field batch_id integer
+---@field current_cache SnapshotRowCache?
+---@field first_row boolean
+---@field snake_cache SnapshotRowCache
+---@field pickup_cache SnapshotRowCache
+---@field placed_cache SnapshotRowCache
+---@field projectile_cache SnapshotRowCache
+---@field effect_cache SnapshotRowCache
 local Encoder = {}
 Encoder.__index = Encoder
 
 ---@return SnapshotEncoder
 function M.new()
+  if SMALL_INT_TOKENS[0] == nil then
+    SMALL_INT_TOKENS[0] = ZERO_TOKEN
+    for i = 1, 999 do
+      SMALL_INT_TOKENS[i] = tostring(i)
+      FIXED_3_FRACTION_TOKENS[i] = string.format(".%03d", i):gsub("0+$", "")
+    end
+    for _, key in ipairs({ FIRST_KEY_TOKENS.x_m, NEXT_KEY_TOKENS.x_m, NEXT_KEY_TOKENS.y_m }) do
+      local positive = {}
+      local negative = {}
+      for i = 0, constants.LIMITS.ARENA_HALF_EXTENT_M do
+        local digits = SMALL_INT_TOKENS[i] or tostring(i)
+        positive[i] = key .. digits
+        negative[i] = key .. MINUS_TOKEN .. digits
+      end
+      COORDINATE_TOKENS[key] = { [false] = positive, [true] = negative }
+    end
+  end
   local snake_row = {
     segments = {},
     attributes = {},
@@ -352,114 +450,118 @@ function M.new()
     count = 0,
     decimals = constants.SNAPSHOT.POSITION_DECIMALS,
     snake_row = snake_row,
-    snake_segment_count = 0,
+    snake_segment_pool = {},
     pickup_row = {},
     placed_row = {},
     projectile_row = {},
     effect_row = {},
     local_player_row = new_local_player_row(),
     local_mode_count = 0,
-    first_snake = true,
-    first_pickup = true,
-    first_placed = true,
-    first_projectile = true,
-    first_effect = true,
+    memo = {},
+    memo_size = 0,
+    batch_id = 0,
+    snake_cache = new_row_cache(),
+    pickup_cache = new_row_cache(),
+    placed_cache = new_row_cache(),
+    projectile_cache = new_row_cache(),
+    effect_cache = new_row_cache(),
   }, Encoder)
 end
 
-function Encoder:begin(seq, tick)
+---@param seq integer
+---@param tick integer
+---@param snapshot_identity table? 同一模拟在同一拍内可共享公共行，省略时逐条编码
+function Encoder:begin(seq, tick, snapshot_identity)
+  if self.batch_source ~= snapshot_identity
+    or self.batch_tick ~= tick
+    or self.batch_decimals ~= self.decimals
+  then
+    self.batch_source = snapshot_identity
+    self.batch_tick = tick
+    self.batch_decimals = self.decimals
+    self.batch_id = self.batch_id + 1
+    self.memo_size = 0
+  end
   self.count = 0
-  self.first_snake = true
-  self.first_pickup = true
-  self.first_placed = true
-  self.first_projectile = true
-  self.first_effect = true
   push(self, ENVELOPE_PREFIX)
   write_uint(self, constants.VERSION)
   push(self, ENVELOPE_MIDDLE)
   write_uint(self, seq)
   push(self, TICK_PREFIX)
   write_uint(self, tick)
-  push(self, COMMA)
-  push(self, KEY_TOKENS.snakes)
-  push(self, LBRACKET)
+  begin_rows(self, NEXT_KEY_TOKENS.snakes, self.snake_cache)
 end
 
-function Encoder:add_snake()
-  if self.first_snake then
-    self.first_snake = false
-  else
-    push(self, COMMA)
+---@param slot_index integer
+---@param entity_id integer
+---@return boolean 已将同一实体的缓存行写入当前快照
+function Encoder:reuse_row(slot_index, entity_id)
+  local cache = self.current_cache
+  if not cache
+    or cache.batch_ids[slot_index] ~= self.batch_id
+    or cache.entity_ids[slot_index] ~= entity_id
+  then
+    return false
   end
-  serialize_value(self, SNAKE_SCHEMA, self.snake_row)
+  local first = assert(cache.starts[slot_index])
+  local last = assert(cache.ends[slot_index])
+  if self.first_row then
+    first = first + 1
+    self.first_row = false
+  end
+  table.move(self.memo, first, last, self.count + 1, self.out)
+  self.count = self.count + last - first + 1
+  return true
+end
+
+---@param slot_index integer?
+function Encoder:add_snake(slot_index)
+  add_common_row(self, SNAKE_SCHEMA, self.snake_row, slot_index)
 end
 
 function Encoder:end_snakes()
   push(self, RBRACKET)
-  push(self, COMMA)
-  push(self, KEY_TOKENS.pickups)
-  push(self, LBRACKET)
+  begin_rows(self, NEXT_KEY_TOKENS.pickups, self.pickup_cache)
 end
 
-function Encoder:add_pickup()
-  if self.first_pickup then
-    self.first_pickup = false
-  else
-    push(self, COMMA)
-  end
-  serialize_value(self, PICKUP_SCHEMA, self.pickup_row)
+---@param slot_index integer?
+function Encoder:add_pickup(slot_index)
+  add_common_row(self, PICKUP_SCHEMA, self.pickup_row, slot_index)
 end
 
 function Encoder:end_pickups()
   push(self, RBRACKET)
-  push(self, COMMA)
-  push(self, KEY_TOKENS.placed)
-  push(self, LBRACKET)
+  begin_rows(self, NEXT_KEY_TOKENS.placed, self.placed_cache)
 end
 
-function Encoder:add_placed()
-  if self.first_placed then
-    self.first_placed = false
-  else
-    push(self, COMMA)
-  end
-  serialize_value(self, PLACED_SCHEMA, self.placed_row)
+---@param slot_index integer?
+function Encoder:add_placed(slot_index)
+  add_common_row(self, PLACED_SCHEMA, self.placed_row, slot_index)
 end
 
 function Encoder:end_placed()
   push(self, RBRACKET)
-  push(self, COMMA)
-  push(self, KEY_TOKENS.projectiles)
-  push(self, LBRACKET)
+  begin_rows(self, NEXT_KEY_TOKENS.projectiles, self.projectile_cache)
 end
 
-function Encoder:add_projectile()
-  if self.first_projectile then
-    self.first_projectile = false
-  else
-    push(self, COMMA)
-  end
-  serialize_value(self, PROJECTILE_SCHEMA, self.projectile_row)
+---@param slot_index integer?
+function Encoder:add_projectile(slot_index)
+  add_common_row(self, PROJECTILE_SCHEMA, self.projectile_row, slot_index)
 end
 
 function Encoder:end_projectiles()
   push(self, RBRACKET)
-  push(self, COMMA)
-  push(self, KEY_TOKENS.effects)
-  push(self, LBRACKET)
+  begin_rows(self, NEXT_KEY_TOKENS.effects, self.effect_cache)
 end
 
-function Encoder:add_effect()
-  if self.first_effect then
-    self.first_effect = false
-  else
-    push(self, COMMA)
-  end
-  serialize_value(self, EFFECT_SCHEMA, self.effect_row)
+---@param slot_index integer?
+function Encoder:add_effect(slot_index)
+  add_common_row(self, EFFECT_SCHEMA, self.effect_row, slot_index)
 end
 
 function Encoder:end_effects()
   push(self, RBRACKET)
+  self.current_cache = nil
 end
 
 function Encoder:add_local_player()

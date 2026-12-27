@@ -1416,6 +1416,8 @@ describe("双端协议与安全编解码", function()
     snake_row.score = 20
     snake_row.segments[1] = { x_m = 11.3456, y_m = -7.8904 }
     snake_row.segments[2] = { x_m = 10.3456, y_m = -7.8904 }
+    snake_row.segments[3] = { x_m = -0.0005, y_m = -0.0004 }
+    snake_row.segments[4] = { x_m = 99.9996, y_m = -99.9996 }
     snake_row.attributes.speed_tier = 1
     snake_row.attributes.size_tier = 0
     snake_row.attributes.magnet_tier = 2
@@ -1462,6 +1464,8 @@ describe("双端协议与安全编解码", function()
     assert.are.equal(12.346, first_decoded.snakes[1].x_m)
     assert.are.equal(-7.89, first_decoded.snakes[1].y_m)
     assert.are.equal(1.235, first_decoded.snakes[1].heading_rad)
+    assert.are.same({ x_m = -0.001, y_m = 0 }, first_decoded.snakes[1].segments[3])
+    assert.are.same({ x_m = 100, y_m = -100 }, first_decoded.snakes[1].segments[4])
     assert.are.equal("acc-1", first_decoded.local_player.account_id)
     assert.are.equal(first_wire, encode_ok(first_decoded))
 
