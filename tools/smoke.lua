@@ -365,7 +365,9 @@ end
 local function cli_status(d, exe) return cli_json(d, exe, { "--json", "status" }, "status") end
 
 local function exec_plat(d, exe, plat, code, file)
-  local res, err = cli_json(d, exe, { "exec", "--json", "--platform", plat, file and "--file" or code, file }, plat)
+  -- Windows cmd.exe 遇到命令行换行会截断内联代码并丢失重定向，无 --file 时折叠为单行 Lua。
+  local inline = (not file and is_s(code)) and code:gsub("%s*\r?\n%s*", " ") or code
+  local res, err = cli_json(d, exe, { "exec", "--json", "--platform", plat, file and "--file" or inline, file }, plat)
   if not res or res.error ~= nil or (res.execution_mode ~= nil and res.execution_mode ~= "sync_eval") then
     return nil, err or (plat .. " exec 失败")
   end
