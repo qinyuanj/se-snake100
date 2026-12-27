@@ -205,11 +205,11 @@ describe("server.gate Host 购买超时补发与持久化异常恢复", function
     eq(101, #com.prompt_calls)
     snap_r.FireClient = function()
     end
-    fake:advance_time(15.05)
+    fake:advance_time(15.01)
     eq(0, #fake:outbound(CH.SHOP))
     for _, p in ipairs(ps) do eq(1, attempts[p.UserId]) end
     shop.FireClient, snap_r.FireClient = fire, snap_fire
-    fake:advance_time(1.1)
+    fake:advance_time(1.01)
 
     local results, got = fake:outbound(CH.SHOP), {}
     eq(101, #results)

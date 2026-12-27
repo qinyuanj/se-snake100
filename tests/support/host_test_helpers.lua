@@ -6,7 +6,8 @@ local GateHarness = require("tests.support.server_gate_harness")
 local ArenaHelpers = require("tests.support.arena_test_helpers")
 
 local Config, DevConfig = Kernel.Config, Kernel.DevConfig
-local SNAPSHOT_STEP_S = (1 / Config.TICK_RATE) * Protocol.SNAPSHOT.INTERVAL_TICKS
+local STEP_S = 1 / Config.TICK_RATE
+local SNAPSHOT_STEP_S = STEP_S * Protocol.SNAPSHOT.INTERVAL_TICKS
 
 local H = { with_gm_enabled = ArenaHelpers.with_gm_enabled }
 
@@ -104,9 +105,26 @@ function H.collect_channel(fake, channel, filter_fn)
 end
 
 function H.leaderboard_broadcasts(fake, board)
-  return H.collect_channel(fake, Protocol.CHANNELS.LEADERBOARD, function(msg, entry)
-    return entry.broadcast == true and msg.board == board
-  end)
+  local messages = {}
+  for _, entry in ipairs(fake:outbound(Protocol.CHANNELS.LEADERBOARD)) do
+    if entry.broadcast == true then
+      local decoded = assert(Protocol.decode(entry.payload))
+      if decoded.board == board then messages[#messages + 1] = decoded end
+    end
+  end
+  return messages
+end
+
+function H.latest_player_leaderboard(fake, player, board)
+  local outbound = fake:outbound(Protocol.CHANNELS.LEADERBOARD)
+  for index = #outbound, 1, -1 do
+    local entry = outbound[index]
+    if entry.player == player then
+      local decoded = assert(Protocol.decode(entry.payload))
+      if board == nil or decoded.board == board then return decoded end
+    end
+  end
+  return nil
 end
 
 function H.has_purchase_error(stage, request_id)
@@ -175,26 +193,37 @@ end
 function H.wait_until_revive_waiting(fake, players)
   H.with_gm_enabled(function()
     local targets = type(players) == "table" and players[1] ~= nil and players or { players }
-    local gm, sent = fake:remote(DevConfig.GM_CHANNEL), false
+    local gm, seq = fake:remote(DevConfig.GM_CHANNEL), 0
 
     local function is_waiting(p)
       local snap = H.latest_snapshot_any(fake, p)
       return snap ~= nil and snap.local_player ~= nil and snap.local_player.revive ~= nil
     end
 
-    H.advance_snapshots(fake, 1)
-    for i = 1, #targets do
-      if not is_waiting(targets[i]) then
-        local msg = ArenaHelpers.gm_message(i, "persistence-quick-kill-" .. tostring(i), "quick.kill")
-        gm.OnServerEvent:Fire(targets[i], assert(Protocol.encode(msg)))
-        sent = true
-      end
+    local function kill_target(p)
+      seq = seq + 1
+      local msg = ArenaHelpers.gm_message(seq, "persistence-quick-kill-" .. tostring(seq), "quick.kill")
+      gm.OnServerEvent:Fire(p, assert(Protocol.encode(msg)))
     end
-    for step = 0, sent and 11 or 10 do
+
+    -- 推进 1 拍使已入队的入场/选色/复活生效，再发 quick.kill 并补足 1 个完整快照周期，保持快照与当前 tick 对齐。
+    fake:advance_time(STEP_S)
+    for i = 1, #targets do kill_target(targets[i]) end
+    local rest_s = SNAPSHOT_STEP_S - STEP_S
+    for step = 1, 11 do
+      if step == 1 and rest_s > 0 then
+        fake:advance_time(rest_s)
+      else
+        H.advance_snapshots(fake, 1)
+      end
       local all_ok = true
-      for i = 1, #targets do all_ok = all_ok and is_waiting(targets[i]) end
-      if all_ok and (not sent or step >= 1) then return end
-      H.advance_snapshots(fake, 1)
+      for i = 1, #targets do
+        if not is_waiting(targets[i]) then
+          all_ok = false
+          kill_target(targets[i])
+        end
+      end
+      if all_ok then return end
     end
     assert.is_true(false, "等待进入复活等待态超时")
   end)
