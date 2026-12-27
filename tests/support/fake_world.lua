@@ -45,6 +45,10 @@ local function default_ui_enums(fake)
   return {
     SkinSlotIndex = { ALL = 0, SLOT_1 = 0 }, ModelColorIndex = { MODEL_COLOR_1 = 1 }, CurrencyType = cur,
     CameraMode = { NONE = 0, EGGY = 1, SCRIPTABLE = 2, FOLLOW = 3 },
+    CoreGuiType = {
+      Joystick = 1, JumpButton = 2, RollButton = 3, RushButton = 4,
+      LiftButton = 5, BattleButton = 6, ResetButton = 7,
+    },
     TextFontType = { YUANTI_REGULAR = "regular", YUANTI_BOLD = "bold" },
     EUITextHorizontalAlignment = { Left = 0, Center = 1, Right = 2 },
     EUITextVerticalAlignment = { Top = 0, Center = 1, Bottom = 2 },
@@ -164,7 +168,6 @@ local function make_eui_node(state, unit_type, values, wrap_writes)
   local name = values ~= nil and values.Name or nil
   if name ~= nil then
     state.by_name[name] = exposed
-    if name == "joystick_move" then state.joysticks[#state.joysticks + 1] = exposed end
     if unit_type == "EUITextLabel" and type(name) == "string" and name:sub(-5) == "_text" and values.Parent ~= nil then
       state.buttons[#state.buttons + 1] = values.Parent
     end
@@ -208,7 +211,7 @@ local function make_ui_state(fake, opts, default_acc)
   end
   local created = {}
   return setmetatable({
-    root = root, created = created, nodes = created, by_name = {}, buttons = {}, joysticks = {},
+    root = root, created = created, nodes = created, by_name = {}, buttons = {},
     removed = 0, vector2_calls = 0, resolution = res, on_write = opts.on_write,
   }, UiState), opts
 end
@@ -276,6 +279,33 @@ function FakeWorld.install_engine(fake, opts)
   state.camera, state.render_units, fake.services.World = cam, {}, { CurrentCamera = cam }
   local ctors = make_math_ctors(state, fake, nil)
   ctors.Enums = default_ui_enums(fake)
+  local core_gui = {}
+  for _, v in pairs(ctors.Enums.CoreGuiType) do core_gui[v] = true end
+  local starter_gui = {
+    SetCoreGuiEnabled = function(_, gui_type, enabled) core_gui[gui_type] = enabled == true end,
+    GetCoreGuiEnabled = function(_, gui_type) return core_gui[gui_type] == true end,
+  }
+  local uis = {
+    JoystickStart = Signal.new(),
+    JoystickMove = Signal.new(),
+    JoystickEnd = Signal.new(),
+    _move_vec = { x = 0, y = 0 },
+    _move_len = 0,
+  }
+  local move_fire, end_fire = uis.JoystickMove.Fire, uis.JoystickEnd.Fire
+  function uis.JoystickMove:Fire(x, y, len)
+    uis._move_vec.x, uis._move_vec.y = type(x) == "number" and x or 0, type(y) == "number" and y or 0
+    uis._move_len = type(len) == "number" and len or 0
+    move_fire(self, x, y, len)
+  end
+  function uis.JoystickEnd:Fire(...)
+    uis._move_vec.x, uis._move_vec.y, uis._move_len = 0, 0, 0
+    end_fire(self, ...)
+  end
+  function uis:GetJoystickMoveVector() return self._move_vec end
+  function uis:GetJoystickMoveLength() return self._move_len end
+  state.core_gui, state.starter_gui, state.user_input_service = core_gui, starter_gui, uis
+  fake.services.StarterGui, fake.services.UserInputService = starter_gui, uis
   ctors.World = {
     CurrentCamera = cam,
     CreateUnit = function(_, ut, v)
@@ -288,7 +318,11 @@ function FakeWorld.install_engine(fake, opts)
       return make_eui_node(state, ut, v or {}, false)
     end,
   }
-  return state, install_globals(ctors, function() fake.services.World = nil end)
+  return state, install_globals(ctors, function()
+    fake.services.World = nil
+    fake.services.StarterGui = nil
+    fake.services.UserInputService = nil
+  end)
 end
 
 return FakeWorld

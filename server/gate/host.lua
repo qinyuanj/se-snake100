@@ -443,6 +443,11 @@ local PlayerEpoch = Spoke.Epoch.extend("OnlinePlayer", {
   end,
 })
 
+-- SE 实测服务端置 EggyUnit.Visible = false 会同步隐藏各端外观与阴影，且不影响客户端原生摇杆输入。
+local function hide_player_character(character)
+  if character ~= nil then pcall(function() character.Visible = false end) end
+end
+
 local function connect_player_signals(s, ep)
   local function bind(signal, cb)
     local ok, conn = pcall(call_method, signal, "Connect", cb)
@@ -461,6 +466,14 @@ local function connect_player_signals(s, ep)
     flush_control(s)
   end
   if lose_client and not bind(lose_client, on_lose) then return false end
+  if not owns_player(s, ep) then return true end
+  hide_player_character(member(player, "Character"))
+  local char_added = member(player, "CharacterAdded")
+  if char_added and owns_player(s, ep) then
+    bind(char_added, function(character)
+      if owns_player(s, ep) then hide_player_character(character) end
+    end)
+  end
   if Kernel.DevConfig.GM_ENABLED ~= true or not owns_player(s, ep) then return true end
   local ok, sig = pcall(call_method, player, "GetCustomEventSignal", Kernel.Config.EVENTS.GM)
   if ok and sig and owns_player(s, ep) then
