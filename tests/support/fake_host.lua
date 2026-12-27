@@ -57,7 +57,9 @@ end
 function Host:make_player(user_id)
   local signals = {}
   return {
-    UserId = user_id, LoseClient = Signal.new(), _custom_event_signals = signals,
+    UserId = user_id, LoseClient = Signal.new(),
+    Character = { Visible = true }, CharacterAdded = Signal.new(),
+    _custom_event_signals = signals,
     GetCustomEventSignal = function(_, event_name)
       if signals[event_name] == nil then signals[event_name] = Signal.new() end
       return signals[event_name]

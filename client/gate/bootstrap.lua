@@ -17,9 +17,9 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local DEV_GM_CHANNEL, LayoutUtil = Kernel.DevConfig.GM_CHANNEL, UiKit.LayoutUtil
 local valid_resolution = LayoutUtil.valid_resolution
--- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，仅保留自定义左下摇杆与右下技能键。
+-- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆由当前 UI 模式按需显隐。
 local DISABLED_CORE_GUI = {
-  "Joystick", "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
+  "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
 }
 local ALIGN_H, ALIGN_V = { center = "Center", right = "Right" }, { top = "Top", bottom = "Bottom" }
 local DEFAULT_MESH_SPEC = { size = { x = 1, y = 1, z = 1 }, pivot = "center", tint1 = { r = 255, g = 255, b = 255 } }
@@ -102,18 +102,6 @@ local function resolve_local_account_id()
   local uid = resolve_player(true)
   local id = uid ~= nil and tostring(uid) or ""
   return #id > 0 and Kernel.AccountToken.encode(id) or nil
-end
-
-local function read_touch_xy(t, k)
-  local p = t[k]
-  return p and p.x, p and p.y
-end
-
-local function read_touch_pos(t, k)
-  if t == nil then return nil, nil end
-  local ok, x, y = pcall(read_touch_xy, t, k)
-  if ok and type(x) == "number" and type(y) == "number" then return x, y end
-  return nil, nil
 end
 
 -- 面板层只下发 RGBA 表；引擎颜色构造只允许发生在宿主适配层。
@@ -645,29 +633,64 @@ local function sync_camera(s)
   return true
 end
 
-local function write_knob_pos(knob, r, h, dx, dy)
-  knob.Position = Vector2.New(r + math.max(-r + h, math.min(r - h, dx)) - h,
-    r + math.max(-r + h, math.min(r - h, dy)) - h)
+---@class ClientNativeJoystick
+---@field active boolean      -- 是否已发送非零方向、需要在松手/离场/隐藏/dispose 时归零
+---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
+---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
+
+local function set_native_joystick_enabled(enabled)
+  local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
+  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil or cgt.Joystick == nil then
+    return true
+  end
+  local ok = pcall(sg.SetCoreGuiEnabled, sg, cgt.Joystick, enabled == true)
+  return ok == true
 end
 
-local function set_knob(knob, sz, dx, dy)
-  if knob ~= nil and Vector2 ~= nil then pcall(write_knob_pos, knob, sz * 0.5, sz * 0.18, dx, dy) end
-end
-
-local function clear_joystick_touch(s)
-  if s.joystick_origin_x == nil then return end
-  s.joystick_touch_id, s.joystick_origin_x, s.joystick_origin_y = nil, nil, nil
-  set_knob(s.joystick_knob, s.joystick_size or UiKit.Layout.JOYSTICK_MIN_SIZE, 0, 0)
+local function clear_native_joystick(s)
+  local js = s.native_joystick
+  if js == nil or not js.active then return end
+  js.active = false
   if s.input ~= nil then s.input:set_direction(0, 0) end
 end
 
+local function read_cam_basis(cam)
+  local cf = cam ~= nil and cam.CFrame or nil
+  local r, l = cf and cf.RightVector, cf and cf.LookVector
+  if r == nil or l == nil or not is_finite(r.x) or not is_finite(r.z) or not is_finite(l.x) or not is_finite(l.z) then
+    return nil
+  end
+  local rl, ll = math.sqrt(r.x * r.x + r.z * r.z), math.sqrt(l.x * l.x + l.z * l.z)
+  if rl < 1e-6 or ll < 1e-6 then return nil end
+  return r.x / rl, r.z / rl, l.x / ll, l.z / ll
+end
+
+local function map_joystick_direction(dx, dy, length, cam)
+  if not is_finite(dx) or not is_finite(dy) or (length ~= nil and not is_finite(length)) then
+    return nil, nil
+  end
+  if length ~= nil and length <= 0 then return 0, 0 end
+  local d2 = dx * dx + dy * dy
+  if d2 < Input.DIRECTION_DEADZONE * Input.DIRECTION_DEADZONE then return 0, 0 end
+  if d2 > 1 then
+    local d = math.sqrt(d2)
+    dx, dy = dx / d, dy / d
+  end
+  -- ADR-0004：默认相机位于蛇头 +Z 上方看向 -Z，RightVector 指向世界 -X；原生摇杆 +y 为屏幕向上。
+  ---@type boolean, unknown, unknown, unknown, unknown
+  local ok, rx, rz, lx, lz = pcall(read_cam_basis, cam)
+  if ok and type(rx) == "number" and type(rz) == "number" and type(lx) == "number" and type(lz) == "number" then
+    return rx * dx + lx * dy, rz * dx + lz * dy
+  end
+  return -dx, -dy
+end
+
 local function project_joystick(s, vis)
-  if not vis then clear_joystick_touch(s) end
-  local js = s.joystick
+  if not vis then clear_native_joystick(s) end
+  local js = s.native_joystick
   if js == nil then return end
-  if s.js_vis ~= vis then s.js_vis, s.js_vis_ok, s.js_touch_ok = vis, false, false end
-  if not s.js_vis_ok then s.js_vis_ok = pcall(write_raw, js, "Visible", nil, vis) end
-  if not s.js_touch_ok then s.js_touch_ok = pcall(write_raw, js, "TouchEnabled", nil, vis) end
+  if js.visible ~= vis then js.visible, js.synced = vis, false end
+  if not js.synced then js.synced = set_native_joystick_enabled(vis) end
 end
 
 local function write_panel_states(s, view)
@@ -686,7 +709,8 @@ local function write_panel_states(s, view)
   end
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
   if waiting or not in_arena then intent = nil end
-  local release = s.release_capture or ((waiting or not in_arena) and s.joystick_origin_x ~= nil)
+  local release = s.release_capture
+    or ((waiting or not in_arena) and s.native_joystick ~= nil and s.native_joystick.active)
   local skill = snake and snake.held_skill or nil
   local changed = in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
     or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
@@ -708,7 +732,7 @@ local function sync_panel_mode(s, mode, full)
   local btn = s.skill_button
   if full then
     if s.release_capture then
-      clear_joystick_touch(s)
+      clear_native_joystick(s)
       s.release_capture = false
       if active_session ~= s then return end
     end
@@ -742,7 +766,7 @@ local function sync_panel_mode(s, mode, full)
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
     if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
   end
-  if mode ~= M_HUD and s.joystick ~= nil and not s.js_vis_ok then return end
+  if mode ~= M_HUD and s.native_joystick ~= nil and not s.native_joystick.synced then return end
   s.project_modal = false
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
@@ -776,72 +800,44 @@ local function refresh_resolution(s)
   end
 end
 
-local function read_cam_basis(cam)
-  local cf = cam ~= nil and cam.CFrame or nil
-  local r, l = cf and cf.RightVector, cf and cf.LookVector
-  if r == nil or l == nil or not is_finite(r.x) or not is_finite(r.z) or not is_finite(l.x) or not is_finite(l.z) then
-    return nil
+local function mount_native_joystick(s, scope)
+  local uis = get_service("UserInputService")
+  assert(uis ~= nil, "joystick_unavailable")
+  ---@type ClientNativeJoystick
+  local js = { active = false, visible = false, synced = false }
+
+  local function connect_sig(sig, cb)
+    local conn = assert(safe_connect(sig, cb), "joystick_unavailable")
+    scope:on_cleanup(function() pcall(safe_release, conn) end)
   end
-  local rl, ll = math.sqrt(r.x * r.x + r.z * r.z), math.sqrt(l.x * l.x + l.z * l.z)
-  if rl < 1e-6 or ll < 1e-6 then return nil end
-  return r.x / rl, r.z / rl, l.x / ll, l.z / ll
-end
 
-local function create_joystick(s, fac)
-  -- SE 当前 EUIJoystick 不显示也不接收触摸，触摸盘改用可绘制、可命中的 EUIImage。
-  if Vector2 == nil or Vector2.New == nil then return nil end
-  local size = UiKit.Layout.JOYSTICK_MIN_SIZE
-
-  local function mk(parent, name, col, op, vis, sw, z, px, py, w, h)
-    return fac:_create_unit("EUIImage", {
-      Parent = parent, Name = name, Image = "official://image/11018", Color = to_color(col),
-      Opacity = op, Visible = vis, TouchEnabled = false, SwallowTouchEnabled = sw, LocalZOrder = z,
-      Anchor = Vector2.New(0, 0), Position = Vector2.New(px, py), Size = Vector2.New(w, h),
-    })
-  end
-  local js = assert(mk(fac._parent, "joystick_move", { 70, 130, 180, 255 }, 0.45, false, true,
-    T.Z.PANEL_BG, 0, 0, size, size), "joystick_unavailable")
-  local off, kw = size * 0.5 - size * 0.18, size * 0.36
-  local knob = assert(mk(js, "joystick_move_knob", { 255, 220, 100, 255 }, 0.95, true, false,
-    nil, off, off, kw, kw), "joystick_knob_unavailable")
-
-  local function other(t) return s.joystick_touch_id ~= nil and t ~= nil and t.TouchID ~= s.joystick_touch_id end
-
-  local function hud_ready() return active_session == s and s.input ~= nil and s.active_ui_mode == M_HUD end
-
-  assert(fac:connect(js.OnTouchBegan, function(t)
-    if not hud_ready() or not js.Visible or not js.TouchEnabled or s.joystick_origin_x ~= nil or s.release_capture then
+  -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
+  connect_sig(uis.JoystickStart, function() end)
+  connect_sig(uis.JoystickMove, function(x, y, length)
+    if active_session ~= s or s.input == nil or s.active_ui_mode ~= M_HUD
+      or s.release_capture or js.visible ~= true then
       return
     end
-    local bx, by = read_touch_pos(t, "BeganPosition")
-    if bx == nil or by == nil then return end
-    s.joystick_touch_id, s.joystick_origin_x, s.joystick_origin_y = t.TouchID, bx, by
-    set_knob(knob, s.joystick_size or size, 0, 0)
-  end), "joystick_touch_unavailable")
-  assert(fac:connect(js.OnTouchMoved, function(t)
-    local ox, oy = s.joystick_origin_x, s.joystick_origin_y
-    if not hud_ready() or s.release_capture or ox == nil or oy == nil or other(t) then return end
-    local mx, my = read_touch_pos(t, "MovedPosition")
-    if mx == nil or my == nil then return end
-    local cur = s.joystick_size or size
-    local rad = math.max(1.0, cur * 0.5)
-    local dx, dy = (mx - ox) / rad, (my - oy) / rad
-    local d = math.sqrt(dx * dx + dy * dy)
-    if d > 1 then dx, dy = dx / d, dy / d end
-    -- ADR-0004：默认相机位于蛇头 +Z 上方看向 -Z，RightVector 指向世界 -X；触摸 EUI 的 +y 为物理向上。
-    ---@type boolean, unknown, unknown, unknown, unknown
-    local ok, rx, rz, lx, lz = pcall(read_cam_basis, resolve_world(true))
-    local wx, wz = -dx, -dy
-    if ok and type(rx) == "number" and type(rz) == "number" and type(lx) == "number" and type(lz) == "number" then
-      wx, wz = rx * dx + lx * dy, rz * dx + lz * dy
+    local wx, wz = map_joystick_direction(x, y, length, resolve_world(true))
+    if wx == nil then return end
+    if wx == 0 and wz == 0 then
+      clear_native_joystick(s)
+    else
+      js.active = true
+      s.input:set_direction(wx, wz)
     end
-    s.input:set_direction(wx, wz)
-    set_knob(knob, cur, dx * rad, dy * rad)
-  end), "joystick_touch_unavailable")
-  assert(fac:connect(js.OnTouchEnded, function(t)
-    if active_session == s and s.input ~= nil and not other(t) then clear_joystick_touch(s) end
-  end), "joystick_touch_unavailable")
-  return js, knob
+  end)
+  connect_sig(uis.JoystickEnd, function()
+    if active_session == s and s.input ~= nil then clear_native_joystick(s) end
+  end)
+  scope:on_cleanup(function()
+    clear_native_joystick(s)
+    set_native_joystick_enabled(false)
+    if s.native_joystick == js then s.native_joystick = nil end
+  end)
+  js.synced = set_native_joystick_enabled(false)
+  s.native_joystick = js
+  return js
 end
 
 local function set_panel_intent(s, next_intent)
@@ -923,6 +919,7 @@ end
 ---@field init_error string?
 ---@field project_modal boolean?
 ---@field revive_sending boolean?
+---@field native_joystick ClientNativeJoystick?
 ---@field pending_controls table<table, integer>
 ---@field control_pass integer
 
@@ -952,7 +949,7 @@ local function drive_control(session)
   session.control_pass = session.control_pass + 1
   if active_session == session then
     session.channel:drain(assert(session.consume))
-    if session.joystick ~= nil and (not session.js_vis_ok or not session.js_touch_ok) then mark_sync(session) end
+    if session.native_joystick ~= nil and not session.native_joystick.synced then mark_sync(session) end
     for i = 1, #PANEL_SPECS do
       local p = session[PANEL_SPECS[i][1]]
       if p ~= nil then p:_request_projection_retry() end
@@ -1087,7 +1084,8 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end), "frame_update_unavailable")
     builder:on_cleanup(function()
       if active_session == s then
-        pcall(clear_joystick_touch, s)
+        pcall(clear_native_joystick, s)
+        pcall(set_native_joystick_enabled, false)
         active_session = nil
       end
       release_all(s.cleanups)
@@ -1160,7 +1158,10 @@ end
 
 function Bootstrap.dispose()
   local s = active_session
-  if s ~= nil then pcall(clear_joystick_touch, s) end
+  if s ~= nil then
+    pcall(clear_native_joystick, s)
+    pcall(set_native_joystick_enabled, false)
+  end
   active_session = nil
   local cleaned, err = true, nil
   if pending_render_dispose ~= nil then cleaned, err = dispose_arena_view(pending_render_dispose) end
@@ -1335,7 +1336,7 @@ end
 
 function Bootstrap.attach_visual_factory(options) return attach_visual(active_session, options, true) end
 
-local function relayout_slot(s, slot, frame, w, h)
+local function relayout_slot(slot, frame, w, h)
   if not valid_resolution(w) or not valid_resolution(h) or (slot.lw == w and slot.lh == h) then return end
   if not slot.control then
     slot.res:Relayout(w, h)
@@ -1347,15 +1348,9 @@ local function relayout_slot(s, slot, frame, w, h)
     frame._w, frame._h = w, h
   end
   local r = frame[slot.key]
-  if slot.knob ~= nil then
-    slot.res.Position, slot.res.Size = Vector2.New(r.x, h - r.y - r.h), Vector2.New(r.w, r.h)
-    slot.knob.Size, s.joystick_size = Vector2.New(r.w * 0.36, r.h * 0.36), r.w
-    set_knob(slot.knob, r.w, 0, 0)
-  else
-    slot.fac:set_layout_size(w, h)
-    slot.res:set_position(r.x, r.y)
-    slot.res:set_size(r.w, r.h)
-  end
+  slot.fac:set_layout_size(w, h)
+  slot.res:set_position(r.x, r.y)
+  slot.res:set_size(r.w, r.h)
   slot.lw, slot.lh = w, h
 end
 
@@ -1366,7 +1361,7 @@ install_auto_mount = function(builder, s)
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
     { key = "color_panel", create = PC.create_color_panel }, { key = "revive_panel", create = PC.create_revive_panel },
-    { key = "joystick", create = create_joystick, control = true },
+    { key = "joystick", create = mount_native_joystick, native = true },
     { key = "skill_button", create = function(_, f) return create_hud_button(s, f, true) end, control = true },
     { key = "leaderboard_toggle", create = function(_, f) return create_hud_button(s, f, false) end, control = true },
   }
@@ -1382,11 +1377,17 @@ install_auto_mount = function(builder, s)
   end
 
   local function mount_ui(slot, parent, scope)
+    if slot.native then
+      local res = slot.create(s, scope)
+      assert(res, "ui_slot_unavailable")
+      slot.res = res
+      return
+    end
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
-    local res, knob = slot.create(s, fac, scope)
-    assert(res, knob or "ui_slot_unavailable")
+    local res, err = slot.create(s, fac, scope)
+    assert(res, err or "ui_slot_unavailable")
     if not slot.control then
       res:Init()
       retain(fac._cleanups, res.dispose, res)
@@ -1397,18 +1398,14 @@ install_auto_mount = function(builder, s)
         res:set_visible(false)
       end
     end
-    slot.res, slot.knob, slot.fac, s[slot.key] = res, knob, fac, res
-    relayout_slot(s, slot, frame, s.screen_w, s.screen_h)
-    if knob ~= nil then
-      s.js_vis, s.js_vis_ok, s.js_touch_ok, s.joystick_knob = false, true, true, knob
-      s.joystick_size = s.joystick_size or UiKit.Layout.JOYSTICK_MIN_SIZE
-    end
+    slot.res, slot.fac, s[slot.key] = res, fac, res
+    relayout_slot(slot, frame, s.screen_w, s.screen_h)
   end
 
   s.relayout_slots = function()
     for _, slot in ipairs(slots) do
-      if slot.res ~= nil then
-        local ok, err = pcall(relayout_slot, s, slot, frame, s.screen_w, s.screen_h)
+      if not slot.native and slot.res ~= nil then
+        local ok, err = pcall(relayout_slot, slot, frame, s.screen_w, s.screen_h)
         if not ok then print("client relayout " .. slot.key .. ": " .. tostring(err)) end
       end
     end

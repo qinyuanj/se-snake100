@@ -18,7 +18,7 @@ local SNAP_DT, ACC, AUTO = DT * SNAP_TICKS, { local_account_id = "acc-1" }, { au
 local ACC_AUTO = { local_account_id = "acc-1", auto_mount = true }
 local ZUP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
 local VT_ON, VT_OFF = { Visible = true, TouchEnabled = true }, { Visible = false, TouchEnabled = false }
-local V_ONLY = { Visible = true, TouchEnabled = false }
+local DISABLED_CORE_BTNS = { "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton" }
 local with_gm, assert_fields, enc_env = H.with_gm_enabled, H.assert_fields, Protocol.encode_envelope
 
 local function eq(a, b, m) assert.are.equal(a, b, m) end
@@ -146,7 +146,7 @@ end
 local function rgba_t(c) return { r = c[1], g = c[2], b = c[3], a = c[4] or 255 } end
 
 describe("真实引擎宿主接入与入口启动", function()
-  local fake, engine, restore_engine, cur_joy, ps, rs
+  local fake, engine, restore_engine, ps, rs
 
   before_each(function()
     Host.dispose()
@@ -158,7 +158,7 @@ describe("真实引擎宿主接入与入口启动", function()
 
   after_each(function()
     if restore_engine ~= nil then restore_engine() end
-    restore_engine, engine, cur_joy = nil, nil, nil
+    restore_engine, engine = nil, nil
     Host.dispose()
     Boot.dispose()
     fake:uninstall()
@@ -199,7 +199,6 @@ describe("真实引擎宿主接入与入口启动", function()
       ok, err = Boot.init(opts)
     end
     ok_t(ok, err)
-    cur_joy = engine.joysticks[1]
     return engine, unhook
   end
 
@@ -290,6 +289,44 @@ describe("真实引擎宿主接入与入口启动", function()
     return out
   end
 
+  local function js_enabled()
+    return engine.starter_gui:GetCoreGuiEnabled(_G.Enums.CoreGuiType.Joystick)
+  end
+
+  local function js_lcounts()
+    local u = engine.user_input_service
+    return lcounts(u.JoystickStart, u.JoystickMove, u.JoystickEnd)
+  end
+
+  local function assert_no_custom_js()
+    assert.is_nil(engine:find("joystick_move"))
+    assert.is_nil(engine:find("joystick_move_knob"))
+  end
+
+  local function assert_disabled_core_gui()
+    local cgt = _G.Enums.CoreGuiType
+    for _, k in ipairs(DISABLED_CORE_BTNS) do
+      assert.is_false(engine.starter_gui:GetCoreGuiEnabled(cgt[k]), k)
+    end
+  end
+
+  local function fail_js_toggle(mode, want_enabled, err_msg)
+    local sg, cgt = engine.starter_gui, _G.Enums.CoreGuiType
+    local orig, refuse, st = sg.SetCoreGuiEnabled, true, { n = 0 }
+    st.allow = function() refuse = false end
+    st.restore = function() sg.SetCoreGuiEnabled = orig end
+    sg.SetCoreGuiEnabled = function(self, gui_type, enabled)
+      if gui_type == cgt.Joystick and (want_enabled == nil or enabled == want_enabled) then
+        st.n = st.n + 1
+        if (mode == "once" and st.n == 1) or (mode ~= "once" and refuse) then
+          error(err_msg or "引擎拒绝切换原生摇杆")
+        end
+      end
+      return orig(self, gui_type, enabled)
+    end
+    return st
+  end
+
   local function mount_joystick(with_snap)
     local dirs = {}
     boot(false)
@@ -298,10 +335,14 @@ describe("真实引擎宿主接入与入口启动", function()
       if m.type == MSG.DIRECTION_INPUT then dirs[#dirs + 1] = { m.direction_x, m.direction_y } end
     end)
     ok_t(Boot.init(ACC_AUTO))
-    cur_joy = assert(engine.joysticks[1])
-    assert.is_false(cur_joy.Visible)
-    if with_snap then snap(1) end
-    return cur_joy, dirs, req("joystick_move_knob")
+    assert_no_custom_js()
+    assert_disabled_core_gui()
+    same({ false, { 1, 1, 1 } }, { js_enabled(), js_lcounts() })
+    if with_snap then
+      snap(1)
+      assert.is_true(js_enabled())
+    end
+    return engine.user_input_service, dirs
   end
 
   local OPS = {
@@ -312,7 +353,7 @@ describe("真实引擎宿主接入与入口启动", function()
   local function go(...)
     for i = 1, select("#", ...) do
       local op = select(i, ...)
-      local k, j = op[1], cur_joy
+      local k, u = op[1], engine ~= nil and engine.user_input_service or nil
       if OPS[k] ~= nil then OPS[k](table.unpack(op, 2, 9)) end
       if k == "hm" then ok_t(Host.mount()) end
       if k == "bi" then ok_t(Boot.init(op[2])) end
@@ -321,14 +362,10 @@ describe("真实引擎宿主接入与入口启动", function()
       if k == "rem" then fake:remove_player(op[2]) end
       if k == "f" then op[2]:Fire(table.unpack(op, 3, 5)) end
       if k == "m" then op[2][op[3]](op[2], table.unpack(op, 4, 6)) end
-      if k == "td" or k == "tb" then
-        j.OnTouchBegan:Fire({ TouchID = op[2], BeganPosition = { x = op[3] or 100, y = op[4] or 100 } })
-      end
-      if k == "td" or k == "tm" then
-        local mx = op[3] or (100 + j.Size.x * 0.5)
-        j.OnTouchMoved:Fire({ TouchID = op[2], MovedPosition = { x = mx, y = op[4] or 100 } })
-      end
-      if k == "te" then j.OnTouchEnded:Fire(op[2]) end
+      if k == "js" or k == "jd" then u.JoystickStart:Fire() end
+      if k == "jd" then u.JoystickMove:Fire(op[2] or 1, op[3] or 0, op[4] == nil and 1 or op[4]) end
+      if k == "jm" then u.JoystickMove:Fire(op[2], op[3], op[4]) end
+      if k == "je" then u.JoystickEnd:Fire() end
     end
   end
 
@@ -338,9 +375,11 @@ describe("真实引擎宿主接入与入口启动", function()
     ok_t(require("server.main"))
     same({ 1, 0 }, lcounts(fake.heartbeat, rs.FrameUpdate))
     ok_t(require("client.main"))
-    same({ 1, 1, "EUIImage", true, true }, {
-      rs.FrameUpdate:listener_count(), #engine.joysticks,
-      engine.joysticks[1].unit_type, Boot.view() ~= nil, Boot.input() ~= nil,
+    assert_no_custom_js()
+    assert_disabled_core_gui()
+    same({ 1, { 1, 1, 1 }, false, true, true }, {
+      rs.FrameUpdate:listener_count(), js_lcounts(),
+      js_enabled(), Boot.view() ~= nil, Boot.input() ~= nil,
     })
     go(
       { "u", { "color_title", "*", "stat_score_caption", "*" } },
@@ -495,10 +534,10 @@ describe("真实引擎宿主接入与入口启动", function()
   end)
 
   it("摇杆生命周期/限频归零、5 种相机映射、10 技能中文名幂等与 7 档画幅圆钮内弦", function()
-    local joy, dirs, knob = mount_joystick(true)
-    local center, vis, fired = knob.Position, {}, false
-    go({ "td", 7 })
-    Boot.on_message(function() vis[#vis + 1] = joy.Visible end)
+    local _, dirs = mount_joystick(true)
+    local vis, fired = {}, false
+    go({ "jd", 1, 0 })
+    Boot.on_message(function() vis[#vis + 1] = js_enabled() end)
     intercept(engine.camera, function()
       if not fired then
         fired = true
@@ -506,58 +545,56 @@ describe("真实引擎宿主接入与入口启动", function()
       end
     end, "Pitch")
     adv()
-    same({ { true, true }, { { -1, 0 }, { 0, 0 } }, center }, { vis, dirs, knob.Position })
-    go({ "tm", 7, 20, 100 }, { "te", { TouchID = 7 } }, { "td", 8 })
+    same({ { true, true }, { { -1, 0 }, { 0, 0 } }, true }, { vis, dirs, js_enabled() })
+    go({ "je" }, { "jd", 1, 0 })
     same({ { -1, 0 }, { 0, 0 }, { -1, 0 } }, dirs)
 
-    joy, dirs = mount_joystick(true)
-    go(
-      { "td", 7 }, { "s", 2, "revive", nil, nil, DT * 2 }, { "u", { joy, false } }, { "s", 3 },
-      { "tb", 8, 120, 90 }, { "tm", 8, 120, 90 + joy.Size.y },
-      { "tm", 7, 20, 90 }, { "te", { TouchID = 7 } }, { "tm", 8, 20, 90 }
-    )
-    same({ true, { { -1, 0 }, { 0, 0 }, { 0, -1 }, { 1, 0 } } }, { joy.Visible, dirs })
+    _, dirs = mount_joystick(true)
+    go({ "jd", 1, 0 }, { "s", 2, "revive", nil, nil, DT * 2 })
+    assert.is_false(js_enabled())
+    go({ "jm", 0, 1, 1 }, { "s", 3 })
+    assert.is_true(js_enabled())
+    go({ "js" }, { "jm", 0, 1, 1 }, { "jm", -1, 0, 1 })
+    same({ { -1, 0 }, { 0, 0 }, { 0, -1 }, { 1, 0 } }, dirs)
 
-    joy, dirs, knob = mount_joystick(false)
-    go({ "td", 7 })
+    _, dirs = mount_joystick(false)
+    go({ "jd", 1, 0 })
     eq(0, #dirs)
     snap(1)
-    center = knob.Position
-    go({ "td", 8 })
+    assert.is_true(js_enabled())
+    go({ "jd", 1, 0 })
     ok_t(Boot.dispose())
     ok_t(Boot.dispose())
-    same({ { { -1, 0 }, { 0, 0 } }, center }, { dirs, knob.Position })
+    same({ { { -1, 0 }, { 0, 0 } }, false, { 0, 0, 0 } }, { dirs, js_enabled(), js_lcounts() })
+    go({ "jm", 0, 1, 1 }, { "je" })
+    eq(2, #dirs)
     ok_t(Boot.init(ACC_AUTO))
-    cur_joy = engine.joysticks[2]
-    go({ "s", 1 }, { "td", 9 }, { "f", joy.OnTouchEnded, { TouchID = 8 } })
+    same({ false, { 1, 1, 1 } }, { js_enabled(), js_lcounts() })
+    go({ "s", 1 }, { "jd", 1, 0 })
     same({ { -1, 0 }, { 0, 0 }, { -1, 0 } }, dirs)
 
     for _, st in ipairs({ "revive", "left" }) do
-      joy, dirs, knob = mount_joystick(true)
-      center = knob.Position
-      go({ "td", 7 })
-      ok_t(knob.Position.x > center.x, st)
+      _, dirs = mount_joystick(true)
+      go({ "jd", 1, 0 })
       snap(2, st)
-      same({ false, { { -1, 0 }, { 0, 0 } }, center }, { joy.Visible, dirs, knob.Position }, st)
-      go({ "a", DT * 2 }, { "tm", 7, 10, 100 }, { "te", { TouchID = 7 } }, { "s", 3, st })
-      same({ 2, center }, { #dirs, knob.Position }, st)
-      go({ "s", 4 }, { "td", 8 })
-      same({ true, { -1, 0 } }, { joy.Visible, dirs[3] }, st)
+      same({ false, { { -1, 0 }, { 0, 0 } } }, { js_enabled(), dirs }, st)
+      go({ "a", DT * 2 }, { "jm", -1, 0, 1 }, { "je" }, { "s", 3, st })
+      eq(2, #dirs, st)
+      go({ "s", 4 }, { "jd", 1, 0 })
+      same({ true, { -1, 0 } }, { js_enabled(), dirs[3] }, st)
     end
 
     for _, c in ipairs({
       { "同拍限频", { { -1, 0 }, { 0, -1 } }, { { -1, 0 }, { 0, -1 }, { 0, 0 } },
-        { { "td", 7 }, { "tm", 7, 100, 200 }, { "tm", 7, 10, 100 }, { "s", 2, "revive" } } },
+        { { "jd", 1, 0 }, { "jm", 0, 1, 1 }, { "jm", -1, 0, 1 }, { "s", 2, "revive" } } },
       { "松手排队", { { -1, 0 }, { 0, -1 } }, { { -1, 0 }, { 0, -1 }, { 0, 0 } }, {
-        { "td", 7 }, { "tm", 7, 100, 200 }, { "te", { TouchID = 7 } },
-        { "s", 2, "revive" }, { "te", { TouchID = 7 } },
+        { "jd", 1, 0 }, { "jm", 0, 1, 1 }, { "je" },
+        { "s", 2, "revive" }, { "je" },
       } },
-      { "无 TouchID", nil, { { -1, 0 }, { 0, 0 } },
-        { { "td", nil }, { "te", nil }, { "te", {} }, { "s", 2, "revive" } } },
     }) do
-      joy, dirs = mount_joystick(true)
+      _, dirs = mount_joystick(true)
       go(table.unpack(c[4]))
-      if c[2] ~= nil then same(c[2], dirs, c[1]) end
+      same(c[2], dirs, c[1])
       adv()
       same(c[3], dirs, c[1])
       adv()
@@ -567,14 +604,15 @@ describe("真实引擎宿主接入与入口启动", function()
     go({ "b", false }, { "hm" })
     local sent, enters = collect_cmds(), 0
     ok_t(Boot.init(AUTO))
-    joy = assert(engine.joysticks[1])
-    assert_fields(joy, { unit_type = "EUIImage", TouchEnabled = false, SwallowTouchEnabled = true })
-    eq(joy, req("joystick_move_knob").Parent)
+    assert_no_custom_js()
+    assert_disabled_core_gui()
+    same({ false, { 1, 1, 1 } }, { js_enabled(), js_lcounts() })
     for _, m in ipairs(sent) do
       if m.type == MSG.ENTER_ROOM then enters = enters + 1 end
     end
     eq(1, enters)
-    go({ "s", 1 }, { "u", { joy, VT_ON } })
+    snap(1)
+    assert.is_true(js_enabled())
 
     local function last_of(t)
       for i = #sent, 1, -1 do
@@ -582,37 +620,66 @@ describe("真实引擎宿主接入与入口启动", function()
       end
     end
 
-    local cx, cy, rad = joy.Position.x + joy.Size.x * 0.5, joy.Position.y + joy.Size.y * 0.5, joy.Size.x * 0.5
-
-    local function fire_touch(sig, f)
-      for _, k in ipairs({ "BeganPosition", "MovedPosition", "EndedPosition" }) do
-        if f[k] ~= nil then fake:tag_engine_type(f[k], "FVector2") end
+    local function dir_count()
+      local n = 0
+      for i = 1, #sent do
+        if sent[i].type == MSG.DIRECTION_INPUT then n = n + 1 end
       end
-      fake:tag_engine_type(f, "EUITouchInfo")
-      fake:with_engine_type(function() sig:Fire(f) end)
+      return n
     end
 
-    fire_touch(joy.OnTouchBegan, { BeganPosition = { x = cx, y = cy }, TouchID = 7 })
+    -- 首帧 JoystickStart + JoystickMove(0, 0, 0)、死区内与 NaN/Inf 均不发包。
+    go(
+      { "js" }, { "jm", 0, 0, 0 }, { "jm", 0.01, 0, 0.01 },
+      { "jm", 0 / 0, 0, 1 }, { "jm", 1, math.huge, 1 }, { "jm", 1, 0, 0 / 0 }, { "jm", -math.huge, 0, 1 }
+    )
+    eq(0, dir_count())
+
     local rot_cf = { RightVector = { x = 0, y = 0, z = -1 }, LookVector = { x = -0.8, y = -0.6, z = 0 } }
     local bad_cf = { RightVector = { x = math.huge, y = 0, z = 0 }, LookVector = { x = 0, y = -0.8, z = -0.6 } }
     for _, c in ipairs({
-      { rad, 0, -1, 0, false }, { 0, rad, 0, -1, true },
-      { rad, 0, 0, -1, true, rot_cf }, { 0, rad, -1, 0, true, rot_cf }, { 0, rad, 0, -1, true, bad_cf, true },
+      { 1, 0, 1, -1, 0, false }, { 0, 1, 1, 0, -1, true }, { 3, 4, 5, -0.6, -0.8, true },
+      { 1, 0, 1, 0, -1, true, rot_cf }, { 0, 1, 1, -1, 0, true, rot_cf }, { 0, 1, 1, 0, -1, true, bad_cf, true },
     }) do
-      if c[5] then adv() end
-      if c[7] then
+      if c[6] then adv() end
+      if c[8] then
         for i = #sent, 1, -1 do sent[i] = nil end
       end
-      if c[6] ~= nil then engine.camera.CFrame = c[6] end
-      fire_touch(joy.OnTouchMoved, {
-        BeganPosition = { x = cx, y = cy }, MovedPosition = { x = cx + c[1], y = cy + c[2] }, TouchID = 7,
-      })
+      if c[7] ~= nil then engine.camera.CFrame = c[7] end
+      go({ "jm", c[1], c[2], c[3] })
       local dm = assert(last_of(MSG.DIRECTION_INPUT))
-      assert_fields(dm, { direction_x = H.near(c[3], 1e-6), direction_y = H.near(c[4], 1e-6) })
+      assert_fields(dm, { direction_x = H.near(c[4], 1e-6), direction_y = H.near(c[5], 1e-6) })
     end
+    same({ { x = 0, y = 1 }, 1 }, {
+      engine.user_input_service:GetJoystickMoveVector(), engine.user_input_service:GetJoystickMoveLength(),
+    })
+    -- 死区回中、零长度回中与 JoystickEnd 归零及幂等。
     adv()
-    fire_touch(joy.OnTouchEnded, { EndedPosition = { x = cx, y = cy + rad }, TouchID = 7 })
+    go({ "jm", 0.01, 0, 0.01 })
     assert_fields(assert(last_of(MSG.DIRECTION_INPUT)), { direction_x = 0, direction_y = 0 })
+    local dc = dir_count()
+    adv()
+    go({ "jm", 0, 0, 0 })
+    eq(dc, dir_count())
+    adv()
+    engine.camera.CFrame = nil
+    go({ "jm", 1, 0, nil })
+    assert_fields(assert(last_of(MSG.DIRECTION_INPUT)), { direction_x = H.near(-1, 1e-6), direction_y = H.near(0, 1e-6) })
+    adv()
+    go({ "jm", 1, 0, 0 })
+    assert_fields(assert(last_of(MSG.DIRECTION_INPUT)), { direction_x = 0, direction_y = 0 })
+    adv()
+    go({ "jm", 1, 0, 1 })
+    adv()
+    go({ "je" })
+    assert_fields(assert(last_of(MSG.DIRECTION_INPUT)), { direction_x = 0, direction_y = 0 })
+    same({ { x = 0, y = 0 }, 0 }, {
+      engine.user_input_service:GetJoystickMoveVector(), engine.user_input_service:GetJoystickMoveLength(),
+    })
+    dc = dir_count()
+    adv()
+    go({ "je" })
+    eq(dc, dir_count())
 
     expect_ui({
       "btn_cast_skill", {
@@ -689,9 +756,10 @@ describe("真实引擎宿主接入与入口启动", function()
     assert_fields(hud_card.StretchArea, { x = m, y = m })
 
     boot(ACC_AUTO, { res = { x = 0, y = 0 } })
+    assert_no_custom_js()
     local init_n, vf = #engine.nodes, UiLayout.new_frame()
     local rects = {
-      "joystick_move", "joystick", "btn_cast_skill", "skill_button", "btn_toggle_leaderboard", "leaderboard_toggle",
+      "btn_cast_skill", "skill_button", "btn_toggle_leaderboard", "leaderboard_toggle",
       "hud_card_bg", "hud_card", "hud_status_bg", "hud_status", "hud_skill_bg", "hud_skill",
     }
     local inside = {
@@ -732,17 +800,21 @@ describe("真实引擎宿主接入与入口启动", function()
     fake:account_store().data["acc-1"] = HH.make_account_record(50, 100, nil, 0, 0)
     fake.commodity_service.auto_complete = true
     boot(AUTO, { host = true, gm_mount = true })
+    assert_no_custom_js()
+    assert_disabled_core_gui()
     local n_init = #engine.nodes
+    assert.is_false(js_enabled())
     go(
       { "u", { "leaderboard_title", false, "hud_card_bg", false, "btn_cast_skill", false,
-        "joystick_move", false, "hud_status_bg", false } },
+        "hud_status_bg", false } },
       { "c", "color_3_button", false, "snap" }
     )
     eq(n_init, #engine.nodes)
+    assert.is_true(js_enabled())
     go(
       { "u", { "color_title", false, "stat_score_caption", true, "leaderboard_title", false,
         "btn_toggle_leaderboard", true, "hud_card_bg", true, "btn_cast_skill", true,
-        "joystick_move", true, "hud_status_bg", true,
+        "hud_status_bg", true,
         "status_protection_name", true, "status_protection_time", true } },
       { "c", "btn_toggle_leaderboard", false, DT }, { "u", { "leaderboard_title", true } },
       { "r" }, { "a" },
@@ -775,7 +847,9 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(0, #purchases)
 
     boot(ACC_AUTO, { gm = true })
-    local joy, skill = req("joystick_move"), req("btn_cast_skill")
+    assert_no_custom_js()
+    assert_disabled_core_gui()
+    local skill = req("btn_cast_skill")
     local modals = { "color_modal_mask", "revive_modal_mask", "hud_card_bg", "leaderboard_modal_mask", "gm_drawer" }
     local sent, nodes = collect_cmds(), #engine.nodes
 
@@ -783,10 +857,11 @@ describe("真实引擎宿主接入与入口启动", function()
       for i, name in ipairs(modals) do eq(i == expected, req(name).Visible, name) end
       local st = VT_OFF
       if expected == 3 then st = VT_ON end
-      expect_ui({ joy, st, skill, st })
+      eq(expected == 3, js_enabled(), "CoreGuiType.Joystick")
+      expect_ui({ skill, st })
       if expected ~= 3 then
         local n0 = #sent
-        go({ "tb", 42, 0, 0 }, { "tm", 42, 200, 0 }, { "f", skill.OnClicked, fake.local_player })
+        go({ "jd", 1, 0 }, { "f", skill.OnClicked, fake.local_player })
         eq(n0, #sent)
       end
     end
@@ -1036,7 +1111,8 @@ describe("真实引擎宿主接入与入口启动", function()
       r1, disposed, req("hud_card_bg").removed_from_parent, err, panel,
     })
 
-    go({ "b", ACC_AUTO }, { "u", { "color_modal_mask", true, "hud_card_bg", false, "joystick_move", false } })
+    go({ "b", ACC_AUTO }, { "u", { "color_modal_mask", true, "hud_card_bg", false } })
+    assert.is_false(js_enabled())
     local parent, manual = {}, nil
     local mhud = assert(Boot.create_hud(parent))
     for _, n in ipairs(engine.nodes) do
@@ -1046,8 +1122,9 @@ describe("真实引擎宿主接入与入口启动", function()
     local fh = fail_on(manual, "Visible", "hide", "引擎拒绝隐藏独立 HUD")
     go(
       { "m", mhud, "set_visible", false }, { "a", 1 / 60 }, { "s", 1, nil, nil, nil, 1 / 60 },
-      { "u", { "color_modal_mask", false, "hud_card_bg", true, "joystick_move", VT_ON, manual, true } }
+      { "u", { "color_modal_mask", false, "hud_card_bg", true, manual, true } }
     )
+    assert.is_true(js_enabled())
     ok_t(fh.n > 0)
     fh.allow()
     go({ "m", mhud, "set_visible", false }, { "u", { manual, false } })
@@ -1091,22 +1168,25 @@ describe("真实引擎宿主接入与入口启动", function()
 
     for _, cancel in ipairs({ false, true }) do
       go({ "b", ACC_AUTO }, { "s", 1 })
-      local jfh = fail_on(req("joystick_move"), "Visible", "hide", "引擎拒绝隐藏摇杆")
-      go({ "s", 2, "revive" }, { "u", { "joystick_move", V_ONLY, "hud_card_bg", false, "revive_modal_mask", false } })
-      eq(1, jfh.n)
+      assert.is_true(js_enabled())
+      local jfh = fail_js_toggle("hold", false, "引擎拒绝隐藏原生摇杆")
+      go({ "s", 2, "revive" }, { "u", { "hud_card_bg", false, "revive_modal_mask", false } })
+      same({ true, 1 }, { js_enabled(), jfh.n })
       if cancel then
         go(
           { "s", 3 },
-          { "u", { "hud_card_bg", true, "btn_cast_skill", true, "revive_modal_mask", false, "joystick_move", VT_ON } }
+          { "u", { "hud_card_bg", true, "btn_cast_skill", true, "revive_modal_mask", false } }
         )
+        assert.is_true(js_enabled())
         local b0 = jfh.n
         adv(1 / 60)
         eq(b0, jfh.n)
       else
         jfh.allow()
-        go({ "a", 1 / 60 }, { "u", { "joystick_move", VT_OFF, "hud_card_bg", false, "revive_modal_mask", true } })
-        eq(2, jfh.n)
+        go({ "a", 1 / 60 }, { "u", { "hud_card_bg", false, "revive_modal_mask", true } })
+        same({ false, 2 }, { js_enabled(), jfh.n })
       end
+      jfh.restore()
     end
 
     local function with_obs(fn, ...)
@@ -1117,23 +1197,25 @@ describe("真实引擎宿主接入与入口启动", function()
       return obs, table.unpack(res, 2, res.n)
     end
 
-    local obs, joy, dirs, knob = with_obs(mount_joystick, true)
-    local center, jw = knob.Position, {}
-    go({ "td", 7 })
-    intercept(joy, function(k, v)
-      if k == "Visible" or k == "TouchEnabled" then jw[#jw + 1] = { k, v, obs.depth } end
-    end)
+    local obs, _, dirs = with_obs(mount_joystick, true)
+    local jw, orig_set_cg, cgt = {}, engine.starter_gui.SetCoreGuiEnabled, _G.Enums.CoreGuiType
+    go({ "jd", 1, 0 })
+    engine.starter_gui.SetCoreGuiEnabled = function(self, gui_type, enabled)
+      if gui_type == cgt.Joystick then jw[#jw + 1] = { enabled, obs.depth } end
+      return orig_set_cg(self, gui_type, enabled)
+    end
     Boot.on_message(function(m)
       if m.seq == 2 then go({ "s", 3, "revive" }, { "s", 4 }) end
     end)
     snap(2)
     local b = obs.flushes
-    go({ "a" }, { "u", { "revive_modal_mask", false, "joystick_move", VT_ON } })
-    same({ b + 1, {}, center, { { -1, 0 }, { 0, 0 } } }, { obs.flushes, jw, knob.Position, dirs })
-    go({ "tm", 7, 20, 100 })
+    go({ "a" }, { "u", { "revive_modal_mask", false } })
+    same({ b + 1, {}, true, { { -1, 0 }, { 0, 0 } } }, { obs.flushes, jw, js_enabled(), dirs })
+    go({ "je" })
     eq(2, #dirs)
-    go({ "td", 8 }, { "s", 5, "revive" }, { "u", { "revive_modal_mask", true, "joystick_move", VT_OFF } })
-    same({ b + 2, { { "Visible", false, 1 }, { "TouchEnabled", false, 1 } } }, { obs.flushes, jw })
+    go({ "jd", 1, 0 }, { "s", 5, "revive" }, { "u", { "revive_modal_mask", true } })
+    same({ b + 2, false, { { false, 1 } } }, { obs.flushes, js_enabled(), jw })
+    engine.starter_gui.SetCoreGuiEnabled = orig_set_cg
 
     local obs2, score_d, rev_d = with_obs(boot, ACC_AUTO), {}, {}
     intercept(req("stat_score_value"), function(_, v)
@@ -1149,14 +1231,15 @@ describe("真实引擎宿主接入与入口启动", function()
     end
 
     boot(ACC_AUTO)
-    local j2, s2, rec = req("joystick_move"), req("stat_score_value"), {}
-    local old_s, sw, vw = s2.Text, fail_on(s2, "Text", "once"), fail_on(j2, "Visible", "once")
-    assert.is_false(j2.Visible)
+    local s2, rec = req("stat_score_value"), {}
+    local old_s, sw, vw = s2.Text, fail_on(s2, "Text", "once"), fail_js_toggle("once", true, "引擎拒绝显示原生摇杆")
+    assert.is_false(js_enabled())
     Boot.on_message(function(m) rec[#rec + 1] = m.seq end)
     snap(1)
-    same({ 1, 1, old_s, { 1 } }, { vw.n, sw.n, s2.Text, rec })
+    same({ 1, 1, old_s, false, { 1 } }, { vw.n, sw.n, s2.Text, js_enabled(), rec })
     snap(2, nil, nil, nil, nil, 11, 20)
-    same({ 2, 2, "5", true, { 1, 2 } }, { vw.n, sw.n, s2.Text, j2.Visible, rec })
+    same({ 2, 2, "5", true, { 1, 2 } }, { vw.n, sw.n, s2.Text, js_enabled(), rec })
+    vw.restore()
 
     local restore_gm = patch(DevConfig, "GM_ENABLED", false)
     go({ "b", ACC_AUTO }, { "u", { "gm_toggle", H.NIL, "gm_drawer", H.NIL } })
@@ -1503,38 +1586,29 @@ describe("真实引擎宿主接入与入口启动", function()
       ok_t(Boot.dispose(), c[1])
     end
 
-    local res, jcalls = { x = 1280, y = 720 }, 0
-    local _, unhook = boot(false, { "joystick_move", function(n)
-      jcalls = jcalls + 1
-      if jcalls == 1 then
-        n.OnTouchBegan = { Connect = function() error("sim_joy_fail") end }
-      end
-    end }, { res = res })
+    local res = { x = 1280, y = 720 }
+    boot(false, { res = res })
+    local r_jconn = patch(engine.user_input_service.JoystickMove, "Connect", "sim_joy_fail", true)
     local dirs = collect_cmds(MSG.DIRECTION_INPUT)
     ok_t(Boot.init(AUTO))
     assert.is_not_nil(Boot.view())
+    assert_no_custom_js()
     local c_t, s_b, l_b = req("color_title"), req("btn_cast_skill"), req("btn_toggle_leaderboard")
-    ok_t(engine.joysticks[1].removed_from_parent or engine.joysticks[1].destroyed)
+    -- JoystickMove 连接失败后，已先连上的 JoystickStart 须由 Spoke 清理回滚。
+    same({ 0, 0, 0 }, js_lcounts())
     res.x, res.y = 720, 1280
-    unhook()
+    r_jconn()
     adv(0.5)
-    eq(1, #engine.joysticks)
+    same({ 0, 0, 0 }, js_lcounts())
     adv(0.6)
-    same({ 2, c_t, s_b, l_b }, {
-      #engine.joysticks, req("color_title"), req("btn_cast_skill"), req("btn_toggle_leaderboard"),
+    same({ { 1, 1, 1 }, c_t, s_b, l_b }, {
+      js_lcounts(), req("color_title"), req("btn_cast_skill"), req("btn_toggle_leaderboard"),
     })
-    local joy, active_n, layout = req("joystick_move", true), 0, UiLayout.new_frame()
-    for _, j in ipairs(engine.joysticks) do
-      if not j.removed_from_parent and not j.destroyed then active_n = active_n + 1 end
-    end
-    eq(1, active_n)
+    local layout = UiLayout.new_frame()
     ok_t(UiLayout.compute_into(720, 1280, layout))
-    rect(joy, layout.joystick, 1280, "迟挂摇杆")
     rect(s_b, layout.skill_button, 1280, "既有技能键")
-    cur_joy = joy
-    local cx, cy = joy.Position.x + joy.Size.x * 0.5, joy.Position.y + joy.Size.y * 0.5
-    go({ "s", 1 }, { "tb", 3, cx, cy }, { "tm", 3, cx + joy.Size.x * 0.5, cy }, { "a", DT })
-    ok_t(joy.Visible and #dirs > 0)
+    go({ "s", 1 }, { "jd", 1, 0 }, { "a", DT })
+    ok_t(js_enabled() and #dirs > 0)
 
     local creates = 0
     boot(AUTO, function(raw, w, ut, vals)
@@ -1656,7 +1730,7 @@ describe("真实引擎宿主接入与入口启动", function()
     go({ "hm" }, { "bi", AUTO })
     local view = assert(Boot.view())
     go({ "u", { "color_title", H.NIL } }, { "a", 1 / 60 }, { "s", 1, nil, nil, nil, 1 / 60, 12, -8, true })
-    ok_t(#engine.joysticks == 0 and view.local_entity_id == nil)
+    same({ { 0, 0, 0 }, nil }, { js_lcounts(), view.local_entity_id })
     for _, st in ipairs({
       { function() ps.LocalPlayer = lp end, true },
       { function() lp.PlayerGui = { EuiManager = nil } end, false },
@@ -1675,9 +1749,45 @@ describe("真实引擎宿主接入与入口启动", function()
       { "u", { "color_title", "*", "stat_score_caption", "*", "revive_countdown_caption", "*",
         "leaderboard_title", "*", "btn_cast_skill", "*", "btn_toggle_leaderboard", "*" } }
     )
+    assert_no_custom_js()
+    assert_disabled_core_gui()
     local after_mount = #engine.nodes
     adv(1 / 60, 60)
-    same({ after_mount, 1, true }, { #engine.nodes, #engine.joysticks, engine.joysticks[1].Size.x > 0 })
+    same({ after_mount, { 1, 1, 1 } }, { #engine.nodes, js_lcounts() })
     assert.is_not_nil(gui)
+  end)
+
+  it("服务端挂载与入场自动隐藏玩家原生蛋仔角色，离场与 dispose 断开 CharacterAdded", function()
+    local p_online = fake:make_player("char-online")
+    fake:add_player(p_online)
+    same({ true, 0 }, { p_online.Character.Visible, p_online.CharacterAdded:listener_count() })
+
+    ok_t(Host.mount())
+    same({ false, 1 }, { p_online.Character.Visible, p_online.CharacterAdded:listener_count() })
+
+    local respawn_online = { Visible = true }
+    p_online.CharacterAdded:Fire(respawn_online)
+    assert.is_false(respawn_online.Visible)
+
+    local p_late = fake:make_player("char-late")
+    same({ true, 0 }, { p_late.Character.Visible, p_late.CharacterAdded:listener_count() })
+    fake:add_player(p_late)
+    same({ false, 1 }, { p_late.Character.Visible, p_late.CharacterAdded:listener_count() })
+
+    local respawn_late = { Visible = true }
+    p_late.CharacterAdded:Fire(respawn_late)
+    assert.is_false(respawn_late.Visible)
+
+    fake:remove_player(p_late)
+    eq(0, p_late.CharacterAdded:listener_count())
+    local after_remove = { Visible = true }
+    p_late.CharacterAdded:Fire(after_remove)
+    assert.is_true(after_remove.Visible)
+
+    ok_t(Host.dispose())
+    eq(0, p_online.CharacterAdded:listener_count())
+    local after_dispose = { Visible = true }
+    p_online.CharacterAdded:Fire(after_dispose)
+    assert.is_true(after_dispose.Visible)
   end)
 end)
