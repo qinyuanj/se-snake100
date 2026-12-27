@@ -761,8 +761,16 @@ local function sync_camera(s)
   return true
 end
 
----@class ClientNativeJoystick
----@field active boolean      -- 是否已发送非零方向、需要在松手/离场/隐藏/dispose 时归零
+---@class ClientMoveInput
+---@field uis table           -- UserInputService 引用
+---@field active boolean      -- 是否已发送非零方向、需要在归零/切出 HUD/release_capture/dispose 时归零
+---@field joy_active boolean  -- 原生摇杆当前是否处于非零活跃态
+---@field joy_x number        -- 原生摇杆最近一次有效世界方向 X
+---@field joy_z number        -- 原生摇杆最近一次有效世界方向 Z
+---@field key_w boolean
+---@field key_a boolean
+---@field key_s boolean
+---@field key_d boolean
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
 
@@ -775,10 +783,13 @@ local function set_native_joystick_enabled(enabled)
   return ok == true
 end
 
-local function clear_native_joystick(s)
-  local js = s.native_joystick
-  if js == nil or not js.active then return end
-  js.active = false
+local function clear_move_input(s)
+  local mi = s.move_input
+  if mi == nil then return end
+  mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
+  mi.key_w, mi.key_a, mi.key_s, mi.key_d = false, false, false, false
+  if not mi.active then return end
+  mi.active = false
   if s.input ~= nil then s.input:set_direction(0, 0) end
 end
 
@@ -793,7 +804,7 @@ local function read_cam_basis(cam)
   return r.x / rl, r.z / rl, l.x / ll, l.z / ll
 end
 
-local function map_joystick_direction(dx, dy, length, cam)
+local function map_screen_direction(dx, dy, length, cam)
   if not is_finite(dx) or not is_finite(dy) or (length ~= nil and not is_finite(length)) then
     return nil, nil
   end
@@ -804,7 +815,7 @@ local function map_joystick_direction(dx, dy, length, cam)
     local d = math.sqrt(d2)
     dx, dy = dx / d, dy / d
   end
-  -- ADR-0004：默认相机位于蛇头 +Z 上方看向 -Z，RightVector 指向世界 -X；原生摇杆 +y 为屏幕向上。
+  -- ADR-0004：默认相机位于蛇头 +Z 上方看向 -Z，RightVector 指向世界 -X；屏幕上为 +y、右为 +x。
   ---@type boolean, unknown, unknown, unknown, unknown
   local ok, rx, rz, lx, lz = pcall(read_cam_basis, cam)
   if ok and type(rx) == "number" and type(rz) == "number" and type(lx) == "number" and type(lz) == "number" then
@@ -813,12 +824,104 @@ local function map_joystick_direction(dx, dy, length, cam)
   return -dx, -dy
 end
 
+local function read_input_key(input_obj)
+  return input_obj.UserInputType, input_obj.KeyCode
+end
+
+---@return "key_w"|"key_a"|"key_s"|"key_d"|nil
+local function resolve_wasd_field(input_obj)
+  if input_obj == nil then return nil end
+  ---@type boolean, unknown, unknown
+  local ok, input_type, key_code = pcall(read_input_key, input_obj)
+  if not ok or key_code == nil then return nil end
+  local enums = Enums
+  local uit = enums and enums.UserInputType
+  local kb = uit and uit.Keyboard
+  if kb ~= nil and input_type ~= nil and input_type ~= kb then return nil end
+  local kc = enums and enums.KeyCode
+  if kc == nil then return nil end
+  if key_code == kc.W then return "key_w" end
+  if key_code == kc.A then return "key_a" end
+  if key_code == kc.S then return "key_s" end
+  if key_code == kc.D then return "key_d" end
+  return nil
+end
+
+local function sync_move_direction(s)
+  local mi = s.move_input
+  if active_session ~= s or s.input == nil or mi == nil
+    or s.active_ui_mode ~= M_HUD or s.release_capture then
+    return
+  end
+  local wx, wz = 0, 0
+  if mi.joy_active then
+    wx, wz = mi.joy_x, mi.joy_z
+  else
+    local dx = (mi.key_d and 1 or 0) - (mi.key_a and 1 or 0)
+    local dy = (mi.key_w and 1 or 0) - (mi.key_s and 1 or 0)
+    if dx ~= 0 or dy ~= 0 then
+      local mx, mz = map_screen_direction(dx, dy, nil, resolve_world(true))
+      if mx ~= nil and mz ~= nil then wx, wz = mx, mz end
+    end
+  end
+  if wx ~= 0 or wz ~= 0 then
+    mi.active = true
+    s.input:set_direction(wx, wz)
+  elseif mi.active then
+    mi.active = false
+    s.input:set_direction(0, 0)
+  end
+end
+
+local function query_key_down(uis, key_code)
+  local fn = uis.IsKeyDown
+  if type(fn) ~= "function" then return nil end
+  return fn(uis, key_code)
+end
+
+---@return boolean?
+local function is_key_down(uis, key_code)
+  if uis == nil or key_code == nil then return nil end
+  ---@type boolean, unknown
+  local ok, down = pcall(query_key_down, uis, key_code)
+  if not ok or type(down) ~= "boolean" then return nil end
+  return down
+end
+
+local function reconcile_keyboard_keys(s)
+  local mi = s.move_input
+  if mi == nil or not (mi.key_w or mi.key_a or mi.key_s or mi.key_d) then return end
+  local kc = Enums and Enums.KeyCode
+  if kc == nil then return end
+  local uis, changed = mi.uis, false
+  if mi.key_w and is_key_down(uis, kc.W) == false then mi.key_w, changed = false, true end
+  if mi.key_a and is_key_down(uis, kc.A) == false then mi.key_a, changed = false, true end
+  if mi.key_s and is_key_down(uis, kc.S) == false then mi.key_s, changed = false, true end
+  if mi.key_d and is_key_down(uis, kc.D) == false then mi.key_d, changed = false, true end
+  if changed and not mi.joy_active then sync_move_direction(s) end
+end
+
+local function sync_keyboard_keys_on_hud_enter(s)
+  local mi = s.move_input
+  if mi == nil or mi.uis == nil then return end
+  local kc = Enums and Enums.KeyCode
+  if kc == nil then return end
+  local uis = mi.uis
+  local w = is_key_down(uis, kc.W)
+  local a = is_key_down(uis, kc.A)
+  local sv = is_key_down(uis, kc.S)
+  local d = is_key_down(uis, kc.D)
+  if w == nil and a == nil and sv == nil and d == nil then return end
+  mi.key_w, mi.key_a, mi.key_s, mi.key_d = w == true, a == true, sv == true, d == true
+  if mi.key_w or mi.key_a or mi.key_s or mi.key_d then sync_move_direction(s) end
+end
+
 local function project_joystick(s, vis)
-  if not vis then clear_native_joystick(s) end
-  local js = s.native_joystick
-  if js == nil then return end
-  if js.visible ~= vis then js.visible, js.synced = vis, false end
-  if not js.synced then js.synced = set_native_joystick_enabled(vis) end
+  if not vis then clear_move_input(s) end
+  local mi = s.move_input
+  if mi == nil then return end
+  if mi.visible ~= vis then mi.visible, mi.synced = vis, false end
+  if not mi.synced then mi.synced = set_native_joystick_enabled(vis) end
 end
 
 local function write_panel_states(s, view)
@@ -838,7 +941,7 @@ local function write_panel_states(s, view)
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
   if waiting or not in_arena then intent = nil end
   local release = s.release_capture
-    or ((waiting or not in_arena) and s.native_joystick ~= nil and s.native_joystick.active)
+    or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
   local changed = in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
     or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
@@ -857,10 +960,10 @@ local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel",
 
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
-  local btn = s.skill_button
+  local prev_mode, btn = s.active_ui_mode, s.skill_button
   if full then
     if s.release_capture then
-      clear_native_joystick(s)
+      clear_move_input(s)
       s.release_capture = false
       if active_session ~= s then return end
     end
@@ -894,7 +997,7 @@ local function sync_panel_mode(s, mode, full)
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
     if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
   end
-  if mode ~= M_HUD and s.native_joystick ~= nil and not s.native_joystick.synced then return end
+  if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then return end
   s.project_modal = false
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
@@ -918,6 +1021,7 @@ local function sync_panel_mode(s, mode, full)
     tog:set_text(mode == M_LB and "关闭榜单" or "榜单")
   end
   s.active_ui_mode = mode
+  if mode == M_HUD and prev_mode ~= M_HUD then sync_keyboard_keys_on_hud_enter(s) end
 end
 
 local function refresh_resolution(s)
@@ -928,44 +1032,67 @@ local function refresh_resolution(s)
   end
 end
 
-local function mount_native_joystick(s, scope)
+local function mount_move_input(s, scope)
   local uis = get_service("UserInputService")
-  assert(uis ~= nil, "joystick_unavailable")
-  ---@type ClientNativeJoystick
-  local js = { active = false, visible = false, synced = false }
+  assert(uis ~= nil, "move_input_unavailable")
+  ---@type ClientMoveInput
+  local mi = {
+    uis = uis, active = false, joy_active = false, joy_x = 0, joy_z = 0,
+    key_w = false, key_a = false, key_s = false, key_d = false, visible = false, synced = false,
+  }
 
   local function connect_sig(sig, cb)
-    local conn = assert(safe_connect(sig, cb), "joystick_unavailable")
+    local conn = assert(safe_connect(sig, cb), "move_input_unavailable")
     scope:on_cleanup(function() pcall(safe_release, conn) end)
   end
 
   -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
   connect_sig(uis.JoystickStart, function() end)
   connect_sig(uis.JoystickMove, function(x, y, length)
-    if active_session ~= s or s.input == nil or s.active_ui_mode ~= M_HUD
-      or s.release_capture or js.visible ~= true then
+    if active_session ~= s or s.input == nil or s.move_input ~= mi
+      or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
       return
     end
-    local wx, wz = map_joystick_direction(x, y, length, resolve_world(true))
+    local wx, wz = map_screen_direction(x, y, length, resolve_world(true))
     if wx == nil then return end
     if wx == 0 and wz == 0 then
-      clear_native_joystick(s)
+      mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
     else
-      js.active = true
-      s.input:set_direction(wx, wz)
+      mi.joy_active, mi.joy_x, mi.joy_z = true, wx, wz
     end
+    sync_move_direction(s)
   end)
   connect_sig(uis.JoystickEnd, function()
-    if active_session == s and s.input ~= nil then clear_native_joystick(s) end
+    if active_session ~= s or s.move_input ~= mi then return end
+    mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
+    sync_move_direction(s)
+  end)
+  connect_sig(uis.InputBegan, function(input_obj, game_processed)
+    if game_processed == true then return end
+    if active_session ~= s or s.input == nil or s.move_input ~= mi
+      or s.active_ui_mode ~= M_HUD or s.release_capture then
+      return
+    end
+    local field = resolve_wasd_field(input_obj)
+    if field == nil or mi[field] then return end
+    mi[field] = true
+    if not mi.joy_active then sync_move_direction(s) end
+  end)
+  connect_sig(uis.InputEnded, function(input_obj)
+    if active_session ~= s or s.move_input ~= mi then return end
+    local field = resolve_wasd_field(input_obj)
+    if field == nil or not mi[field] then return end
+    mi[field] = false
+    if not mi.joy_active and s.active_ui_mode == M_HUD and not s.release_capture then sync_move_direction(s) end
   end)
   scope:on_cleanup(function()
-    clear_native_joystick(s)
+    clear_move_input(s)
     set_native_joystick_enabled(false)
-    if s.native_joystick == js then s.native_joystick = nil end
+    if s.move_input == mi then s.move_input = nil end
   end)
-  js.synced = set_native_joystick_enabled(false)
-  s.native_joystick = js
-  return js
+  mi.synced = set_native_joystick_enabled(false)
+  s.move_input = mi
+  return mi
 end
 
 local function set_panel_intent(s, next_intent)
@@ -1048,7 +1175,7 @@ end
 ---@field init_error string?
 ---@field project_modal boolean?
 ---@field revive_sending boolean?
----@field native_joystick ClientNativeJoystick?
+---@field move_input ClientMoveInput?
 ---@field pending_controls table<table, integer>
 ---@field control_pass integer
 
@@ -1078,7 +1205,7 @@ local function drive_control(session)
   session.control_pass = session.control_pass + 1
   if active_session == session then
     session.channel:drain(assert(session.consume))
-    if session.native_joystick ~= nil and not session.native_joystick.synced then mark_sync(session) end
+    if session.move_input ~= nil and not session.move_input.synced then mark_sync(session) end
     for i = 1, #PANEL_SPECS do
       local p = session[PANEL_SPECS[i][1]]
       if p ~= nil then p:_request_projection_retry() end
@@ -1132,6 +1259,7 @@ local function advance(s, dt)
   if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.step_animations) == "function" then
     s.visual_factory:step_animations(0)
   end
+  reconcile_keyboard_keys(s)
   if valid_dt and inp ~= nil then inp:advance(dt) end
   if s.waiting_for_room then
     s.enter_retry_elapsed = s.enter_retry_elapsed + sdt
@@ -1219,7 +1347,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end), "frame_update_unavailable")
     builder:on_cleanup(function()
       if active_session == s then
-        pcall(clear_native_joystick, s)
+        pcall(clear_move_input, s)
         pcall(set_native_joystick_enabled, false)
         active_session = nil
       end
@@ -1294,7 +1422,7 @@ end
 function Bootstrap.dispose()
   local s = active_session
   if s ~= nil then
-    pcall(clear_native_joystick, s)
+    pcall(clear_move_input, s)
     pcall(set_native_joystick_enabled, false)
   end
   active_session = nil
@@ -1503,7 +1631,7 @@ install_auto_mount = function(builder, s)
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
     { key = "color_panel", create = PC.create_color_panel }, { key = "revive_panel", create = PC.create_revive_panel },
-    { key = "joystick", create = mount_native_joystick, native = true },
+    { key = "move_input", create = mount_move_input, native = true },
     { key = "skill_button", create = function(_, f) return create_hud_button(s, f, true) end, control = true },
     { key = "leaderboard_toggle", create = function(_, f) return create_hud_button(s, f, false) end, control = true },
   }
