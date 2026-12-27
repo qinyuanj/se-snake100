@@ -10,8 +10,13 @@
 
 ## 验证
 
-- **日常验证**按改动范围选用 `lua tools/cli.lua test fast` 等相关检查。实机试玩冒烟用 `lua tools/cli.lua smoke`。
-- **全量验证**分别运行 `lua tools/cli.lua test full --no-cache --compact` 和 `busted --run=full`。两边的 failure、error、pending 必须为零，successes 总数必须一致。两个运行器共用 `tests/native/helper.lua` 加载的同一个 `luassert` 实例。
+测试按四级阶梯选用：
+
+1. **日常极速（1s–5s）**：`lua tools/cli.lua test quick --compact`。执行受改动影响的玩法单测及可缓存静态/边界门禁（含 `lint_test` 与 `repo_contracts_test`）；工具链（`tools/`、`.github/`、`tests/native/`、`tests/support/` 与根配置）零改动时跳过上次已通过的原生子进程测试，有改动则自动 Fail-Closed 补跑。
+2. **提交前 / 工具改动**：`lua tools/cli.lua test fast --compact` 加 `lua tools/cli.lua emmylua`。补齐全部原生工具子进程测试与类型诊断。
+3. **全量双运行器**：分别运行 `lua tools/cli.lua test full --no-cache --compact` 和 `busted --run=full`。两边的 failure、error、pending 必须为零，successes 总数必须一致。两个运行器共用 `tests/native/helper.lua` 加载的同一个 `luassert` 实例。
+4. **实机试玩冒烟**：`lua tools/cli.lua smoke`。
+
 - **变异测试**通常在集成阶段按需运行。决定是否运行前，先明确要检验的用例和它应捕获的回归，权衡收益与成本。执行时选用最小的非等价变异，确认目标用例在原版通过，并在变异后因预期断言失败。
 
 ## 测试设计与审计

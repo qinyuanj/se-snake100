@@ -8,6 +8,7 @@ local ci_scope = require("tools.ci_scope")
 
 local M = {
   LANES = {
+    { name = "quick", summary = "日常极速车道：fast 集，工具链未变时跳过已通过的原生子进程测试" },
     { name = "fast", summary = "离线单元与 CLI 测试：tests/native 与 tests/unit/snake" },
     { name = "full", summary = "完整车道：fast 加 tests/native/slow 的 transport 测试" },
     { name = "native", summary = "原生门禁车道：tests/native 与 tests/native/slow" },
@@ -64,6 +65,8 @@ for _, l in ipairs(M.LANES) do LANE_SET[l.name] = true end
 -- 内联依赖增量缓存（M.cache）：stat + racy-git 同秒内容哈希防止假绿。
 local cache_mod = M.cache
 local CORE_FILES = { ".busted", "tests/native/helper.lua", "tools/fast_runner.lua", "tools/seam.lua", "tools/test.lua" }
+local TOOLING_DIRS = { "tools", ".github", "tests/native", "tests/support" }
+local TOOLING_FILES = { ".busted", ".luacheckrc", ".emmyrc.json", "eggy.json" }
 local IGNORED_DIRS = { [".git"] = true, tmp = true, [".toolcache"] = true }
 local ENV_KEYS = { "SNAKE_PERF_GATE", "EGGY_WORKSPACE", "EGGITOR_CLI", "LUA_PATH", "LUA_CPATH" }
 
@@ -108,6 +111,63 @@ local function current_meta(root, ts)
   return { version = cache_mod.SCHEMA_VERSION, saved_at = ts or os.time(), sig = table.concat(parts, "\n") }
 end
 
+local function is_native_fast_file(rel)
+  return type(rel) == "string" and rel:match("^tests/native/[^/]+%.lua$") ~= nil
+end
+
+local function verify_snapshot(root, snap, fallback_ts, sm, dm)
+  if type(snap) ~= "table" or type(snap.deps) ~= "table" or not next(snap.deps) then return false end
+  local ts, now = tonumber(snap.run_at) or fallback_ts or 0, os.time()
+  for dep, sv in pairs(snap.deps) do
+    local cur = memo_stat(root, sm, dep)
+    if not cur or cur.size ~= sv.size or cur.mtime ~= sv.mtime then return false end
+    if cur.mtime >= ts or cur.mtime >= now then
+      if type(sv.hash) ~= "string" or ensure_hash(root, cur, dep) ~= sv.hash then return false end
+    end
+  end
+  for d, fp in pairs(type(snap.scan_dirs) == "table" and snap.scan_dirs or {}) do
+    if memo_dir(root, dm, d) ~= fp then return false end
+  end
+  return true
+end
+
+-- 采集工具链基础设施指纹：覆盖 tools、.github、tests/native、tests/support 与根配置。
+local function build_tooling_snapshot(root, ts, sm, dm)
+  local deps, dirs, sig_parts = {}, {}, {}
+  local function add_file(rel)
+    local st = memo_stat(root, sm, rel)
+    if not st or st.mtime > ts then return false end
+    local h = st.mtime >= ts and ensure_hash(root, st, rel) or st.hash
+    deps[rel] = { size = st.size, mtime = st.mtime, hash = h }
+    sig_parts[#sig_parts + 1] = string.format("f:%s:%d:%d:%s", rel, st.size, st.mtime, h or "")
+    return true
+  end
+  local function walk_dir(rel)
+    local fp = memo_dir(root, dm, rel)
+    dirs[rel] = fp
+    sig_parts[#sig_parts + 1] = "d:" .. rel .. ":" .. tostring(fp)
+    if fp == false then return true end
+    for _, e in ipairs(seam.list_entries(root .. "/" .. rel)) do
+      if not IGNORED_DIRS[e.name] then
+        local child = rel .. "/" .. e.name
+        if e.dir then
+          if not walk_dir(child) then return false end
+        elseif not add_file(child) then return false end
+      end
+    end
+    return true
+  end
+  for _, rel in ipairs(TOOLING_FILES) do
+    if memo_stat(root, sm, rel) and not add_file(rel) then return nil end
+  end
+  for _, d in ipairs(TOOLING_DIRS) do
+    if not walk_dir(d) then return nil end
+  end
+  if not next(deps) then return nil end
+  table.sort(sig_parts)
+  return { run_at = ts, sig = sha256.hex(table.concat(sig_parts, "\n")), deps = deps, scan_dirs = dirs }
+end
+
 function cache_mod.cache_path(root) return root .. "/.toolcache/test-cache.lua" end
 
 function cache_mod.load(root)
@@ -115,37 +175,45 @@ function cache_mod.load(root)
   local timings = {}
   if type(data) == "table" and type(data.files) == "table" then
     if cur and type(data.meta) == "table" and data.meta.sig == cur.sig then
-      return { meta = cur, files = data.files, meta_valid = true, saved_at = tonumber(data.meta.saved_at) or 0 }
+      return {
+        meta = cur, files = data.files, meta_valid = true, saved_at = tonumber(data.meta.saved_at) or 0,
+        tooling = type(data.tooling) == "table" and data.tooling or nil,
+      }
     end
     for f, e in pairs(data.files) do
       if type(e) == "table" and type(e.ms) == "number" then timings[f] = { ms = e.ms } end
     end
   end
-  return { meta = cur, files = timings, meta_valid = false, saved_at = 0 }
+  return { meta = cur, files = timings, meta_valid = false, saved_at = 0, tooling = nil }
 end
 
 function cache_mod.check_hit(root, cache, rel, sm, dm)
   local e = (cache and cache.meta_valid) and cache.files[rel] or nil
-  if type(e) ~= "table" or e.uncacheable or type(e.deps) ~= "table" or not next(e.deps) then return nil end
+  if type(e) ~= "table" or e.uncacheable then return nil end
   if (e.failures or 0) ~= 0 or (e.errors or 0) ~= 0 or (e.successes or 0) <= 0 then return nil end
-  local ts, now = tonumber(e.run_at) or cache.saved_at or 0, os.time()
-  for dep, sv in pairs(e.deps) do
-    local cur = memo_stat(root, sm, dep)
-    if not cur or cur.size ~= sv.size or cur.mtime ~= sv.mtime then return nil end
-    if cur.mtime >= ts or cur.mtime >= now then
-      if type(sv.hash) ~= "string" or ensure_hash(root, cur, dep) ~= sv.hash then return nil end
-    end
+  return verify_snapshot(root, e, cache.saved_at, sm, dm) and e or nil
+end
+
+-- 仅 quick 车道调用：当工具链基础设施零改动且目标原生子进程测试上次已通过时允许跳过。
+function cache_mod.check_tooling_skip(root, cache, rel, sm, dm)
+  if not is_native_fast_file(rel) or not (cache and cache.meta_valid) then return false end
+  local e, tooling = cache.files[rel], cache.tooling
+  if type(e) ~= "table" or not e.uncacheable or type(e.tooling_sig) ~= "string" then return false end
+  if type(tooling) ~= "table" or e.tooling_sig ~= tooling.sig then return false end
+  if cache._tooling_valid == nil then
+    cache._tooling_valid = verify_snapshot(root, tooling, cache.saved_at, sm, dm)
   end
-  for d, fp in pairs(type(e.scan_dirs) == "table" and e.scan_dirs or {}) do
-    if memo_dir(root, dm, d) ~= fp then return nil end
-  end
-  return e
+  return cache._tooling_valid == true
 end
 
 -- run_started_at 必须早于执行开始，避免运行期间文件被改导致旧结果绑定新 stat。
 function cache_mod.update_from_report(root, cache, reports, run_started_at)
   if not cache or type(reports) ~= "table" then return end
-  local ts, sm, dm = run_started_at or os.time(), {}, {}
+  local ts, sm, dm, tooling_snap = run_started_at or os.time(), {}, {}, nil
+  local function get_tooling_snap()
+    if tooling_snap == nil then tooling_snap = build_tooling_snapshot(root, ts, sm, dm) or false end
+    return tooling_snap or nil
+  end
   local function snap(r)
     if (r.failures or 0) ~= 0 or (r.errors or 0) ~= 0 or r.uncacheable or (r.successes or 0) <= 0 then return nil end
     local deps, dirs = {}, {}
@@ -163,18 +231,34 @@ function cache_mod.update_from_report(root, cache, reports, run_started_at)
   end
   for _, rep in ipairs(reports) do
     if type(rep.file) == "string" and rep.file ~= "" then
-      cache.files[rep.file] = snap(rep) or { ms = rep.ms or 0, uncacheable = true }
+      local entry = snap(rep)
+      if entry then
+        cache.files[rep.file] = entry
+      else
+        local uncached = { ms = rep.ms or 0, uncacheable = true }
+        if rep.uncacheable and is_native_fast_file(rep.file)
+          and (rep.failures or 0) == 0 and (rep.errors or 0) == 0 and (rep.successes or 0) > 0
+        then
+          local tsnap = get_tooling_snap()
+          if tsnap then
+            cache.tooling = tsnap
+            uncached.tooling_sig = tsnap.sig
+          end
+        end
+        cache.files[rep.file] = uncached
+      end
     end
   end
   cache.meta = current_meta(root, ts)
-  cache.saved_at, cache.meta_valid = ts, cache.meta ~= nil
+  cache.saved_at, cache.meta_valid, cache._tooling_valid = ts, cache.meta ~= nil, nil
 end
 
 function cache_mod.save(root, cache)
   if not cache or not cache.meta then return false end
   local path = cache_mod.cache_path(root)
   local tmp = string.format("%s.tmp.%d.%d", path, os.time(), math.floor(os.clock() * 1e6))
-  local ok, err = seam.write_file(tmp, json.encode({ meta = cache.meta, files = cache.files }))
+  local payload = { meta = cache.meta, files = cache.files, tooling = cache.tooling }
+  local ok, err = seam.write_file(tmp, json.encode(payload))
   if ok and not os.rename(tmp, path) then
     os.remove(path)
     ok, err = os.rename(tmp, path), "无法替换缓存"
@@ -196,7 +280,7 @@ end
 function M.usage()
   local lanes = {}
   for i, l in ipairs(M.LANES) do lanes[i] = string.format("  %-6s %s", l.name, l.summary) end
-  return "用法: lua tools/cli.lua test [fast|full|native|unit] [--jobs N] [--shard k/N] [--scope "
+  return "用法: lua tools/cli.lua test [quick|fast|full|native|unit] [--jobs N] [--shard k/N] [--scope "
     .. ci_scope.scope_list_pattern() .. "] [--engine auto|fast|busted] [--no-cache|--fresh]"
     .. " [--shard-timeout SEC] [--compact] [-- <参数>...]\n" .. table.concat(lanes, "\n") .. "\n"
 end
@@ -418,11 +502,11 @@ local function run_shards(ctx, plans)
   return failed
 end
 
--- 0 用例 Fail-Closed 失败（--shard 空桶在入口提前退 0）。
-local function finish_run(ctx, failed, note)
+-- 0 用例 Fail-Closed 失败（--shard 空桶在入口提前退 0；quick 仅跳过已通过工具文件时不误报）。
+local function finish_run(ctx, failed, note, skipped_tooling)
   local t = ctx.totals
   if t.crashed > 0 then io.stdout:write(string.format("test: %d 个分片超时或崩溃\n", t.crashed)) end
-  if not failed and t.successes == 0 then
+  if not failed and t.successes == 0 and (skipped_tooling or 0) == 0 then
     failed = true
     io.stdout:write(ZERO_CASES_NOTE)
   end
@@ -488,7 +572,8 @@ function M.main(args, env)
   end
   local ok_cfg, cfg = pcall(dofile, root .. "/.busted")
   if not ok_cfg or type(cfg) ~= "table" then return fail(exit_code.FAILURE, "读取 .busted 失败: " .. tostring(cfg)) end
-  local task, all = cfg[opts.lane] or cfg.default, cfg._all or {}
+  local cfg_lane = opts.lane == "quick" and "fast" or opts.lane
+  local task, all = cfg[cfg_lane] or cfg.default, cfg._all or {}
   if type(task) ~= "table" or type(task.ROOT) ~= "table" or #task.ROOT == 0 then
     return fail(exit_code.FAILURE, ".busted 车道 " .. opts.lane .. " 没有 ROOT")
   end
@@ -532,22 +617,34 @@ function M.main(args, env)
   if opts.engine == "fast" or (opts.engine == "auto" and fast_ok) then
     local runner = root .. "/tools/fast_runner.lua"
     if not seam.exists(runner) then return fail(exit_code.FAILURE, "找不到轻量执行器 " .. runner) end
-    local base = { current_lua_exe(), runner, "--run=" .. opts.lane, opts.compact and "--compact" or nil }
+    local base = { current_lua_exe(), runner, "--run=" .. cfg_lane, opts.compact and "--compact" or nil }
     if has_file then return finish_run(ctx, capture_one(ctx, append_argv(base, opts.rest), child_env())) end
     local cpus = math.floor(tonumber(os.getenv("NUMBER_OF_PROCESSORS")) or 0)
     local jobs = opts.jobs or (has_filter and 1 or (cpus < 1 and 4 or (cpus >= 12 and 8 or math.min(cpus, M.MAX_JOBS))))
     local can_cache, t0 = opts.scope == "full" and #opts.rest == 0 and not opts.shard, os.time()
+    local allow_tooling_skip = opts.lane == "quick" and can_cache and not opts.no_cache
     local cache, sm, dm, reports, all_files = cache_mod.load(root), {}, {}, {}, only_files
     if not all_files then all_files, err = discover(task.ROOT, "_test", false) end
     if not all_files then return fail(exit_code.FAILURE, err) end
-    local to_run, hits, tot = {}, 0, ctx.totals
+    local to_run, hits, skipped_tooling, tot = {}, 0, 0, ctx.totals
     for _, file in ipairs(all_files) do
       local hit = (can_cache and not opts.no_cache) and cache_mod.check_hit(root, cache, file, sm, dm) or nil
       if hit then
         hits, tot.successes = hits + 1, tot.successes + (hit.successes or 0)
         tot.pending = tot.pending + (hit.pending or 0)
+      elseif allow_tooling_skip and cache_mod.check_tooling_skip(root, cache, file, sm, dm) then
+        skipped_tooling = skipped_tooling + 1
       else to_run[#to_run + 1] = file end
     end
+    -- 待跑集全为 tests/native/ 时多含嵌套子进程，默认并发封顶 4 以减轻 Windows 进程创建争抢。
+    local all_native = #to_run > 0
+    for _, file in ipairs(to_run) do
+      if not file:match("^tests/native/") then
+        all_native = false
+        break
+      end
+    end
+    if not opts.jobs and all_native and jobs > 4 then jobs = 4 end
     local failed = run_bucketed(ctx, to_run, {
       jobs = jobs, cache = cache, base = base, rest = opts.rest, reports = can_cache and reports or nil,
     })
@@ -555,12 +652,19 @@ function M.main(args, env)
       cache_mod.update_from_report(root, cache, reports, t0)
       cache_mod.save(root, cache)
     end
-    return finish_run(ctx, failed, hits > 0 and string.format(" (ran %d files, cached %d files)", #to_run, hits) or "")
+    local note = ""
+    if hits > 0 or skipped_tooling > 0 then
+      local parts = { string.format("ran %d files", #to_run) }
+      if hits > 0 then parts[#parts + 1] = string.format("cached %d files", hits) end
+      if skipped_tooling > 0 then parts[#parts + 1] = string.format("skipped %d tooling files", skipped_tooling) end
+      note = " (" .. table.concat(parts, ", ") .. ")"
+    end
+    return finish_run(ctx, failed, note, skipped_tooling)
   end
 
   local busted = seam.which("busted")
   if not busted then return fail(exit_code.UNAVAILABLE, "找不到 busted，请确认在 PATH 中") end
-  local jobs, base_argv = opts.jobs or M.DEFAULT_JOBS, append_argv({ busted, "--run=" .. opts.lane }, opts.rest)
+  local jobs, base_argv = opts.jobs or M.DEFAULT_JOBS, append_argv({ busted, "--run=" .. cfg_lane }, opts.rest)
   if only_files then return finish_run(ctx, run_bucketed(ctx, only_files, { jobs = jobs, base = base_argv })) end
   if jobs <= 1 then return finish_run(ctx, capture_one(ctx, base_argv, child_env())) end
   if exp_dir then return fail(2, "-- 后目录 " .. exp_dir .. " 与 --jobs 分片冲突") end
