@@ -50,25 +50,43 @@ local function record_dep(kind, path)
   node_of(nid)[kind][rel] = true
 end
 
--- 外部进程调用默认标不可缓存，仅 tools/cli.lua --help 例外挂接 tools/ 与 .busted 依赖。
+-- 外部进程调用默认标不可缓存；仅两个可证明防假绿的只读例外显式挂接依赖：
+-- 1. tools/cli.lua --help：挂接 tools/*.lua、tools 目录与 .busted；
+-- 2. git ls-files -z（无自定义 GIT_* 环境变量且标准仓存在 .git/index）：挂接 .git/index
+--    （跟踪清单增删改必改写 index，已跟踪文件内容变更由后续 io.open 追踪；worktree 下 .git 非目录自动回退不可缓存）。
+local function is_git_index_ls_files(cmd)
+  if type(cmd) ~= "string" then return false end
+  return cmd:match("^git%s+ls%-files%s+%-z%s*2>%s*[/\\a-zA-Z0-9_%-%.]+%s*$") ~= nil
+    or cmd:match("^git%s+ls%-files%s+%-z%s*$") ~= nil
+end
+
 local function on_exec(cmd)
   local af = tracker.active
   if not af then return end
   local norm = type(cmd) == "string" and cmd:gsub("\\", "/") or ""
-  if not (norm:find("tools/cli.lua", 1, true) and norm:find("--help", 1, true)) then
-    tracker.uncacheable[af] = true
+  if norm:find("tools/cli.lua", 1, true) and norm:find("--help", 1, true) then
+    local fnode = node_of("f:" .. af)
+    local ok, iter, state, ctrl = pcall(lfs.dir, "tools")
+    if ok then
+      for entry in iter, state, ctrl do
+        local rel = "tools/" .. entry
+        if entry:match("%.lua$") and lfs.attributes(rel, "mode") == "file" then fnode.reads[rel] = true end
+      end
+    end
+    fnode.dirs["tools"] = true
+    if lfs.attributes(".busted", "mode") == "file" then fnode.reads[".busted"] = true end
     return
   end
-  local fnode = node_of("f:" .. af)
-  local ok, iter, state, ctrl = pcall(lfs.dir, "tools")
-  if ok then
-    for entry in iter, state, ctrl do
-      local rel = "tools/" .. entry
-      if entry:match("%.lua$") and lfs.attributes(rel, "mode") == "file" then fnode.reads[rel] = true end
-    end
+  if is_git_index_ls_files(cmd)
+    and (os.getenv("GIT_INDEX_FILE") or "") == ""
+    and (os.getenv("GIT_DIR") or "") == ""
+    and (os.getenv("GIT_WORK_TREE") or "") == ""
+    and lfs.attributes(".git/index", "mode") == "file"
+  then
+    node_of("f:" .. af).reads[".git/index"] = true
+    return
   end
-  fnode.dirs["tools"] = true
-  if lfs.attributes(".busted", "mode") == "file" then fnode.reads[".busted"] = true end
+  tracker.uncacheable[af] = true
 end
 
 local function install_tracker_hooks()

@@ -289,41 +289,101 @@ end)
 
 describe("server.arena.collision：放置物随阵亡与离房的生命周期", function()
   it("活跃与待退场 NPC 阵亡后其放置物均留场，只有离开房间才按所有者清理", function()
+    local function index_placed_state(snap)
+      local npc_leaving, placed_by_owner = {}, {}
+      for _, s in ipairs(snap.snakes) do
+        if s.kind == KIND.NPC then npc_leaving[s.entity_id] = s.leaving end
+      end
+      for _, p in ipairs(snap.placed) do
+        if p.kind ~= Protocol.PLACED_KINDS.DISGUISE_MINE then
+          local list = placed_by_owner[p.owner_id]
+          if list == nil then
+            list = {}
+            placed_by_owner[p.owner_id] = list
+          end
+          list[#list + 1] = { entity_id = p.entity_id, expire_at = snap.tick + (p.remaining_ticks or 0) }
+        end
+      end
+      return npc_leaving, placed_by_owner
+    end
+
+    local function remove_expired_placed(placed_by_owner, expired_ids)
+      for owner_id, list in pairs(placed_by_owner) do
+        local write_i = 0
+        for read_i = 1, #list do
+          local item = list[read_i]
+          if not expired_ids[item.entity_id] then
+            write_i = write_i + 1
+            list[write_i] = item
+          end
+        end
+        for clear_i = write_i + 1, #list do list[clear_i] = nil end
+        if write_i == 0 then placed_by_owner[owner_id] = nil end
+      end
+    end
+
     for _, want_leaving in ipairs({ false, true }) do
       local sim, pfx = Core.Simulation.new({ seed = FIXED_SEED }), want_leaving and "leave-solo-" or "keep-"
       join_step(sim, pfx, 1, 1, 1)
       H.step_many(sim, 600)
       sim:drain_events()
+      local snap602
       if want_leaving then
         assert.is_true(sim:leave(pfx .. "1"))
         assert.are.equal(602, sim:step())
-        local _, active_a, leaving_a = npc_part(sim:snapshot())
+        snap602 = sim:snapshot()
+        local _, active_a, leaving_a = npc_part(snap602)
         assert.is_true(leaving_a > 0 and active_a == 0)
       else
-        join_step(sim, "keep-extra-", 1, 49, 602)
+        snap602 = join_step(sim, "keep-extra-", 1, 49, 602)
       end
       sim:drain_events()
 
+      -- 按事件增量维护 NPC 的待退场状态与在场放置物，仅在命中有放置物的 NPC 阵亡或新放置物落地时取快照。
+      local npc_leaving, placed_by_owner = index_placed_state(snap602)
       local observed = 0
       for tick = 603, 2000 do
-        local before, owned_by = sim:snapshot(), {}
-        local npc_by_id = npc_id_map(before)
-        for _, p in ipairs(before.placed) do
-          if (p.remaining_ticks or 0) > 5 and p.kind ~= Protocol.PLACED_KINDS.DISGUISE_MINE then
-            local list = owned_by[p.owner_id] or {}
-            list[#list + 1], owned_by[p.owner_id] = p.entity_id, list
+        assert.are.equal(tick, sim:step())
+        local evs = sim:drain_events()
+        local death_checks, expired_ids, need_sync = nil, nil, false
+        for _, ev in ipairs(evs) do
+          local et = ev.event_type
+          if et == EV.DEATH then
+            if npc_leaving[ev.entity_id] == want_leaving then
+              local owned = placed_by_owner[ev.entity_id]
+              if owned ~= nil then
+                local live_ids = nil
+                for _, item in ipairs(owned) do
+                  if item.expire_at - (tick - 1) > 5 then
+                    live_ids = live_ids or {}
+                    live_ids[#live_ids + 1] = item.entity_id
+                  end
+                end
+                if live_ids ~= nil then
+                  death_checks = death_checks or {}
+                  death_checks[#death_checks + 1] = live_ids
+                end
+              end
+            end
+          elseif et == EV.SKILL_CAST and (ev.skill == SK.AUTO_TURRET or ev.skill == SK.MUD_SWAMP) then
+            need_sync = true
+          elseif et == EV.SKILL_EXPIRE then
+            expired_ids = expired_ids or {}
+            expired_ids[ev.entity_id] = true
           end
         end
-        assert.are.equal(tick, sim:step())
-        local after = sim:snapshot()
-        for _, ev in ipairs(H.events_of_type(sim:drain_events(), EV.DEATH)) do
-          local npc, owned = npc_by_id[ev.entity_id], owned_by[ev.entity_id]
-          if npc ~= nil and npc.leaving == want_leaving and owned ~= nil then
-            for _, pid in ipairs(owned) do assert.is_not_nil(H.find_placed(after, pid)) end
+        if death_checks ~= nil then
+          local after = sim:snapshot()
+          for _, ids in ipairs(death_checks) do
+            for _, pid in ipairs(ids) do assert.is_not_nil(H.find_placed(after, pid)) end
             observed = observed + 1
           end
+          if observed >= 1 then break end
+          if need_sync then npc_leaving, placed_by_owner = index_placed_state(after) end
+        elseif need_sync then
+          npc_leaving, placed_by_owner = index_placed_state(sim:snapshot())
         end
-        if want_leaving and observed >= 1 then break end
+        if not need_sync and expired_ids ~= nil then remove_expired_placed(placed_by_owner, expired_ids) end
       end
       assert.is_true(observed >= 1)
     end

@@ -96,8 +96,16 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     return ps
   end
 
-  local function spawn_w(g, c)
-    local _, p = HH.spawn_waiting_player(fake, g or 0, c or 0)
+  local function spawn_w(g, c, levels)
+    if levels == nil then
+      local _, p = HH.spawn_waiting_player(fake, g or 0, c or 0)
+      return p
+    end
+    local p = HH.mount_and_spawn(fake, {
+      { account_id = "acc-1", gold_beans = g or 0, paradise_coins = c or 0, revives = 2, levels = levels, color_index = 3 },
+    }, { gm = true })[1]
+    eq("loaded", st_of("acc-1"))
+    wait_w(fake, p)
     return p
   end
 
@@ -142,7 +150,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
         if op == "b" and s[5] ~= nil then who = s[5] end
         HH.send_command_as(fake, who, m)
         if op == "sh" then
-          fake:advance_time(com.prompt_calls[s[5]].show_time + 6)
+          fake:advance_time(com.prompt_calls[s[5]].show_time + 5.01)
           wait_w(fake, p)
         end
       elseif op == "p" then
@@ -361,16 +369,18 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     ps[1].Name = "新\t昵称"
     local newcomer, later = fake:make_player("board-newcomer"), fake:make_player("board-later")
     run(ps[1], { { "rm", ps[100] }, { "sp", newcomer }, { "a" } })
-    local ren = HH.player_leaderboards(fake)[newcomer][KILLS]
+    local ren = HH.latest_player_leaderboard(fake, newcomer, KILLS)
     same({ "新昵称", true, 1, 2 }, {
       ren.entries[1].display_name, ren.seq > k_seq, cnt(kills_s, "GetSortedAsync"), cnt(acc_s, "GetAsync", META),
     })
     kills_s.data["board-001"] = 10
+    for i = 1, 99 do fake:remove_player(ps[i]) end
+    fake:remove_player(newcomer)
     run(ps[1], {
-      { "rm", ps[1] }, { "rm", ps[99] }, { "a", Host.LEADERBOARD.CACHE_TTL_S + STEP_S }, { "sp", later }, { "a" },
+      { "a", Host.LEADERBOARD.CACHE_TTL_S + STEP_S }, { "sp", later }, { "a" },
     })
     same({ { { rank = 1, account_id = "board-001", value = 10 } }, 2 }, {
-      HH.player_leaderboards(fake)[later][KILLS].entries, cnt(kills_s, "GetSortedAsync"),
+      HH.latest_player_leaderboard(fake, later, KILLS).entries, cnt(kills_s, "GetSortedAsync"),
     })
   end)
 
@@ -612,14 +622,16 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       end
 
       for i = 1, 3 do send_gm(i, "immortal.on", { value = 30 }) end
-      send_gm(2, "attr.speed.delta", { value = 4 })
-      send_gm(3, "attr.speed.delta", { value = 4 })
+      send_gm(2, "attr.speed.delta", { value = 15 })
+      send_gm(3, "attr.speed.delta", { value = 15 })
       for _ = 1, 120 do
         adv_s(fake, 1)
         local sk = assert(HH.latest_snapshot_any(fake, ps[1]))
         local ks = assert(HH.find_snake_by_account(sk, "acc-killer"))
-        local v1 = assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[2])), "acc-victim-1"))
-        local v2 = assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[3])), "acc-victim-2"))
+        local v1 = HH.find_snake_by_account(sk, "acc-victim-1")
+          or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[2])), "acc-victim-1"))
+        local v2 = HH.find_snake_by_account(sk, "acc-victim-2")
+          or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[3])), "acc-victim-2"))
         local orb = math.atan(ks.y_m, ks.x_m) + 0.8
         steer(1, ks, math.cos(orb) * 20, math.sin(orb) * 20)
         steer(2, v1, ks.x_m, ks.y_m)
@@ -785,7 +797,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     for i = 1, 20 do eq(1, rev_s.data[ps[i].UserId]) end
     local newcomer = fake:make_player("revive-newcomer")
     run(newcomer, { { "sp" }, { "a" } })
-    local on_spawn = HH.player_leaderboards(fake)[newcomer][REVIVES]
+    local on_spawn = HH.latest_player_leaderboard(fake, newcomer, REVIVES)
     fields(on_spawn, { data_version = 1, entries = first[1].entries })
     local resume, cd = y_tasks(), Host.LEADERBOARD.REFRESH_COOLDOWN_S
     y_once(rev_s, "GetCurrentPage")
@@ -964,17 +976,17 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     })
 
     reset()
-    local p4 = spawn_w()
-    acc_s.data["acc-1"].permanent_levels.SNAKE_BODY = 99
+    local p4 = spawn_w(0, 0, { SNAKE_BODY = 99, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 2 })
     run(p4, {
-      { "ld" }, { "b", 3, "platform-max-level", UP.SNAKE_BODY }, { "l", CH.SHOP, { reason = RS.MAX_LEVEL } }, { "f" },
+      { "b", 3, "platform-max-level", UP.SNAKE_BODY }, { "l", CH.SHOP, { reason = RS.MAX_LEVEL } }, { "f" },
       { "v", MD.KEEP_REVIVE, 5, "platform-alive" },
       { "l", CH.REVIVE, { request_id = "platform-alive", reason = RS.INVALID_STATE } }, { "c", 0 },
     })
   end)
 
   it("迟到完成交错、离场重进补单，R2 付费复活持久化及 R4 榜单昵称 UTF-8 清洗", function()
-    local p1 = spawn_w()
+    local fast_lv = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 2 }
+    local p1 = spawn_w(0, 0, fast_lv)
     run(p1, {
       { "v", MD.KEEP_REVIVE, 3, "late-revive" }, { "f" }, { "w" }, { "p", MD.KEEP_REVIVE }, { "s" },
       { "rv", "acc-1", 3 }, { "e", "post_charge_invalid", "late-revive" },
@@ -1010,7 +1022,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     ok_t(acc_s.data["acc-1"].processed_requests["late-body"].ok)
 
     reset()
-    local p4 = spawn_w()
+    local p4 = spawn_w(0, 0, fast_lv)
     run(p4, {
       { "b", 3, "body-after-free", UP.SNAKE_BODY }, { "f" }, { "p", UP.SNAKE_BODY, 2 },
       { "s" }, { "c", 1, nil, { SNAKE_BODY = 1 } },

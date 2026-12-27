@@ -34,7 +34,7 @@ end
 local function kill_snakes_in_radius(state, events, owner_id, owner_kind, owner_account_id, cx, cy, radius_m, cause)
   local radius_sq, marked = radius_m * radius_m, false
   local grid = SpatialGrid.ensure(state)
-  SpatialGrid.rebuild_snakes(grid, state)
+  SpatialGrid.rebuild_snake_heads(grid, state)
   local head_head, head_next, snakes = grid.head_head, grid.head_next, state.snakes
   local min_col, max_col, min_row, max_row = SpatialGrid.cell_range(cx, cy, radius_m)
   for row = min_row, max_row do
@@ -198,27 +198,34 @@ end
 
 local function advance_pool(state, events, pool, tick, is_projectile)
   if pool == nil then return end
+  local remaining_active = pool.capacity - pool.free_top
+  if remaining_active <= 0 then return end
+  local slots = pool.slots
   for i = 1, pool.capacity do
-    local slot = pool.slots[i]
-    if slot ~= nil and slot.in_use and (tick == nil or slot.created_tick ~= tick) then
-      local remaining = slot.remaining_ticks - 1
-      if remaining > 0 then
-        slot.remaining_ticks = remaining
-        if is_projectile then
-          local ratio = (slot.total_ticks - remaining) / slot.total_ticks
-          slot.x_m = slot.start_x_m + (slot.target_x_m - slot.start_x_m) * ratio
-          slot.y_m = slot.start_y_m + (slot.target_y_m - slot.start_y_m) * ratio
-        end
-      else
-        local owner_id, owner_kind, owner_account_id = slot.owner_id, slot.owner_kind, slot.owner_account_id
-        local tx, ty, radius_m = slot.target_x_m, slot.target_y_m, slot.radius_m
-        pool:release_at(i)
-        if is_projectile then
-          kill_snakes_in_radius(
-            state, events, owner_id, owner_kind, owner_account_id, tx, ty, radius_m, Protocol.DEATH_CAUSES.INK_BOMB
-          )
+    local slot = slots[i]
+    if slot ~= nil and slot.in_use then
+      remaining_active = remaining_active - 1
+      if tick == nil or slot.created_tick ~= tick then
+        local remaining = slot.remaining_ticks - 1
+        if remaining > 0 then
+          slot.remaining_ticks = remaining
+          if is_projectile then
+            local ratio = (slot.total_ticks - remaining) / slot.total_ticks
+            slot.x_m = slot.start_x_m + (slot.target_x_m - slot.start_x_m) * ratio
+            slot.y_m = slot.start_y_m + (slot.target_y_m - slot.start_y_m) * ratio
+          end
+        else
+          local owner_id, owner_kind, owner_account_id = slot.owner_id, slot.owner_kind, slot.owner_account_id
+          local tx, ty, radius_m = slot.target_x_m, slot.target_y_m, slot.radius_m
+          pool:release_at(i)
+          if is_projectile then
+            kill_snakes_in_radius(
+              state, events, owner_id, owner_kind, owner_account_id, tx, ty, radius_m, Protocol.DEATH_CAUSES.INK_BOMB
+            )
+          end
         end
       end
+      if remaining_active == 0 then break end
     end
   end
 end

@@ -141,11 +141,16 @@ local function track_phase8_placed(roll, skill, kind, end_tick, on_tick)
       local eev = find_match(evs, { event_type = EV.SKILL_EXPIRE, entity_id = placed_id })
       if eev ~= nil then expires[#expires + 1] = eev.tick end
     end
+    local snap = nil
+    local function get_snap()
+      if snap == nil then snap = drv.sim:snapshot() end
+      return snap
+    end
     if t == 7 then
       assert.are.equal(7, cast_tick)
-      placed_id = assert(find_match(drv.sim:snapshot().placed, { owner_id = npc_id, kind = kind })).entity_id
+      placed_id = assert(find_match(get_snap().placed, { owner_id = npc_id, kind = kind })).entity_id
     end
-    on_tick(t, drv.sim:snapshot(), placed_id, expires)
+    on_tick(t, get_snap, placed_id, expires)
   end
 end
 
@@ -181,14 +186,14 @@ describe("R7 阶段⑧首效拍与计时边界", function()
   it("NPC 阶段⑧放置的自动炮台拥有完整 900 个有效拍寿命并在首个失效拍移除", function()
     local last_a, first_in = 7 + TURRET_TICKS, 8 + TURRET_TICKS
     track_phase8_placed(H.ROLLS.AUTO_TURRET, SK.AUTO_TURRET, Protocol.PLACED_KINDS.AUTO_TURRET, first_in,
-      function(t, snap, id, expires)
+      function(t, get_snap, id, expires)
         if t == 7 or t == 8 then
-          local p = assert(H.find_placed(snap, id))
+          local p = assert(H.find_placed(get_snap(), id))
           H.assert_fields(p, { remaining_ticks = TURRET_TICKS, cooldown_ticks = t == 7 and 0 or 8 })
         elseif t == last_a then
-          assert.is_true(assert(H.find_placed(snap, id)).remaining_ticks == 1 and #expires == 0)
+          assert.is_true(assert(H.find_placed(get_snap(), id)).remaining_ticks == 1 and #expires == 0)
         elseif t == first_in then
-          assert.is_nil(H.find_placed(snap, id))
+          assert.is_nil(H.find_placed(get_snap(), id))
           assert.are.same({ first_in }, expires)
         end
       end
@@ -197,10 +202,10 @@ describe("R7 阶段⑧首效拍与计时边界", function()
 
   it("NPC 阶段⑧放置的伪装地雷计时从首个有效拍起推进", function()
     track_phase8_placed(H.ROLLS.DISGUISE_MINE, SK.DISGUISE_MINE, Protocol.PLACED_KINDS.DISGUISE_MINE, 9,
-      function(t, snap, id, expires)
+      function(t, get_snap, id, expires)
         assert.are.same({}, expires)
-        if t == 7 or t == 8 then assert.are.equal(MINE_TICKS, assert(H.find_placed(snap, id)).remaining_ticks) end
-        if t == 9 then assert.are.equal(MINE_TICKS - 1, assert(H.find_placed(snap, id)).remaining_ticks) end
+        if t == 7 or t == 8 then assert.are.equal(MINE_TICKS, assert(H.find_placed(get_snap(), id)).remaining_ticks) end
+        if t == 9 then assert.are.equal(MINE_TICKS - 1, assert(H.find_placed(get_snap(), id)).remaining_ticks) end
       end
     )
   end)

@@ -10,6 +10,8 @@ local Commands = require("server.arena.commands")
 local Config = Kernel.Config
 local AI_CFG = Config.NPC.AI
 local SKILLS = Protocol.SKILLS
+local FOOD_CFG, STAT_CFG, SKILL_CFG = Config.FOOD, Config.STAT_PICKUPS, Config.SKILLS
+local floor, max, huge = math.floor, math.max, math.huge
 -- 0.25 s 在 30 Hz 下为 7.5 tick，用 8/7 tick 交替整数调度等价逼近，避免浮点累加。
 local DECISION_HALF_TICKS = assert(math.tointeger(AI_CFG.DECISION_INTERVAL_S * Config.TICK_RATE * 2))
 local DECISION_SHORT_TICKS = DECISION_HALF_TICKS // 2
@@ -154,102 +156,167 @@ end
 local function resolve_target(state, snake)
   local target_id = snake.ai_target_id or 0
   if target_id == 0 then return nil end
+  local target_slot = snake.ai_target_slot or 0
   local target
   if snake.ai_target_is_placed then
     local placed = state.placed
-    target = find_entity_by_id(placed, placed ~= nil and #placed or 0, false, target_id)
+    if placed ~= nil then
+      if target_slot > 0 then
+        local cached = placed[target_slot]
+        if cached ~= nil and cached.entity_id == target_id then target = cached end
+      end
+      if target == nil then
+        for i = 1, #placed do
+          local e = placed[i]
+          if e ~= nil and e.entity_id == target_id then
+            target = e
+            snake.ai_target_slot = i
+            break
+          end
+        end
+      end
+    end
   else
     local pickups = state.pickups
-    target = find_entity_by_id(pickups and pickups.slots or nil, pickups and pickups.capacity or 0, true, target_id)
+    if pickups ~= nil then
+      local slots = pickups.slots
+      if target_slot > 0 then
+        local cached = slots[target_slot]
+        if cached ~= nil and cached.in_use and cached.entity_id == target_id then
+          target = cached
+        end
+      else
+        target = find_entity_by_id(slots, pickups.capacity, true, target_id)
+      end
+    end
   end
   return (target ~= nil and visible_pickup_kind(snake, target) ~= nil) and target or nil
 end
 
-local function scan_bucket(
-  list, head, next_links, cell, is_placed, snake, sx, sy, best_target, best_id, best_sq, best_placed
-)
-  if list == nil then return best_target, best_id, best_sq, best_placed end
-  local idx = head[cell] or 0
-  while idx ~= 0 do
-    local e = list[idx]
-    if e ~= nil and (is_placed or e.in_use) and (not is_placed or e.kind == DISGUISE_MINE_KIND)
-      and visible_pickup_kind(snake, e) ~= nil
-    then
-      local dx, dy = e.x_m - sx, e.y_m - sy
-      local d2 = dx * dx + dy * dy
-      if d2 < best_sq or (d2 == best_sq and e.entity_id < best_id) then
-        best_sq, best_id, best_target, best_placed = d2, e.entity_id, e, is_placed
-      end
-    end
-    idx = next_links[idx] or 0
-  end
-  return best_target, best_id, best_sq, best_placed
-end
-
-local function append_row(cells, n, row, min_col, max_col)
-  local off = (row - 1) * GRID_COLS
-  for col = min_col, max_col do
-    n = n + 1
-    cells[n] = off + col
-  end
-  return n
-end
-
-local function collect_ring_cells(cells, snake_cell, cx, cy, ring)
-  if ring == 0 then
-    cells[1] = snake_cell
-    return 1
-  end
-  local n = 0
-  local min_col = cx - ring > 1 and (cx - ring) or 1
-  local max_col = cx + ring < GRID_COLS and (cx + ring) or GRID_COLS
-  local top_row, bottom_row = cy - ring, cy + ring
-  if top_row >= 1 then n = append_row(cells, n, top_row, min_col, max_col) end
-  if bottom_row <= GRID_ROWS and bottom_row ~= top_row then n = append_row(cells, n, bottom_row, min_col, max_col) end
-  local min_row = top_row + 1 > 1 and (top_row + 1) or 1
-  local max_row = bottom_row - 1 < GRID_ROWS and (bottom_row - 1) or GRID_ROWS
-  local left_col, right_col = cx - ring, cx + ring
-  for row = min_row, max_row do
-    local off = (row - 1) * GRID_COLS
-    if left_col >= 1 then
-      n = n + 1
-      cells[n] = off + left_col
-    end
-    if right_col <= GRID_COLS and right_col ~= left_col then
-      n = n + 1
-      cells[n] = off + right_col
-    end
-  end
-  return n
-end
-
 local function select_target(state, snake, grid)
   local sx, sy = snake.x_m, snake.y_m
-  local best_target, best_id, best_sq, best_placed = nil, 0, math.huge, false
+  local self_id, self_account = snake.entity_id, snake.account_id
+  local can_pick_skill = snake.held_skill == nil
+  local best_target, best_id, best_slot, best_sq, best_placed = nil, 0, 0, huge, false
   local pickup_slots = state.pickups ~= nil and state.pickups.slots or nil
   local pickup_head, pickup_next = grid.pickup_head, grid.pickup_next
-  local placed, placed_head, placed_next = state.placed, grid.placed_head, grid.placed_next
-  local perimeter = grid.perimeter_cells
-  local snake_cell = SpatialGrid.cell_index(sx, sy)
-  local cx, cy = (snake_cell - 1) % GRID_COLS + 1, (snake_cell - 1) // GRID_COLS + 1
-  local max_ring = math.max(cx - 1, GRID_COLS - cx, cy - 1, GRID_ROWS - cy)
+  local placed = state.placed
+  local has_placed = placed ~= nil and #placed > 0
+  local placed_head, placed_next = grid.placed_head, grid.placed_next
+  local cx = floor((sx + HALF_WIDTH_M) / CELL_SIZE_M) + 1
+  if cx < 1 then cx = 1 elseif cx > GRID_COLS then cx = GRID_COLS end
+  local cy = floor((sy + HALF_HEIGHT_M) / CELL_SIZE_M) + 1
+  if cy < 1 then cy = 1 elseif cy > GRID_ROWS then cy = GRID_ROWS end
+  local max_ring = max(cx - 1, GRID_COLS - cx, cy - 1, GRID_ROWS - cy)
   for ring = 0, max_ring do
     if ring > 0 and best_id ~= 0 then
       local lower_m = (ring - 1) * CELL_SIZE_M
       if lower_m * lower_m > best_sq then break end
     end
-    local count = collect_ring_cells(perimeter, snake_cell, cx, cy, ring)
-    for i = 1, count do
-      local cell = perimeter[i]
-      best_target, best_id, best_sq, best_placed = scan_bucket(
-        pickup_slots, pickup_head, pickup_next, cell, false, snake, sx, sy, best_target, best_id, best_sq, best_placed
-      )
-      best_target, best_id, best_sq, best_placed = scan_bucket(
-        placed, placed_head, placed_next, cell, true, snake, sx, sy, best_target, best_id, best_sq, best_placed
-      )
+    if ring == 0 then
+      local cell = (cy - 1) * GRID_COLS + cx
+      if pickup_slots ~= nil then
+        local idx = pickup_head[cell]
+        while idx ~= 0 do
+          local e = pickup_slots[idx]
+          if e ~= nil and e.in_use then
+            local kind = e.pickup_kind
+            if kind ~= nil
+              and not (e.cooldown_ticks > 0 and e.cooldown_entity_id == self_id)
+              and (FOOD_CFG[kind] ~= nil or STAT_CFG[kind] ~= nil or (can_pick_skill and SKILL_CFG[kind] ~= nil))
+            then
+              local dx, dy = e.x_m - sx, e.y_m - sy
+              local d2 = dx * dx + dy * dy
+              if d2 < best_sq or (d2 == best_sq and e.entity_id < best_id) then
+                best_sq, best_id, best_slot, best_target, best_placed = d2, e.entity_id, idx, e, false
+              end
+            end
+          end
+          idx = pickup_next[idx]
+        end
+      end
+      if has_placed then
+        local idx = placed_head[cell]
+        while idx ~= 0 do
+          local e = placed[idx]
+          if e ~= nil and e.kind == DISGUISE_MINE_KIND and e.owner_id ~= nil
+            and e.owner_id ~= self_id
+            and (self_account == nil or e.owner_account_id ~= self_account)
+          then
+            local dx, dy = e.x_m - sx, e.y_m - sy
+            local d2 = dx * dx + dy * dy
+            if d2 < best_sq or (d2 == best_sq and e.entity_id < best_id) then
+              best_sq, best_id, best_slot, best_target, best_placed = d2, e.entity_id, idx, e, true
+            end
+          end
+          idx = placed_next[idx]
+        end
+      end
+    else
+      local perimeter = grid.perimeter_cells
+      local n = 0
+      local min_col = cx - ring > 1 and (cx - ring) or 1
+      local max_col = cx + ring < GRID_COLS and (cx + ring) or GRID_COLS
+      local top_row, bottom_row = cy - ring, cy + ring
+      if top_row >= 1 then
+        local off = (top_row - 1) * GRID_COLS
+        for col = min_col, max_col do n = n + 1; perimeter[n] = off + col end
+      end
+      if bottom_row <= GRID_ROWS and bottom_row ~= top_row then
+        local off = (bottom_row - 1) * GRID_COLS
+        for col = min_col, max_col do n = n + 1; perimeter[n] = off + col end
+      end
+      local min_row = top_row + 1 > 1 and (top_row + 1) or 1
+      local max_row = bottom_row - 1 < GRID_ROWS and (bottom_row - 1) or GRID_ROWS
+      local left_col, right_col = cx - ring, cx + ring
+      for row = min_row, max_row do
+        local off = (row - 1) * GRID_COLS
+        if left_col >= 1 then n = n + 1; perimeter[n] = off + left_col end
+        if right_col <= GRID_COLS and right_col ~= left_col then n = n + 1; perimeter[n] = off + right_col end
+      end
+      for i = 1, n do
+        local cell = perimeter[i]
+        if pickup_slots ~= nil then
+          local idx = pickup_head[cell]
+          while idx ~= 0 do
+            local e = pickup_slots[idx]
+            if e ~= nil and e.in_use then
+              local kind = e.pickup_kind
+              if kind ~= nil
+                and not (e.cooldown_ticks > 0 and e.cooldown_entity_id == self_id)
+                and (FOOD_CFG[kind] ~= nil or STAT_CFG[kind] ~= nil or (can_pick_skill and SKILL_CFG[kind] ~= nil))
+              then
+                local dx, dy = e.x_m - sx, e.y_m - sy
+                local d2 = dx * dx + dy * dy
+                if d2 < best_sq or (d2 == best_sq and e.entity_id < best_id) then
+                  best_sq, best_id, best_slot, best_target, best_placed = d2, e.entity_id, idx, e, false
+                end
+              end
+            end
+            idx = pickup_next[idx]
+          end
+        end
+        if has_placed then
+          local idx = placed_head[cell]
+          while idx ~= 0 do
+            local e = placed[idx]
+            if e ~= nil and e.kind == DISGUISE_MINE_KIND and e.owner_id ~= nil
+              and e.owner_id ~= self_id
+              and (self_account == nil or e.owner_account_id ~= self_account)
+            then
+              local dx, dy = e.x_m - sx, e.y_m - sy
+              local d2 = dx * dx + dy * dy
+              if d2 < best_sq or (d2 == best_sq and e.entity_id < best_id) then
+                best_sq, best_id, best_slot, best_target, best_placed = d2, e.entity_id, idx, e, true
+              end
+            end
+            idx = placed_next[idx]
+          end
+        end
+      end
     end
   end
-  snake.ai_target_id, snake.ai_target_is_placed = best_id, best_placed
+  snake.ai_target_id, snake.ai_target_slot, snake.ai_target_is_placed = best_id, best_slot, best_placed
   return best_target
 end
 
@@ -314,9 +381,9 @@ local function run_npcs(state, events, only_pending)
 end
 
 local function count_npcs(state)
-  local alive_count, leaving_count = 0, 0
+  local alive_count, leaving_count, snakes = 0, 0, state.snakes
   for i = 1, state.snake_capacity do
-    local snake = state.snakes[i]
+    local snake = snakes[i]
     if snake ~= nil and snake.in_use and snake.kind == NPC_KIND then
       alive_count = alive_count + 1
       if snake.leaving then leaving_count = leaving_count + 1 end
@@ -373,10 +440,12 @@ function Npc.step(state, events)
   -- 先标记待退场再做 AI 行动：待退场 NPC 继续移动，但 Skills.can_cast 会阻止其释放技能。
   Npc.step_ai(state, events)
   alive_count = count_npcs(state)
+  local spawned_any = false
   for _ = 1, target - alive_count do
     if Commands.spawn_npc(state, state.tick + 1) == nil then break end
+    spawned_any = true
   end
-  Npc.initialize_pending(state, events)
+  if spawned_any then Npc.initialize_pending(state, events) end
 end
 
 return Npc

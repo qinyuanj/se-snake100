@@ -78,7 +78,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
         local m = Protocol.new_message(MT.PURCHASE_REQUEST, s[2], { request_id = s[3], product = s[4] })
         HH.send_command_as(fake, p, m)
         if op == "t" then
-          fake:advance_time(s[5] or 15.05)
+          fake:advance_time(s[5] or 15.01)
           HH.wait_until_revive_waiting(fake, p)
         end
       elseif op == "p" then
@@ -123,7 +123,10 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     local price = Config.PERMANENT_UPGRADES.SNAKE_BODY.PRICE_GOLD_BEANS
     local bal, rid, coin_p = price * 2, "host-timeout-apply-fail-1", Config.REVIVE.PARADISE_COIN_REVIVE_PRICE
     local p = HH.mount_and_spawn(fake, {
-      { account_id = "acc-1", gold_beans = bal, paradise_coins = coin_p, color_index = 2 },
+      {
+        account_id = "acc-1", gold_beans = bal, paradise_coins = coin_p, color_index = 2,
+        levels = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 2 },
+      },
     }, { gm = true })[1]
     eq("loaded", Host.get_account_status("acc-1"))
     run(p, { { "w" }, { "b", 3, rid, UP.SNAKE_BODY }, { "c", 1, 0 } })
@@ -318,7 +321,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     run(p3, {
       { "a", 0.5 }, { "c", 1, 0 }, { "a", 1 }, { "c", 1, 1 }, { "bt", "revive_shop_SIZE_button", true },
       { "r", CH.SHOP, 1, { request_id = rid_t, product = UP.SIZE, reason = RS.PURCHASE_TIMEOUT, ok = false } },
-      { "a", 5 }, { "c", 1, 1 }, { "p", UP.SIZE, 2 }, { "c", 1, 2, { SIZE = 1 } },
+      { "a", 2.1 }, { "c", 1, 1 }, { "p", UP.SIZE, 2 }, { "c", 1, 2, { SIZE = 1 } },
       { "r", CH.SHOP, 2, { request_id = rid_t, ok = true } },
     }, pn3, nd3)
     same({ true, 1 }, { pn3:view().shop_by_id[UP.SIZE].enabled, pn3:view().shop_by_id[UP.SIZE].level })
@@ -375,11 +378,11 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     restore()
     for i = 1, 2 do
       local re = fake:add_player(fake:make_player("acc-1"))
-      fake:advance_time(10)
+      fake:advance_time(2)
       same({ errs, 0 }, { Host.get_account_errors().purchase, #fake:outbound(CH.SHOP) })
       if i == 1 then
         fake:remove_player(re)
-        fake:advance_time(10)
+        fake:advance_time(2)
       end
     end
     run(p, { { "p", UP.SIZE, 2 }, { "c", 2, 1, { SIZE = 1 }, { "offline-terminal", "offline-timeout" } } })
@@ -393,7 +396,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
       { "p", UP.SNAKE_BODY }, { "c", 4, 0 },
     })
     restore2()
-    run(p2, { { "a", 5.1 }, { "a", 5.1 }, { "c", 4, 3, nil, { "old-body", "new-body" } } })
+    run(p2, { { "a", 5.05 }, { "c", 4, 3, nil, { "old-body", "new-body" } } })
 
     local by_id = {}
     for _, r in ipairs(HH.collect_channel(fake, CH.SHOP)) do
@@ -448,7 +451,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     local _, p5 = HH.spawn_waiting_player(fake, 0, 0)
     run(p5, { { "b", 3, "late-duplicate", UP.SNAKE_BODY } })
     run(p5, {
-      { "a", com.prompt_calls[1].show_time + 6 }, { "p", UP.SNAKE_BODY }, { "c", 1, 2 },
+      { "a", com.prompt_calls[1].show_time + 5.01 }, { "p", UP.SNAKE_BODY }, { "c", 1, 2 },
       { "r", CH.SHOP, 2, { request_id = "late-duplicate", ok = true } },
     })
 

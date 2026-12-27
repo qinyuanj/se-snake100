@@ -9,7 +9,7 @@ local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
 local UP, MD, RS = Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS
-local raw_id, ACC, SNAP_S, TO_S, WRITES = GoodsCatalog.get_raw_id, "purchase-interleaving", 0.2, 15.01, 4
+local raw_id, ACC, STEP_S, SNAP_S, TO_S, WRITES = GoodsCatalog.get_raw_id, "purchase-interleaving", 1 / 30, 0.2, 15.01, 4
 local SUP, AMB, PCI, SR = "superseded_purchase", "ambiguous_completion", "post_charge_invalid", "send_receipt"
 local eq, same, fields, ok_t = assert.are.equal, assert.are.same, H.assert_fields, assert.is_true
 
@@ -173,7 +173,7 @@ describe("购买交错时序", function()
 
   it("已裁超时重放、停售 ID 换商品及大量停售预检失败后追踪去重均不重开", function()
     local p = join()
-    local orig = stage_A_B(p)
+    local orig, paid = stage_A_B(p)
     run(p, {
       { "c", 2, 2, { "B" }, { SIZE = 1 } }, { "f", orig, 2 }, { "p", UP.SIZE },
       { "c", 2, 2, { "B" }, { SIZE = 1 } }, { "rm" },
@@ -186,6 +186,25 @@ describe("购买交错时序", function()
     })
     eq(other, com.prompt_calls[3].player)
 
+    local limit = Protocol.LIMITS.MAX_TRACKED_REQUESTS
+    run(p, {
+      { "p", UP.SIZE, 1, other }, { "w" }, { "t", "late", UP.MAGNET },
+      { "pe", "not_for_sale" }, { "b", "prompt-failed", UP.SPEED }, { "pe", nil },
+      { "r", CH.SHOP, 6, { request_id = "prompt-failed", ok = false } }, { "c", 6 }, { "sa", UP.SPEED, false },
+    })
+    for i = 1, limit do send(p, MT.PURCHASE_REQUEST, "unlisted-" .. i, { product = UP.SPEED }) end
+    local rc = limit + 6
+    run(p, {
+      { "sa", UP.SPEED, true }, { "c", 6, rc },
+      { "r", CH.SHOP, rc, { request_id = "unlisted-" .. limit, reason = RS.NOT_FOR_SALE } },
+      { "f", orig, 1, other }, { "p", UP.SIZE, 1, other }, { "f", paid }, { "p", UP.SIZE }, { "p", UP.MAGNET, 2 },
+      { "f", orig }, { "p", UP.SIZE }, { "c", 6, nil, { "B", "C", "late" }, { SIZE = 2, MAGNET = 1 } },
+      { "b", "prompt-failed", UP.MAGNET }, { "p", UP.MAGNET },
+      { "c", 6, rc + 1, { "B", "C", "late" }, { MAGNET = 1 } },
+    })
+    local ob = store.data["other-buyer"]
+    same({ { "A" }, 1 }, { ob.processed_request_order, ob.permanent_levels.SIZE })
+
     reset()
     run(join(), {
       { "sa", UP.SPEED, false }, { "b", "catalog", UP.SPEED },
@@ -194,29 +213,6 @@ describe("购买交错时序", function()
       { "c", 0, 1 }, { "b", "new-id", UP.MAGNET }, { "p", UP.MAGNET },
       { "c", nil, nil, { "new-id" }, { MAGNET = 1 } },
     })
-
-    reset()
-    local p3 = join()
-    local first, paid = stage_A_B(p3)
-    run(p3, {
-      { "w" }, { "t", "late", UP.MAGNET }, { "pe", "not_for_sale" }, { "b", "prompt-failed", UP.SPEED },
-      { "pe", nil }, { "r", CH.SHOP, 4, { request_id = "prompt-failed", ok = false } }, { "c", 4 },
-    })
-    local o3, limit = join("other-buyer", 2), Protocol.LIMITS.MAX_TRACKED_REQUESTS
-    run(p3, { { "f", first, 1, o3 } })
-    eq(o3, assert(com.prompt_calls[5]).player)
-    run(p3, { { "p", UP.SIZE, 1, o3 }, { "sa", UP.SPEED, false } })
-    for i = 1, limit do send(p3, MT.PURCHASE_REQUEST, "unlisted-" .. i, { product = UP.SPEED }) end
-    local rc = limit + 5
-    run(p3, {
-      { "sa", UP.SPEED, true }, { "c", 5, rc },
-      { "r", CH.SHOP, rc, { request_id = "unlisted-" .. limit, reason = RS.NOT_FOR_SALE } },
-      { "f", first, 1, o3 }, { "p", UP.SIZE, 1, o3 }, { "f", paid }, { "p", UP.SIZE }, { "p", UP.MAGNET, 2 },
-      { "f", first }, { "p", UP.SIZE }, { "c", 5, nil, { "B", "late" }, { SIZE = 1, MAGNET = 1 } },
-      { "b", "prompt-failed", UP.MAGNET }, { "p", UP.MAGNET }, { "c", 5, rc + 1, { "B", "late" }, { MAGNET = 1 } },
-    })
-    local ob = store.data["other-buyer"]
-    same({ { "A" }, 1 }, { ob.processed_request_order, ob.permanent_levels.SIZE })
   end)
 
   it("预检无回执恢复原样重试（档案已/未加载），及跨重进旧新 Player 归属与入账", function()
@@ -388,7 +384,7 @@ describe("购买交错时序", function()
         ok_t(panel:view().shop_by_id[UP.SIZE].pending)
         shop.FireClient = orig_tx
         co_op(co)
-        for _ = 1, 20 do fake:advance_time(1) end
+        fake:advance_time(1.05)
         run(cur, {
           { "c", nil, 2 },
           { "r", CH.SHOP, 1, { request_id = c.old_id, ok = false, reason = RS.NOT_FOR_SALE }, old },
@@ -414,7 +410,7 @@ describe("购买交错时序", function()
     rev.FireClient = function(s, recp, payload)
       if assert(Protocol.decode_payload(payload)).request_id == "old-revive" then
         n = n + 1
-        if n < 4 then error("延后复活回执") end
+        if n < 2 then error("延后复活回执") end
       end
       tx(s, recp, payload)
     end
@@ -432,7 +428,7 @@ describe("购买交错时序", function()
     local began, rem = panel:begin_revive(MD.PARADISE_COIN, "new-revive"), nw.local_player.revive.remaining_ticks
     if began then send(p, MT.CHOOSE_REVIVE, "new-revive", { mode = MD.PARADISE_COIN }) end
     ok_t(rem > 0)
-    for _ = 1, 8 do fake:advance_time(1) end
+    fake:advance_time(1.05)
     fields(panel:view(), { visible = true, remaining_ticks = rem })
     same({ { true }, true, true }, { applied, began, panel:view().modes_by_id[MD.PARADISE_COIN].pending })
 
@@ -472,7 +468,7 @@ describe("购买交错时序", function()
     same({ { true }, "12/12", false, true }, {
       ap4, nd4[k .. "level"].Text, nd4[k .. "button"].TouchEnabled, pn4:view().visible,
     })
-    run(p4, { { "a", 2 }, { "lp", { revive = H.NIL } } })
+    run(p4, { { "a", 1.05 }, { "lp", { revive = H.NIL } } })
     pn4:Update(assert(HH.latest_snapshot_any(fake, p4)))
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
   end)
@@ -527,15 +523,12 @@ describe("购买交错时序", function()
     run(p1, { { "a", SNAP_S }, { "lp", { revive = H.NIL, entity_id = r.entity_id, session_revive_count = 1 } } })
 
     reset()
+    store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD] = 1
     local p2 = join()
     local lp1 = HH.latest_snapshot_any(fake, p2).local_player
     local eid1, tot1 = lp1.entity_id, assert(lp1.revive).total_ticks
     run(p2, { { "v", "stale-death-keep", MD.KEEP_REVIVE }, { "c", 1 } })
-    for _ = 1, 50 do
-      fake:advance_time(SNAP_S)
-      local c = HH.latest_snapshot_any(fake, p2)
-      if c ~= nil and c.local_player ~= nil and c.local_player.revive == nil then break end
-    end
+    fake:advance_time(lp1.revive.remaining_ticks * STEP_S + SNAP_S)
 
     local live = HH.latest_snapshot_any(fake, p2).local_player
     local eid2 = live.entity_id

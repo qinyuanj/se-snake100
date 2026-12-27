@@ -238,4 +238,95 @@ end)
     end
     assert.is_true(has_blob, "共享模块顶层读取的 data_blob.txt 必须传递归属到同分片后续测试")
   end)
+
+  it("quick 车道在工具链未变时跳过已通过的原生子进程测试，改动或失败立即回退补跑，fast 永不跳过", function()
+    local test_mod = require("tools.test")
+    fs.write_file(SANDBOX .. "/.busted", [[
+return {
+  _all = { pattern = "_test", recursive = false, output = "plainTerminal" },
+  fast = { ROOT = { "tests/native", "tests/unit/snake" } },
+  other = { ROOT = { "tests/native/slow" } },
+}
+]])
+    fs.write_file(SANDBOX .. "/tools/fast_runner.lua", assert(seam.read_file(REPO .. "/tools/fast_runner.lua")))
+    fs.write_file(SANDBOX .. "/tools/dummy_tool.lua", "return 10\n")
+    fs.write_file(SANDBOX .. "/common/gameplay.lua", "return { val = 1 }\n")
+    local unit_marker = SANDBOX .. "/ran_unit.txt"
+    local tool_marker = SANDBOX .. "/ran_tool.txt"
+    fs.write_file(SANDBOX .. "/tests/unit/snake/gameplay_test.lua", table.concat({
+      'local g = require("common.gameplay")',
+      'local f = assert(io.open(' .. string.format("%q", unit_marker) .. ', "ab"))',
+      'f:write("u"); f:close()',
+      'describe("gameplay", function()',
+      '  it("ok", function() assert.are.equal(1, g.val) end)',
+      'end)',
+    }, "\n") .. "\n")
+    fs.write_file(SANDBOX .. "/tests/native/tool_exec_test.lua", table.concat({
+      'local f = assert(io.open(' .. string.format("%q", tool_marker) .. ', "ab"))',
+      'f:write("t"); f:close()',
+      'describe("tool exec", function()',
+      '  it("runs shell", function()',
+      '    local is_posix = package.config:sub(1, 1) == "/"',
+      '    assert.is_truthy(os.execute(is_posix and "echo ok > /dev/null" or "@echo ok > nul"))',
+      '  end)',
+      'end)',
+    }, "\n") .. "\n")
+
+    local function run_lane(args)
+      os.remove(unit_marker)
+      os.remove(tool_marker)
+      local chunks = {}
+      local sink = { write = function(self, s) chunks[#chunks + 1] = tostring(s); return self end }
+      local io_tbl = _G.io
+      local o1, o2 = io_tbl.stdout, io_tbl.stderr
+      io_tbl.stdout, io_tbl.stderr = sink, sink
+      local ok, code = pcall(test_mod.main, args, { repo_root = SANDBOX })
+      io_tbl.stdout, io_tbl.stderr = o1, o2
+      assert.is_true(ok, tostring(code))
+      return code, table.concat(chunks), #(fs.slurp(unit_marker) or ""), #(fs.slurp(tool_marker) or "")
+    end
+
+    -- 1. 首次 quick 无缓存：业务单测与工具子进程测试均实跑。
+    local c1, out1, u1, t1 = run_lane({ "quick", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c1, out1)
+    assert.are.same({ 1, 1 }, { u1, t1 })
+
+    -- 2. 零改动再次 quick：业务单测命中缓存，工具测试跳过。
+    local c2, out2, u2, t2 = run_lane({ "quick", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c2, out2)
+    assert.are.same({ 0, 0 }, { u2, t2 })
+    assert.is_not_nil(out2:find("skipped 1 tooling files", 1, true), out2)
+
+    -- 3. 仅改游戏代码：只重跑受影响业务单测，工具子进程测试仍跳过。
+    fs.write_file(SANDBOX .. "/common/gameplay.lua", "return { val = 1, extra = 2 }\n")
+    local c3, out3, u3, t3 = run_lane({ "quick", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c3, out3)
+    assert.are.same({ 1, 0 }, { u3, t3 })
+    assert.is_not_nil(out3:find("skipped 1 tooling files", 1, true), out3)
+
+    -- 4. fast 车道绝不跳过 uncacheable 工具测试。
+    local c4, out4, u4, t4 = run_lane({ "fast", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c4, out4)
+    assert.are.same({ 0, 1 }, { u4, t4 })
+
+    -- 5. 同秒等长修改 tools/ 文件：racy-git 哈希立刻让工具指纹失效，quick 必须补跑。
+    fs.write_file(SANDBOX .. "/tools/dummy_tool.lua", "return 20\n")
+    local c5, out5, u5, t5 = run_lane({ "quick", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c5, out5)
+    assert.are.same({ 0, 1 }, { u5, t5 })
+
+    -- 6. 工具测试失败会清除通过标记：后续即使不改文件，quick 也必须重跑且不假绿。
+    local loaded = test_cache.load(SANDBOX)
+    test_cache.update_from_report(SANDBOX, loaded, {
+      {
+        file = "tests/native/tool_exec_test.lua",
+        successes = 0, failures = 1, errors = 0, pending = 0,
+        ms = 10.0, uncacheable = true, deps = {}, scan_dirs = {},
+      },
+    })
+    test_cache.save(SANDBOX, loaded)
+    local c6, out6, u6, t6 = run_lane({ "quick", "--jobs", "1", "--compact" })
+    assert.are.equal(0, c6, out6)
+    assert.are.same({ 0, 1 }, { u6, t6 })
+  end)
 end)

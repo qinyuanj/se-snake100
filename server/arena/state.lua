@@ -137,58 +137,104 @@ local ATTR_FIELDS = {
   SIZE = { pickup = "size_pickup_count", perm = "permanent_size_levels", tier = "size_tier" },
   MAGNET = { pickup = "magnet_pickup_count", perm = "permanent_magnet_levels", tier = "magnet_tier" },
 }
+local effectiveBaseTier = Formulas.effectiveBaseTier
+local effectiveSpeedMps = Formulas.effectiveSpeedMps
+local effectiveDiameterM = Formulas.effectiveDiameterM
+local effectiveFollowSpacingM = Formulas.effectiveFollowSpacingM
+local effectiveMagnetRadiusM = Formulas.effectiveMagnetRadiusM
+local SPEED_MAX_TIERS = Config.ATTRIBUTES.SPEED.MAX_BASE_TIERS
+local SIZE_MAX_TIERS = Config.ATTRIBUTES.SIZE.MAX_BASE_TIERS
+local MAGNET_MAX_TIERS = Config.ATTRIBUTES.MAGNET.MAX_BASE_TIERS
 
-local function buff_active(buffs, ticks_field, expires_field, tick)
-  if (buffs[ticks_field] or 0) <= 0 then return false end
-  local expires = buffs[expires_field]
-  return not (tick ~= nil and expires ~= nil and expires > 0 and tick >= expires)
+function Attributes.speed_tier(snake)
+  local picked, perm = snake.speed_pickup_count, snake.permanent_speed_levels
+  if picked ~= nil or perm ~= nil then return effectiveBaseTier(perm or 0, picked or 0, SPEED_MAX_TIERS) end
+  return effectiveBaseTier((snake.attributes or snake).speed_tier or 0, 0, SPEED_MAX_TIERS)
 end
 
-local function attr_inputs(snake, attr_key)
-  local f = ATTR_FIELDS[attr_key]
-  if snake[f.pickup] ~= nil or snake[f.perm] ~= nil then
-    return snake[f.perm] or 0, snake[f.pickup] or 0
-  end
-  return (snake.attributes or snake)[f.tier] or 0, 0
+function Attributes.size_tier(snake)
+  local picked, perm = snake.size_pickup_count, snake.permanent_size_levels
+  if picked ~= nil or perm ~= nil then return effectiveBaseTier(perm or 0, picked or 0, SIZE_MAX_TIERS) end
+  return effectiveBaseTier((snake.attributes or snake).size_tier or 0, 0, SIZE_MAX_TIERS)
 end
 
-local function effective_tier(snake, attr_key)
-  local perm, picked = attr_inputs(snake, attr_key)
-  return Formulas.effectiveBaseTier(perm, picked, Config.ATTRIBUTES[attr_key].MAX_BASE_TIERS)
+function Attributes.magnet_tier(snake)
+  local picked, perm = snake.magnet_pickup_count, snake.permanent_magnet_levels
+  if picked ~= nil or perm ~= nil then return effectiveBaseTier(perm or 0, picked or 0, MAGNET_MAX_TIERS) end
+  return effectiveBaseTier((snake.attributes or snake).magnet_tier or 0, 0, MAGNET_MAX_TIERS)
 end
-
-local function attr_with_buff(snake, attr_key, fn, ticks_field, expires_field, tick)
-  local perm, picked = attr_inputs(snake, attr_key)
-  return fn(perm, picked, buff_active(snake.buffs or snake, ticks_field, expires_field, tick))
-end
-
-function Attributes.speed_tier(snake) return effective_tier(snake, "SPEED") end
-function Attributes.size_tier(snake) return effective_tier(snake, "SIZE") end
-function Attributes.magnet_tier(snake) return effective_tier(snake, "MAGNET") end
 
 function Attributes.speed_mps(snake, tick)
-  local perm, picked = attr_inputs(snake, "SPEED")
+  local picked, perm = snake.speed_pickup_count, snake.permanent_speed_levels
+  if picked ~= nil or perm ~= nil then
+    perm, picked = perm or 0, picked or 0
+  else
+    perm, picked = (snake.attributes or snake).speed_tier or 0, 0
+  end
   local buffs = snake.buffs or snake
-  return Formulas.effectiveSpeedMps(
-    perm, picked,
-    buff_active(buffs, "speed_boots_ticks", "speed_boots_expires_tick", tick),
-    buffs.mud_slowed == true,
-    buff_active(buffs, "golden_bell_ticks", "golden_bell_expires_tick", tick)
-  )
+  local sb_t = buffs.speed_boots_ticks
+  local sb_active = sb_t ~= nil and sb_t > 0
+    and not (tick ~= nil and buffs.speed_boots_expires_tick ~= nil and buffs.speed_boots_expires_tick > 0 and tick >= buffs.speed_boots_expires_tick)
+  local gb_t = buffs.golden_bell_ticks
+  local gb_active = gb_t ~= nil and gb_t > 0
+    and not (tick ~= nil and buffs.golden_bell_expires_tick ~= nil and buffs.golden_bell_expires_tick > 0 and tick >= buffs.golden_bell_expires_tick)
+  return effectiveSpeedMps(perm, picked, sb_active, buffs.mud_slowed == true, gb_active)
 end
 
 function Attributes.diameter_m(snake, tick)
-  return attr_with_buff(snake, "SIZE", Formulas.effectiveDiameterM, "giantize_ticks", "giantize_expires_tick", tick)
+  local picked, perm = snake.size_pickup_count, snake.permanent_size_levels
+  if picked ~= nil or perm ~= nil then
+    perm, picked = perm or 0, picked or 0
+  else
+    perm, picked = (snake.attributes or snake).size_tier or 0, 0
+  end
+  local buffs = snake.buffs or snake
+  local gt = buffs.giantize_ticks
+  local active = gt ~= nil and gt > 0
+    and not (tick ~= nil and buffs.giantize_expires_tick ~= nil and buffs.giantize_expires_tick > 0 and tick >= buffs.giantize_expires_tick)
+  return effectiveDiameterM(perm, picked, active)
 end
 
-function Attributes.head_collision_radius_m(snake, tick) return Attributes.diameter_m(snake, tick) / 2 end
+function Attributes.head_collision_radius_m(snake, tick)
+  local picked, perm = snake.size_pickup_count, snake.permanent_size_levels
+  if picked ~= nil or perm ~= nil then
+    perm, picked = perm or 0, picked or 0
+  else
+    perm, picked = (snake.attributes or snake).size_tier or 0, 0
+  end
+  local buffs = snake.buffs or snake
+  local gt = buffs.giantize_ticks
+  local active = gt ~= nil and gt > 0
+    and not (tick ~= nil and buffs.giantize_expires_tick ~= nil and buffs.giantize_expires_tick > 0 and tick >= buffs.giantize_expires_tick)
+  return effectiveDiameterM(perm, picked, active) * 0.5
+end
 
 function Attributes.follow_spacing_m(snake, tick)
-  return attr_with_buff(snake, "SIZE", Formulas.effectiveFollowSpacingM, "giantize_ticks", "giantize_expires_tick", tick)
+  local picked, perm = snake.size_pickup_count, snake.permanent_size_levels
+  if picked ~= nil or perm ~= nil then
+    perm, picked = perm or 0, picked or 0
+  else
+    perm, picked = (snake.attributes or snake).size_tier or 0, 0
+  end
+  local buffs = snake.buffs or snake
+  local gt = buffs.giantize_ticks
+  local active = gt ~= nil and gt > 0
+    and not (tick ~= nil and buffs.giantize_expires_tick ~= nil and buffs.giantize_expires_tick > 0 and tick >= buffs.giantize_expires_tick)
+  return effectiveFollowSpacingM(perm, picked, active)
 end
 
 function Attributes.magnet_radius_m(snake, tick)
-  return attr_with_buff(snake, "MAGNET", Formulas.effectiveMagnetRadiusM, "vacuum_ticks", "vacuum_expires_tick", tick)
+  local picked, perm = snake.magnet_pickup_count, snake.permanent_magnet_levels
+  if picked ~= nil or perm ~= nil then
+    perm, picked = perm or 0, picked or 0
+  else
+    perm, picked = (snake.attributes or snake).magnet_tier or 0, 0
+  end
+  local buffs = snake.buffs or snake
+  local vt = buffs.vacuum_ticks
+  local active = vt ~= nil and vt > 0
+    and not (tick ~= nil and buffs.vacuum_expires_tick ~= nil and buffs.vacuum_expires_tick > 0 and tick >= buffs.vacuum_expires_tick)
+  return effectiveMagnetRadiusM(perm, picked, active)
 end
 
 function Attributes.apply_stat_pickup(snake, pickup_kind)
@@ -501,7 +547,7 @@ local function reset_snake_runtime(s)
   s.leaving_corner, s.wall_turn_sign, s.wall_tangent_rad = false, 0, 0
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0
   s.pending_death_cause, s.pending_killer_id, s.pending_killer_kind, s.pending_killer_account_id = nil, 0, nil, nil
-  s.ai_target_id, s.ai_target_is_placed, s.ai_next_decision_tick, s.ai_decision_phase = 0, false, 0, 0
+  s.ai_target_id, s.ai_target_slot, s.ai_target_is_placed, s.ai_next_decision_tick, s.ai_decision_phase = 0, 0, false, 0, 0
 end
 
 local function new_snake_slot()
