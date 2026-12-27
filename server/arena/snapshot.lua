@@ -156,14 +156,10 @@ function Snapshot.create(state, local_account_id)
   return freeze_copy(snapshot)
 end
 
-local function distance_sq(x_m, y_m, center_x_m, center_y_m)
-  local dx_m = x_m - center_x_m
-  local dy_m = y_m - center_y_m
-  return dx_m * dx_m + dy_m * dy_m
-end
-
 local function snake_within_radius(snake, center_x_m, center_y_m)
-  local head_distance_sq = distance_sq(snake.x_m, snake.y_m, center_x_m, center_y_m)
+  local dx_m = snake.x_m - center_x_m
+  local dy_m = snake.y_m - center_y_m
+  local head_distance_sq = dx_m * dx_m + dy_m * dy_m
   if head_distance_sq <= CLIP_RADIUS_SQ then
     return true
   end
@@ -178,7 +174,9 @@ local function snake_within_radius(snake, center_x_m, center_y_m)
     return false
   end
   for i = 1, segment_count do
-    if distance_sq(segment_x_m[i], segment_y_m[i], center_x_m, center_y_m) <= CLIP_RADIUS_SQ then
+    local segment_dx_m = segment_x_m[i] - center_x_m
+    local segment_dy_m = segment_y_m[i] - center_y_m
+    if segment_dx_m * segment_dx_m + segment_dy_m * segment_dy_m <= CLIP_RADIUS_SQ then
       return true
     end
   end
@@ -314,7 +312,9 @@ local function write_entities(
         local range_m = CLIP_RADIUS_M + (entity.radius_m or entity.length_m or 0)
         range_sq = range_m * range_m
       end
-      if (not clip_enabled or distance_sq(entity.x_m, entity.y_m, center_x_m, center_y_m) <= range_sq)
+      local dx_m = entity.x_m - center_x_m
+      local dy_m = entity.y_m - center_y_m
+      if (not clip_enabled or dx_m * dx_m + dy_m * dy_m <= range_sq)
         and not encoder:reuse_row(i, entity.entity_id)
       then
         write_entry(encoder, i, entity)

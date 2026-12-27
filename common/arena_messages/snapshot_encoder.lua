@@ -129,6 +129,8 @@ local ZERO_TOKEN = "0"
 local SMALL_INT_TOKENS = {}
 ---@type table<integer, string>
 local FIXED_3_FRACTION_TOKENS = {}
+---@type table<string, table<boolean, string[]>>
+local COORDINATE_TOKENS = {}
 
 ---@param enc SnapshotEncoder
 ---@param token string
@@ -164,10 +166,10 @@ end
 ---@param enc SnapshotEncoder
 ---@param value number
 ---@param decimals integer
-local function write_fixed(enc, value, decimals)
+---@param key string?
+local function write_fixed(enc, value, decimals, key)
   if value ~= value or value == math.huge or value == -math.huge then
-    push(enc, ZERO_TOKEN)
-    return
+    value = 0
   end
   local scale_value = assert(math.tointeger(SCALES[decimals]))
   local negative = value < 0
@@ -178,12 +180,21 @@ local function write_fixed(enc, value, decimals)
   if scaled == 0 then
     negative = false
   end
-  if negative then
-    push(enc, MINUS_TOKEN)
-  end
   local integer_part = scaled // scale_value
   local fraction = scaled % scale_value
-  write_uint(enc, integer_part)
+  local tokens = COORDINATE_TOKENS[key]
+  local token = tokens and tokens[negative][integer_part]
+  if token then
+    push(enc, token)
+  else
+    if key then
+      push(enc, key)
+    end
+    if negative then
+      push(enc, MINUS_TOKEN)
+    end
+    write_uint(enc, integer_part)
+  end
   if fraction == 0 then
     return
   end
@@ -243,12 +254,18 @@ end
 ---@param enc SnapshotEncoder
 ---@param spec table
 ---@param value any
-local function serialize_value(enc, spec, value)
+---@param key string?
+local function serialize_value(enc, spec, value, key)
   local kind = spec.type
+  if kind == "number" or kind == "angle" then
+    write_fixed(enc, value, enc.decimals, key)
+    return
+  end
+  if key then
+    push(enc, key)
+  end
   if kind == "int" then
     write_uint(enc, value)
-  elseif kind == "number" or kind == "angle" then
-    write_fixed(enc, value, enc.decimals)
   elseif kind == "bool" then
     push(enc, value and TRUE_TOKEN or FALSE_TOKEN)
   elseif kind == "string" or kind == "enum" then
@@ -280,8 +297,7 @@ local function serialize_value(enc, spec, value)
         if packed_token then
           push(enc, packed_token)
         else
-          push(enc, keys[name])
-          serialize_value(enc, field.spec, field_value)
+          serialize_value(enc, field.spec, field_value, keys[name])
         end
         keys = NEXT_KEY_TOKENS
       end
@@ -411,6 +427,16 @@ function M.new()
     for i = 1, 999 do
       SMALL_INT_TOKENS[i] = tostring(i)
       FIXED_3_FRACTION_TOKENS[i] = string.format(".%03d", i):gsub("0+$", "")
+    end
+    for _, key in ipairs({ FIRST_KEY_TOKENS.x_m, NEXT_KEY_TOKENS.x_m, NEXT_KEY_TOKENS.y_m }) do
+      local positive = {}
+      local negative = {}
+      for i = 0, constants.LIMITS.ARENA_HALF_EXTENT_M do
+        local digits = SMALL_INT_TOKENS[i] or tostring(i)
+        positive[i] = key .. digits
+        negative[i] = key .. MINUS_TOKEN .. digits
+      end
+      COORDINATE_TOKENS[key] = { [false] = positive, [true] = negative }
     end
   end
   local snake_row = {
