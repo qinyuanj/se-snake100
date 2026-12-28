@@ -1,0 +1,7 @@
+{:levels [[:common.arena_rules]
+          [:common.arena_messages]
+          [:server.arena :client.arena_view :client.arena_panels]
+          [:server.gate.goods_catalog :server.gate.persistence :server.gate.purchase
+           :client.gate.channel :client.gate.input]
+          [:server.gate :client.gate]
+          [:server.main :client.main]]}

@@ -15,7 +15,11 @@ end
 
 local function new_panel(opts, manual)
   local f = FakeUiFactory.new()
-  local p, n = UiKit.ColorPanel.new(f, opts):Init(), f.nodes
+  local merged = { palette = ArenaViewApi.Config.PALETTE }
+  if type(opts) == "table" then
+    for k, v in pairs(opts) do merged[k] = v end
+  end
+  local p, n = UiKit.ColorPanel.new(f, merged):Init(), f.nodes
   local g = function(k) return n["color_" .. k] end
   if not manual then return f, p, g end
   return f, p, g, Spoke.SpokeTree.spawn_manual(Spoke.LambdaEpoch.new(function(b) p:attach_spoke(b) end))
@@ -69,8 +73,12 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
   end)
 
   it("Init 12 色、手动树 Memo 零写、多分辨率重排与非法回退、点击/pending/确认全闭环", function()
-    assert.has_error(function() UiKit.ColorPanel.new(nil) end)
-    assert.has_error(function() UiKit.ColorPanel.new(FakeUiFactory.new()):Relayout(1920, 1080) end)
+    assert.has_error(function() UiKit.ColorPanel.new(nil, { palette = ArenaViewApi.Config.PALETTE }) end)
+    assert.has_error(function() UiKit.ColorPanel.new(FakeUiFactory.new()) end)
+    assert.has_error(function() UiKit.ColorPanel.new(FakeUiFactory.new(), { palette = {} }) end)
+    assert.has_error(function()
+      UiKit.ColorPanel.new(FakeUiFactory.new(), { palette = ArenaViewApi.Config.PALETTE }):Relayout(1920, 1080)
+    end)
     local req, w, fonts = {}, nil, {}
     local f, p, g, tree = new_panel({ on_select = function(ci) req[#req + 1] = ci end }, true)
     local init_cnt, bg, st, c5, b5 = f.create_count, g("modal_bg"), g("status"), g("5_card"), g("5_button")

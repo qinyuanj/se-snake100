@@ -254,8 +254,12 @@ describe("repo Lua syntax & Luacheck static lint", function()
     assert.is_true(codes["212"] == true, "应拦截非下划线前缀的未使用函数参数 (W212)")
     assert.is_true(codes["231"] == true, "应拦截只写不读局部变量 (W231)")
 
-    local validHostSample = "return function() return game, Vector3 end\n"
+    local validHostSample = "return function() return game, RemoteEvent, Enums end\n"
     assert.are.same({}, check_source_with_stack(stack, "server/gate/host.lua", validHostSample))
+
+    local removedHostGlobalIssues = check_source_with_stack(stack, "server/gate/host.lua", "return Vector3\n")
+    assert.is_true(#removedHostGlobalIssues == 1 and removedHostGlobalIssues[1].code == "113",
+      "server/gate/host.lua 已收紧冗余全局 Vector3，读取时必须报 W113")
 
     local nonHostGateIssues = check_source_with_stack(stack, "server/gate/persistence.lua", validHostSample)
     local nonHostCodes = {}
@@ -264,13 +268,19 @@ describe("repo Lua syntax & Luacheck static lint", function()
     end
     assert.is_true(nonHostCodes["113"] == true, "server/gate 非宿主入口文件应拦截引擎全局读取 (W113)")
 
-    local mutateHostGlobalSample = "Vector3 = nil\nreturn game\n"
+    local mutateHostGlobalSample = "RemoteEvent = nil\nreturn game\n"
     local hostWriteIssues = check_source_with_stack(stack, "server/gate/host.lua", mutateHostGlobalSample)
     assert.are.equal(1, #hostWriteIssues)
     assert.are.equal("121", hostWriteIssues[1].code)
 
     local validClientHostSample = "return function() return game, Vector3, World end\n"
     assert.are.same({}, check_source_with_stack(stack, "client/gate/bootstrap.lua", validClientHostSample))
+
+    local removedClientGlobalIssues = check_source_with_stack(
+      stack, "client/gate/bootstrap.lua", "return RaycastParams\n"
+    )
+    assert.is_true(#removedClientGlobalIssues == 1 and removedClientGlobalIssues[1].code == "113",
+      "client/gate/bootstrap.lua 已收紧冗余全局 RaycastParams，读取时必须报 W113")
 
     for _, siblingPath in ipairs({ "client/gate/input.lua", "client/arena_view/projection.lua" }) do
       local siblingIssues = check_source_with_stack(stack, siblingPath, validClientHostSample)
