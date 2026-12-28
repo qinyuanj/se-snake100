@@ -57,20 +57,40 @@ function Helpers.assert_font_min(r, name, node, min_size)
   r:assert(name .. "_font_ok", node ~= nil and type(node.FontSize) == "number" and node.FontSize >= (min_size or 12))
 end
 
-function Helpers.color_near(c, exp, tol)
-  if c == nil or exp == nil or type(c.r) ~= "number" or type(c.g) ~= "number" or type(c.b) ~= "number" then
-    return false
-  end
+local function rgb_near(cr, cg, cb, exp, tol)
+  if exp == nil or type(cr) ~= "number" or type(cg) ~= "number" or type(cb) ~= "number" then return false end
   local er, eg, eb = exp.r or exp[1], exp.g or exp[2], exp.b or exp[3]
   if type(er) ~= "number" or type(eg) ~= "number" or type(eb) ~= "number" then return false end
-  local cr, cg, cb = c.r, c.g, c.b
-  -- SE SDK 10.0.404 中 RenderUnit.ModelColor1 返回归一化 [0,1] Color3，而 EUI Color 返回 [0,255]。
-  if cr >= 0 and cr <= 1 and cg >= 0 and cg <= 1 and cb >= 0 and cb <= 1
-    and (er > 1 or eg > 1 or eb > 1) then
-    cr, cg, cb = cr * 255, cg * 255, cb * 255
-  end
   tol = tol or 2
   return math.abs(cr - er) <= tol and math.abs(cg - eg) <= tol and math.abs(cb - eb) <= tol
+end
+
+-- 比较 [0,255] EUI Color（或 RGB255 表）与 [0,255] 期望色。
+function Helpers.color_near(c, exp, tol)
+  if c == nil then return false end
+  return rgb_near(c.r, c.g, c.b, exp, tol)
+end
+
+-- 比较归一化 [0,1] Color3（如 RenderUnit.ModelColor1）与 [0,255] 期望色。
+function Helpers.color3_near(c, exp, tol)
+  if c == nil or type(c.r) ~= "number" or type(c.g) ~= "number" or type(c.b) ~= "number" then return false end
+  return rgb_near(c.r * 255, c.g * 255, c.b * 255, exp, tol)
+end
+
+function Helpers.core_gui_enabled(name)
+  if game == nil or type(game.GetService) ~= "function" then return nil end
+  ---@type boolean, any
+  local sg_ok, starter_gui = pcall(game.GetService, game, "StarterGui")
+  if not sg_ok or starter_gui == nil or type(starter_gui.GetCoreGuiEnabled) ~= "function" then
+    return nil
+  end
+  ---@type any
+  local enums = _G.Enums
+  local gui_type = enums and enums.CoreGuiType and enums.CoreGuiType[name]
+  if gui_type == nil then return nil end
+  local ok, val = pcall(starter_gui.GetCoreGuiEnabled, starter_gui, gui_type)
+  if ok then return val end
+  return nil
 end
 
 -- 实机 GetDescendants 每次返回新包装表，以稳定 UnitId 差集隔离手动实例节点。

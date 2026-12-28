@@ -53,18 +53,10 @@ local steps = PH.enter_arena_steps(0.8, 2.0, { immortal = 120, check_hidden = "c
     r:assert("legacy_joystick_node_absent", TF.findNode("joystick_move") == nil)
     r:assert("legacy_skill_button_node_absent", TF.findNode("btn_cast_skill") == nil)
     r:assert("legacy_skill_button_text_absent", TF.findNode("btn_cast_skill_text") == nil)
-    ---@type any
-    local starter_gui = game:GetService("StarterGui")
-    ---@type any
-    local enums = _G.Enums
-    local cgt = enums and enums.CoreGuiType
-    local joystick_gui, jump_gui = cgt and cgt.Joystick, cgt and cgt.JumpButton
-    r:assert("native_joystick_enabled",
-      starter_gui ~= nil and joystick_gui ~= nil and starter_gui:GetCoreGuiEnabled(joystick_gui) == true)
+    r:assert("native_joystick_enabled", PH.core_gui_enabled("Joystick") == true)
     local local_snake = PH.find_local_snake()
     r:assert("hud_starts_without_skill", local_snake ~= nil and local_snake.held_skill == nil)
-    r:assert("native_jump_button_disabled_without_skill",
-      starter_gui ~= nil and jump_gui ~= nil and starter_gui:GetCoreGuiEnabled(jump_gui) == false)
+    r:assert("native_jump_button_disabled_without_skill", PH.core_gui_enabled("JumpButton") == false)
     local lb_label = TF.findNodeOrFail(r, "btn_toggle_leaderboard_text", "btn_toggle_leaderboard_text")
     PH.assert_font_min(r, "btn_toggle_leaderboard_text", lb_label, 12)
     PH.log_node_geom("btn_toggle_leaderboard_text", lb_label)

@@ -140,7 +140,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       { img, "set_image", "official://image/14095" }, { img, "set_visible", true },
     }) do s[1][s[2]](s[1], s[3], s[4]) end
     local btn = assert(fac:create_button("btn_action", {
-      image = T.ASSET.ROUND_RECT, press_image = T.ASSET.ROUND_RECT, disable_image = T.ASSET.ROUND_RECT,
+      image = T.ASSET.ROUND_RECT,
       color = T.COLOR.BTN_GOLD, press_color = T.COLOR.BTN_GOLD_PRESS, disable_color = T.COLOR.BTN_DISABLED,
       text = "确认操作", text_color = T.COLOR.BTN_GOLD_TEXT, disabled = true,
     }))

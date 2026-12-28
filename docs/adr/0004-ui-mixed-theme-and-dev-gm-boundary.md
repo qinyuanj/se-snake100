@@ -20,7 +20,7 @@ status: accepted
 - **`client/arena_panels/ui_layout.lua` 是全部客户端几何的唯一真源**（Batch 3 已将原 `layout_util.lua` 并入 `ui_layout.lua` 经 `Layout.Util` / `api.LayoutUtil` 导出）：任何面板都不得自行推导游标、卡高或按钮间距。
 - **双轴缩放**：缩放系数取 `min(屏高/1080, 屏宽/1728)` 并钳制在 `[0.55, 1.35]`；战斗区控件（榜单开关、左下原生摇杆避让区 `frame.joystick` 及右下原生技能键避让区 `frame.skill_button`）额外按 `min(屏高/1080, 屏宽/1920, 1)` 缩放，保证在 21:9 与超宽屏上不被横向拉伸。
 - **安全区**：界面必须避让屏幕顶部左右两处 CoreGui 原生控件包络与底部边距；模态区统一使用 `modal_top` 与 `modal_avail_height` 作为可用安全带。
-- **GM 抽屉锚点**：锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐；竖屏下钳制宽度并避让右侧榜单/技能卡与左下摇杆独占热区（`client/arena_panels/ui_layout.lua` 保留 `frame.joystick` 作为 GM 抽屉避让区）。
+- **GM 抽屉锚点**：锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐；竖屏下钳制宽度并避让右侧榜单/技能卡与左下原生摇杆、右下原生动作按钮预留禁区（`client/arena_panels/ui_layout.lua` 保留 `frame.joystick` 与 `frame.skill_button` 作为 GM 抽屉避让区）。
 - **榜单行数按可用高度反算**：行高有可读下限，满数据时装不下的低位名次不显示（面板只渲染可见的前 N 行），底板与平台卡不得越出模态安全区；可见行数随画幅变化，重排后必须重新投影一次可见性。
 
 ## 引擎坐标换算约定
@@ -57,7 +57,7 @@ status: accepted
   - **按钮选型与其余原生按钮边界**：SE `UserInputService` 仅对 4 个 CoreGui 动作按钮导出点击信号（`ClickEggyJump` / `Roll` / `Rush` / `Lift`，均为单次脉冲，不可自定义图标、文案或位置），`BattleButton` 与 `ResetButton` 无公开点击信号（且 `ResetButton` 操作被隐藏的原生蛋仔复位，与服务端权威蛇体脱节）。因此选用右下主位的 `JumpButton` 承载技能释放；其余 5 个原生操控按钮（`RollButton`、`RushButton`、`LiftButton`、`BattleButton`、`ResetButton`）维持永久禁用，右上榜单开关继续保留带文字的自绘 `btn_toggle_leaderboard`，社交类原生按钮（`CommunicateButton` / `EmojiButton`）维持现状。
   - **显隐门控与信息展示**：`CoreGuiType.JumpButton` 仅在 `HUD` 模式且 `held_skill ~= nil` 时启用显示；无技能时隐藏，在 `SelectColor`、`ReviveWaiting`、`Leaderboard`、`DevGM` 模式及 `dispose()` 时一律禁用。当前持有的技能名与图标继续由既有右上头顶技能卡（`hud_skill`）与蛇头上方 3D 模型承担，位置与文案保持现状，不在原生按钮周边叠自绘提示。
   - **PC `Space` 快捷键、同帧防重与切态边界**：通过 `UserInputService.InputBegan` 监听 `Enums.KeyCode.Space`（过滤非 `Keyboard` 类型与 `gameProcessedEvent == true`）。采用单更新帧防重（同一 `advance` 帧内 `ClickEggyJump` 与 `Space` 最多提交一次 `cast_skill`，防止 PC 按空格双触发浪费限频配额）；采用纯边沿触发，切入 `HUD` 时不自动补发已按住的 `Space`；客户端不做本地乐观消费，待服务端快照清空 `held_skill` 后自动隐藏 `JumpButton`。
-  - **布局避让区保留**：不再创建 `btn_cast_skill` EUI 节点，但 `client/arena_panels/ui_layout.lua` 仍保留 `frame.skill_button` 作为右下原生动作键预留禁区，供 GM 抽屉避让与多画幅防重叠契约校验（与 `frame.joystick` 对称）。
+  - **布局避让区保留**：不再创建 `btn_cast_skill` EUI 节点，但 `client/arena_panels/ui_layout.lua` 仍保留 `frame.skill_button` 作为右下原生动作按钮预留禁区，供 GM 抽屉避让与多画幅防重叠契约校验（与 `frame.joystick` 对称）。
   - **实机自测口径**：因 `UserInputService` 无脚本输入注入接口，实机自测脚本（`hud_playtest.lua` / `core_live_playtest.lua`）改为断言 `btn_cast_skill == nil` 及 `StarterGui:GetCoreGuiEnabled(JumpButton)` 随 `held_skill` 与界面模式精准切换，10 技能发放与释放闭环经既有公开入口 `Bootstrap.input():cast_skill(skill)` 驱动；离线单测覆盖 `ClickEggyJump`、`Space`、同帧防重与五态门控。
   - **2026-12-28 SE 实机取证与探针备注（`editor-cli 0.23.4 / sdk 10.0.404`，试玩会话 `6454dd5` / `23341ec` / `eac4924`）**：
     - 运行态枚举与信号核验：`Enums.KeyCode.Space = 32`（`number`）、`Enums.UserInputType.Keyboard = 6`（`number`）、`Enums.CoreGuiType.JumpButton = 2`（`number`），均与 `tests/support/fake_world.lua` 一致；`UserInputService.ClickEggyJump` 为可连接的 `<Signal>`（`Connect` 为函数）。

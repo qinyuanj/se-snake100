@@ -775,26 +775,17 @@ end
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
 
 ---@class ClientSkillInput
----@field uis table                -- UserInputService 引用
 ---@field visible boolean?         -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
 ---@field synced boolean           -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
 ---@field last_cast_frame integer? -- 最近一次释放技能对应的更新帧序号（同帧防重）
 
-local function set_native_joystick_enabled(enabled)
+local function set_core_gui_enabled(gui_key, enabled)
   local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
-  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil or cgt.Joystick == nil then
+  local gui_type = cgt ~= nil and cgt[gui_key] or nil
+  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or gui_type == nil then
     return true
   end
-  local ok = pcall(sg.SetCoreGuiEnabled, sg, cgt.Joystick, enabled == true)
-  return ok == true
-end
-
-local function set_native_skill_button_enabled(enabled)
-  local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
-  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil or cgt.JumpButton == nil then
-    return true
-  end
-  local ok = pcall(sg.SetCoreGuiEnabled, sg, cgt.JumpButton, enabled == true)
+  local ok = pcall(sg.SetCoreGuiEnabled, sg, gui_type, enabled == true)
   return ok == true
 end
 
@@ -950,14 +941,14 @@ local function project_joystick(s, vis)
   local mi = s.move_input
   if mi == nil then return end
   if mi.visible ~= vis then mi.visible, mi.synced = vis, false end
-  if not mi.synced then mi.synced = set_native_joystick_enabled(vis) end
+  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", vis) end
 end
 
 local function project_skill_button(s, vis)
   local si = s.skill_input
   if si == nil then return end
   if si.visible ~= vis then si.visible, si.synced = vis, false end
-  if not si.synced then si.synced = set_native_skill_button_enabled(vis) end
+  if not si.synced then si.synced = set_core_gui_enabled("JumpButton", vis) end
 end
 
 local function trigger_skill_cast(s, si)
@@ -1128,20 +1119,20 @@ local function mount_move_input(s, scope)
   end)
   scope:on_cleanup(function()
     clear_move_input(s)
-    set_native_joystick_enabled(false)
+    set_core_gui_enabled("Joystick", false)
     if s.move_input == mi then s.move_input = nil end
   end)
-  mi.synced = set_native_joystick_enabled(false)
+  mi.synced = set_core_gui_enabled("Joystick", false)
   s.move_input = mi
   return mi
 end
 
 local function mount_skill_input(s, scope)
-  local synced = set_native_skill_button_enabled(false)
+  local synced = set_core_gui_enabled("JumpButton", false)
   local uis = get_service("UserInputService")
   assert(uis ~= nil, "skill_input_unavailable")
   ---@type ClientSkillInput
-  local si = { uis = uis, visible = false, synced = synced }
+  local si = { visible = false, synced = synced }
 
   local function connect_sig(sig, cb)
     local conn = assert(safe_connect(sig, cb), "skill_input_unavailable")
@@ -1156,7 +1147,7 @@ local function mount_skill_input(s, scope)
     trigger_skill_cast(s, si)
   end)
   scope:on_cleanup(function()
-    set_native_skill_button_enabled(false)
+    set_core_gui_enabled("JumpButton", false)
     if s.skill_input == si then s.skill_input = nil end
   end)
   s.skill_input = si
@@ -1412,8 +1403,8 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     builder:on_cleanup(function()
       if active_session == s then
         pcall(clear_move_input, s)
-        pcall(set_native_joystick_enabled, false)
-        pcall(set_native_skill_button_enabled, false)
+        pcall(set_core_gui_enabled, "Joystick", false)
+        pcall(set_core_gui_enabled, "JumpButton", false)
         active_session = nil
       end
       release_all(s.cleanups)
@@ -1488,8 +1479,8 @@ function Bootstrap.dispose()
   local s = active_session
   if s ~= nil then
     pcall(clear_move_input, s)
-    pcall(set_native_joystick_enabled, false)
-    pcall(set_native_skill_button_enabled, false)
+    pcall(set_core_gui_enabled, "Joystick", false)
+    pcall(set_core_gui_enabled, "JumpButton", false)
   end
   active_session = nil
   local cleaned, err = true, nil

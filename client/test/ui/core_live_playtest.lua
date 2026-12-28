@@ -48,8 +48,8 @@ local runner = TF.createRunner("core_live_playtest")
 local ctx = runner.shared
 ctx.color_index, ctx.samples, ctx.head_info = COLOR_INDEX, {}, nil
 
-local prop, node_visible, text_has, node_int, color_near =
-  PH.prop, PH.node_visible, PH.text_has, PH.node_int, PH.color_near
+local prop, node_visible, text_has, node_int, color_near, color3_near, core_gui_enabled =
+  PH.prop, PH.node_visible, PH.text_has, PH.node_int, PH.color_near, PH.color3_near, PH.core_gui_enabled
 
 local function dist2(x1, z1, x2, z2) return (x1 - x2) * (x1 - x2) + (z1 - z2) * (z1 - z2) end
 
@@ -58,19 +58,6 @@ local function near_val(a, b) return a ~= nil and math.abs(a - b) <= 0.5 end
 local function revive_of(v) return type(v) == "table" and v.local_player and v.local_player.revive or nil end
 
 local function cam_dist(v) return prop(v and v.camera, "target_distance_m") or prop(v and v.camera, "distance_m") end
-
----@type any
-local starter_gui = game:GetService("StarterGui")
-
-local function jump_btn_enabled()
-  ---@type any
-  local enums = _G.Enums
-  local jump_gui = enums and enums.CoreGuiType and enums.CoreGuiType.JumpButton
-  if starter_gui == nil or jump_gui == nil then return nil end
-  local ok, val = pcall(starter_gui.GetCoreGuiEnabled, starter_gui, jump_gui)
-  if ok then return val end
-  return nil
-end
 
 local function hud_ok()
   local gm = TF.findNode("gm_drawer")
@@ -115,14 +102,15 @@ end
 ---@type any
 local watch = { active = false, skill = nil, before_ids = {} }
 
-local function mc(i, id, rgb, tol) return i.mesh == "official://mesh/" .. id and color_near(i, rgb, tol or 12) end
+local function mc(i, id, rgb, tol) return i.mesh == "official://mesh/" .. id and color3_near(i, rgb, tol or 12) end
 
 -- 只认本次释放后新建且几何吻合的单位，防止旧特效跨单位污染。
 local function match_world(skill, i, dx, dz, ch, sh)
   local d2, u = dx * dx + dz * dz, WORLD_SKILLS[skill] and WORLD_SKILLS[skill].unit or nil
   if u ~= nil then return i.mesh == u[2] and i.skin ~= PLACEHOLDER_SKIN and d2 <= 900 and u[1] or nil end
   if skill == "InkBomb" then
-    if mc(i, 59269, { 255, 72, 72 }) and d2 <= 400 then return "ink_ring" end
+    -- InkBomb 投掷距离为 20m，计入客户端发包到服务端执行的蛇体前移容差，统一用 30m 上限（d2 <= 900）。
+    if mc(i, 59269, { 255, 72, 72 }) and d2 <= 900 then return "ink_ring" end
     if mc(i, 54402, { 35, 35, 48 }) and d2 <= 900 then return "ink_body" end
     if mc(i, 90003, { 255, 96, 32 }, 14) and d2 <= 900 then return "ink_explosion" end
   elseif skill == "FireRing" and mc(i, 59269, { 255, 92, 24 }) and (i.alpha == nil or i.alpha >= 0.5) and d2 <= 900 then
@@ -240,14 +228,14 @@ add_wait("enter_arena_hud_mode", hud_ok, 15, 0.25, true)
 add_wait("snake_head_slot1_color_settles", function(s)
   ctx.head_info = find_unit_near(s.x_m, s.y_m, 25, HEAD_MESH_ID, false)
   local pal = VisualConfig.PALETTE[s.color_index or COLOR_INDEX].rgb
-  return ctx.head_info ~= nil and ctx.head_info.skin ~= PLACEHOLDER_SKIN and color_near(ctx.head_info, pal, 6)
+  return ctx.head_info ~= nil and ctx.head_info.skin ~= PLACEHOLDER_SKIN and color3_near(ctx.head_info, pal, 6)
 end, 8, 0.25, true)
 add_run("verify_snake_head_3d", function(r)
   ---@type any
   local head, _, sz = ctx.head_info, scan_units(nil, nil)
   r:assert("head_3d_ok", PH.find_local_snake() ~= nil and hud_ok() and head ~= nil and sz == 0
     and head.mesh == "official://mesh/59274" and head.mesh == HEAD_MESH_ID
-    and head.skin ~= PLACEHOLDER_SKIN and color_near(head, VisualConfig.PALETTE[COLOR_INDEX].rgb, 6))
+    and head.skin ~= PLACEHOLDER_SKIN and color3_near(head, VisualConfig.PALETTE[COLOR_INDEX].rgb, 6))
   print(string.format("[TEST:GEOM] snake_head color=%d mesh=%s skin=%s",
     COLOR_INDEX, tostring(head and head.mesh), tostring(head and head.skin)))
 end)
@@ -262,7 +250,7 @@ add_run("gm_immortal", function(r) TF.safeClick(r, "gm_immortal_on") end, 0.2)
 add_wait("gm_immortal_10s", function(s)
   local t = s.buffs and s.buffs.golden_bell_ticks or 0
   return text_has("gm_status", "无敌锁开启 10 秒") and t >= 210 and t <= 300
-    and not node_visible("hud_status_bg") and jump_btn_enabled() == false
+    and not node_visible("hud_status_bg") and core_gui_enabled("JumpButton") == false
 end, nil, nil, true)
 add_run("gm_extend_attr_tab", function(r, c)
   local s = PH.find_local_snake()
@@ -300,7 +288,7 @@ for _, skill in ipairs(SKILL_ORDER) do
   add_wait("grant_ready_" .. skill, function(s)
     local ov = find_unit_near(s.x_m, s.y_m, 9, exp_m, true)
     ctx["ov_" .. skill] = ov
-    return s.held_skill == skill and jump_btn_enabled() == true and ov ~= nil
+    return s.held_skill == skill and core_gui_enabled("JumpButton") == true and ov ~= nil
       and hud_ok() and node_visible("hud_skill_bg") and text_has("skill_name", UiKit.skill_name(skill))
   end, 4.5, nil, true)
   add_run("cast_" .. skill, function(r, c)
@@ -326,7 +314,7 @@ for _, skill in ipairs(SKILL_ORDER) do
     r:assert(skill .. "_cast_sent", ok_cast == true, tostring(cast_err))
   end, 0.25)
   add_wait("cleared_" .. skill, function(s)
-    return s.held_skill == nil and jump_btn_enabled() == false and not node_visible("hud_skill_bg")
+    return s.held_skill == nil and core_gui_enabled("JumpButton") == false and not node_visible("hud_skill_bg")
   end, 3, 0.15, true)
   add_run("verify_" .. skill, function(r, c)
     local view, key = Bootstrap.view(), BUFF_KEYS[skill]
@@ -358,7 +346,7 @@ for _, skill in ipairs(SKILL_ORDER) do
         and (not sp.disguise or snap.disguise_as == sp.disguise)
         and (not sp.unit or (u ~= nil and u.is_new and u.mesh == sp.unit[2] and u.skin ~= PLACEHOLDER_SKIN
           and snap.x_m ~= nil and dist2(u.x, u.z, snap.x_m, snap.y_m) <= 25
-          and (not sp.unit[3] or color_near(u, VisualConfig.PALETTE[ctx.color_index].rgb, 8))))
+          and (not sp.unit[3] or color3_near(u, VisualConfig.PALETTE[ctx.color_index].rgb, 8))))
         and type(snap.rem) == "number" and snap.rem > 0 and snap.rem <= mt
         and (snap.dur == nil or (snap.dur > 0 and snap.dur <= mt)),
         string.format("err=%s scan=%d sz=%d cast=%s own=%s rad=%s ren=%s any=%s/%s rem=%s dur=%s mt=%d",
@@ -386,7 +374,7 @@ add_run("scene_death_revive_steady", function(r, c)
 end, 0.3)
 local function revive_ui_ready(rev)
   if not rev or (rev.remaining_ticks or 0) <= 0 or TF.findNode("revive_mode_free_button") ~= nil
-    or jump_btn_enabled() ~= false
+    or core_gui_enabled("JumpButton") ~= false
     or not node_visible("revive_root") or not node_visible("revive_countdown_value") then return false end
   local seconds = PH.parse_seconds(prop(TF.findNode("revive_countdown_value"), "Text"))
   if not seconds or seconds <= 0 or type(rev.available_modes) ~= "table" then return false end
