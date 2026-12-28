@@ -57,13 +57,40 @@ function Helpers.assert_font_min(r, name, node, min_size)
   r:assert(name .. "_font_ok", node ~= nil and type(node.FontSize) == "number" and node.FontSize >= (min_size or 12))
 end
 
-function Helpers.color_near(c, exp, tol)
-  if c == nil or exp == nil or type(c.r) ~= "number" or type(c.g) ~= "number" or type(c.b) ~= "number" then
-    return false
-  end
+local function rgb_near(cr, cg, cb, exp, tol)
+  if exp == nil or type(cr) ~= "number" or type(cg) ~= "number" or type(cb) ~= "number" then return false end
+  local er, eg, eb = exp.r or exp[1], exp.g or exp[2], exp.b or exp[3]
+  if type(er) ~= "number" or type(eg) ~= "number" or type(eb) ~= "number" then return false end
   tol = tol or 2
-  return math.abs(c.r - (exp.r or exp[1])) <= tol and math.abs(c.g - (exp.g or exp[2])) <= tol
-    and math.abs(c.b - (exp.b or exp[3])) <= tol
+  return math.abs(cr - er) <= tol and math.abs(cg - eg) <= tol and math.abs(cb - eb) <= tol
+end
+
+-- 比较 [0,255] EUI Color（或 RGB255 表）与 [0,255] 期望色。
+function Helpers.color_near(c, exp, tol)
+  if c == nil then return false end
+  return rgb_near(c.r, c.g, c.b, exp, tol)
+end
+
+-- 比较归一化 [0,1] Color3（如 RenderUnit.ModelColor1）与 [0,255] 期望色。
+function Helpers.color3_near(c, exp, tol)
+  if c == nil or type(c.r) ~= "number" or type(c.g) ~= "number" or type(c.b) ~= "number" then return false end
+  return rgb_near(c.r * 255, c.g * 255, c.b * 255, exp, tol)
+end
+
+function Helpers.core_gui_enabled(name)
+  if game == nil or type(game.GetService) ~= "function" then return nil end
+  ---@type boolean, any
+  local sg_ok, starter_gui = pcall(game.GetService, game, "StarterGui")
+  if not sg_ok or starter_gui == nil or type(starter_gui.GetCoreGuiEnabled) ~= "function" then
+    return nil
+  end
+  ---@type any
+  local enums = _G.Enums
+  local gui_type = enums and enums.CoreGuiType and enums.CoreGuiType[name]
+  if gui_type == nil then return nil end
+  local ok, val = pcall(starter_gui.GetCoreGuiEnabled, starter_gui, gui_type)
+  if ok then return val end
+  return nil
 end
 
 -- 实机 GetDescendants 每次返回新包装表，以稳定 UnitId 差集隔离手动实例节点。
@@ -83,12 +110,16 @@ function Helpers.open_manual_panel(r, create_fn, tag)
   return assert(panel, tag .. " returned nil"), by_name
 end
 
--- 沿父链检查整条可见链（上限 64 层），避免父隐藏而子节点残留 Visible=true 误判。
+-- 沿父链检查整条 EUI 可见链（止于 rootNode，上限 64 层），避免父隐藏而子节点残留 Visible=true 误判。
+-- SE SDK 10.0.404 中 EUIRootNode.Parent 为 World（无 Visible 字段），故到达 rootNode 即停止。
 function Helpers.node_visible(name)
   local cur, guard = TF.findNode(name), 0
   if cur == nil then return false end
+  local root = TF.rootNode
+  local root_uid = Helpers.prop(root, "UnitId")
   while cur ~= nil and guard < 64 do
     if Helpers.prop(cur, "Visible") ~= true then return false end
+    if cur == root or (root_uid ~= nil and Helpers.prop(cur, "UnitId") == root_uid) then return true end
     cur, guard = Helpers.prop(cur, "Parent"), guard + 1
   end
   return cur == nil

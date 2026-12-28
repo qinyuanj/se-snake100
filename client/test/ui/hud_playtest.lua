@@ -8,7 +8,7 @@ local TF = require("client.test.ui.ui_playtest_framework")
 local PH = require("client.test.ui.playtest_helpers")
 
 local STAT_ROWS = { "score", "segments", "speed", "size", "magnet" }
-local HUD_CONTROLS = { "hud_card_bg", "hud_status_bg", "btn_cast_skill", "btn_toggle_leaderboard" }
+local HUD_CONTROLS = { "hud_card_bg", "hud_status_bg", "btn_toggle_leaderboard" }
 local GM_ENABLED = Kernel.DevConfig.GM_ENABLED == true
 
 local function rects_disjoint(a, b)
@@ -29,15 +29,13 @@ local steps = PH.enter_arena_steps(0.8, 2.0, { immortal = 120, check_hidden = "c
     if GM_ENABLED then
       PH.assert_visible_all(r, "", nil, { "gm_toggle" })
       PH.assert_font_min(r, "gm_toggle_label", TF.findNode("gm_toggle_text"), 12)
-      -- ADR-0004：GM 入口锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐，并避让榜单开关与摇杆/技能键。
+      -- ADR-0004：GM 入口锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐，并避让榜单开关与原生摇杆/技能键避让区。
       if gm_toggle ~= nil and hud_card ~= nil then
         r:assert("gm_toggle_right_of_hud", gm_toggle.Position.x >= hud_card.Position.x + hud_card.Size.x - 1)
         r:assertInRange("gm_toggle_top_aligned_with_hud",
           gm_toggle.Position.y + gm_toggle.Size.y, hud_card.Position.y + hud_card.Size.y, 2.0)
-        for _, other in ipairs({ "btn_toggle_leaderboard", "btn_cast_skill" }) do
-          local node = TF.findNode(other)
-          r:assert("gm_toggle_disjoint_" .. other, node ~= nil and rects_disjoint(gm_toggle, node))
-        end
+        local lb_btn = TF.findNode("btn_toggle_leaderboard")
+        r:assert("gm_toggle_disjoint_btn_toggle_leaderboard", lb_btn ~= nil and rects_disjoint(gm_toggle, lb_btn))
       end
     else
       r:assert("gm_toggle_absent_in_prod", gm_toggle == nil)
@@ -53,20 +51,15 @@ local steps = PH.enter_arena_steps(0.8, 2.0, { immortal = 120, check_hidden = "c
       PH.log_node_geom(name, node)
     end
     r:assert("legacy_joystick_node_absent", TF.findNode("joystick_move") == nil)
-    ---@type any
-    local starter_gui = game:GetService("StarterGui")
-    ---@type any
-    local enums = _G.Enums
-    local joystick_gui = enums and enums.CoreGuiType and enums.CoreGuiType.Joystick
-    r:assert("native_joystick_enabled",
-      starter_gui ~= nil and joystick_gui ~= nil and starter_gui:GetCoreGuiEnabled(joystick_gui) == true)
-    local skill = TF.findNode("btn_cast_skill")
-    if skill ~= nil then r:assert("skill_button_size_ok", skill.Size.x >= 48 and skill.Size.y >= 48) end
-    for _, label in ipairs({ "btn_cast_skill_text", "btn_toggle_leaderboard_text" }) do
-      local node = TF.findNodeOrFail(r, label, label)
-      PH.assert_font_min(r, label, node, 12)
-      PH.log_node_geom(label, node)
-    end
+    r:assert("legacy_skill_button_node_absent", TF.findNode("btn_cast_skill") == nil)
+    r:assert("legacy_skill_button_text_absent", TF.findNode("btn_cast_skill_text") == nil)
+    r:assert("native_joystick_enabled", PH.core_gui_enabled("Joystick") == true)
+    local local_snake = PH.find_local_snake()
+    r:assert("hud_starts_without_skill", local_snake ~= nil and local_snake.held_skill == nil)
+    r:assert("native_jump_button_disabled_without_skill", PH.core_gui_enabled("JumpButton") == false)
+    local lb_label = TF.findNodeOrFail(r, "btn_toggle_leaderboard_text", "btn_toggle_leaderboard_text")
+    PH.assert_font_min(r, "btn_toggle_leaderboard_text", lb_label, 12)
+    PH.log_node_geom("btn_toggle_leaderboard_text", lb_label)
     print(string.format("[TEST:GEOM] hud_viewport resolution=%sx%s root=%sx%s", dev.x, dev.y, rs.x, rs.y))
   end },
   TF.screenshotStep("hud"),

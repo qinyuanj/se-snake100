@@ -344,6 +344,7 @@ function FakeWorld.install_engine(fake, opts)
     JoystickStart = Signal.new(),
     JoystickMove = Signal.new(),
     JoystickEnd = Signal.new(),
+    ClickEggyJump = Signal.new(),
     InputBegan = Signal.new(),
     InputEnded = Signal.new(),
     _move_vec = { x = 0, y = 0 },

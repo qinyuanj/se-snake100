@@ -166,6 +166,14 @@ _Avoid_: 宿主文件夹、工作区
 把本仓纯逻辑接到 SE 引擎的编排层，入口为 server/gate/host.lua 与 client/gate/bootstrap.lua。
 _Avoid_: 驱动层、driver
 
+**Native action button / 原生动作按钮**：
+由 **Host** CoreGui 提供的内置触控动作按钮（如 `JumpButton`），仅支持开关显隐并经 `UserInputService.ClickEggy*` 发出单次点击脉冲，不可自定义图标、文案或位置。
+_Avoid_: 原生 action 按键、动作键、原生技能 UI
+
+**InputAction / 输入动作**：
+**Host** 引擎提供的硬件或脚本输入抽象节点（`InputContext` / `InputAction` / `InputBinding`），用于把键鼠或外部 `EUIButton` 映射为统一动作状态，自身不渲染原生屏幕按钮。
+_Avoid_: 原生按键、action 按钮
+
 **Toolchain / 工具链**：
 tools/ 下的仓库命令行与开发工具。
 _Avoid_: 脚本集、工具集
