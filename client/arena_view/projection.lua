@@ -1,7 +1,8 @@
--- 战场视图内部投影与相机目标：消费归一化快照，原地写入单份只读插值视图与 55° 俯视跟随相机。
--- 上游 validate_message / decode 已为每条快照递归新建行表，插值槽直接持有其行引用而不二次深拷贝。
+-- 战场视图内部投影与相机目标：消费归一化快照，拆分远端 Jitter Buffer 插值与本地预测/和解双时间轴。
+-- 上游 validate_message / decode 已为每条快照递归新建行表，环形缓冲直接持有其行引用而不二次深拷贝。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
+local LocalPredictor = require("client.arena_view.local_predictor")
 
 local Formulas, Config, freeze = Kernel.Formulas, Kernel.Config, Kernel.freeze
 local ERRORS, TWO_PI, TICK_RATE, EMPTY = Protocol.ERRORS, math.pi * 2, Config.TICK_RATE, {}
@@ -10,13 +11,23 @@ local RO_PREFIX, PITCH_DEG = "视觉反馈只读视图，禁止修改字段: ", 
 local BASE_DISTANCE_M = (Config.SKILLS.InkBomb.CAST_DISTANCE_M + Config.SNAKE.BASE_DIAMETER_M * 2)
   / math.cos(PITCH_DEG * math.pi / 180)
 local SIZE_DISTANCE_GAIN, DISTANCE_SMOOTHING_RATE_PER_S, SNAP_EPSILON_M = 0.25, 6, 1e-4
+local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
+local RING_CAPACITY = 8
+local SNAP_INTERVAL_TICKS = Protocol.SNAPSHOT.INTERVAL_TICKS
+-- 首包无 _prev 最多外推 3 拍（100 ms）消除出生定帧；轻微晚到最多外推 1.5 拍（50 ms）平滑抖动。
+local FIRST_PACKET_EXTRAP_MAX_TICKS = SNAP_INTERVAL_TICKS
+local LATE_EXTRAP_MAX_TICKS = 1.5
+local EXTRAP_MOVE_EPS_SQ = 1e-8
+local JITTER_MAX_TICKS, MAX_BUFFER_DELAY_TICKS = 3.0, 5.0
+local CLOCK_RATE_MIN, CLOCK_RATE_MAX, CLOCK_CATCHUP_GAIN = 0.92, 1.08, 0.15
 
 local UPGRADE_KEYS = {}
 for _, key in pairs(Protocol.UPGRADES) do UPGRADE_KEYS[#UPGRADE_KEYS + 1] = key end
 table.sort(UPGRADE_KEYS)
 
 local LP_FIELDS = {
-  "entity_id", "account_id", "gold_beans", "paradise_coins", "lifetime_revive_count", "session_revive_count",
+  "entity_id", "account_id", "gold_beans", "paradise_coins",
+  "lifetime_revive_count", "session_revive_count", "last_input_seq",
 }
 local SHOP_ITEM_FIELDS = { "level", "max_level", "price_gold_beans", "at_max_level", "unavailable" }
 local REVIVE_FIELDS = { "death_x_m", "death_y_m", "remaining_ticks", "total_ticks" }
@@ -80,10 +91,14 @@ local function sync_local_player(record, source)
   backing.revive = revive ~= nil and record.revive or nil
 end
 
-local function sync_out_list(out_list, view_backing, items, prev_by_id, prev_count, alpha, is_snake)
-  local count = #items
+local function sync_out_list(
+  out_list, view_backing, current_items, from_by_id, to_by_id, prev_count, alpha, extrap_ticks,
+  is_snake, predictor, local_eid, span_ticks
+)
+  local count = #current_items
+  local use_pred = is_snake and predictor ~= nil and predictor:is_active() and local_eid ~= nil
   for i = 1, count do
-    local to, out = items[i], out_list[i]
+    local latest, out = current_items[i], out_list[i]
     if out == nil then
       if is_snake then
         local attr_b, buff_b, seg_v = {}, {}, {}
@@ -99,48 +114,108 @@ local function sync_out_list(out_list, view_backing, items, prev_by_id, prev_cou
       out_list[i] = out
     end
     local target = out.backing
-    local from = prev_by_id ~= nil and prev_by_id[to.entity_id] or nil
-    local interp = from ~= nil and alpha < 1
-    if interp then
-      target.x_m, target.y_m = from.x_m + (to.x_m - from.x_m) * alpha, from.y_m + (to.y_m - from.y_m) * alpha
+    local eid = latest.entity_id
+    if use_pred and eid == local_eid and predictor:entity_id() == local_eid then
+      copy_or_clear(target, latest, SNAKE_FIELDS)
+      copy_or_clear(out.attr_backing, latest.attributes, ATTR_FIELDS)
+      copy_or_clear(out.buff_backing, latest.buffs, BUFF_FIELDS)
+      out.segment_count = predictor:write_into_snake(
+        target, out.seg_backings, out.seg_view_cache, out.seg_views, out.segment_count, ro
+      )
+      view_backing[i] = out.view
     else
-      target.x_m, target.y_m = to.x_m, to.y_m
-    end
-    if is_snake then
-      copy_or_clear(target, to, SNAKE_FIELDS)
-      copy_or_clear(out.attr_backing, to.attributes, ATTR_FIELDS)
-      copy_or_clear(out.buff_backing, to.buffs, BUFF_FIELDS)
+      -- 离散状态（存活、积分、属性、Buff、技能）始终取自最新快照；连续空间位姿走 Jitter Buffer 插值区间。
+      local to = (to_by_id ~= nil and to_by_id[eid]) or latest
+      local from = from_by_id ~= nil and from_by_id[eid] or nil
+      local interp = from ~= nil and alpha < 1
+      ---@type number
+      local extrap_dist_m = 0.0
+      local extrap_heading = nil
       if interp then
-        local d_rad = (to.heading_rad - from.heading_rad + math.pi) % TWO_PI - math.pi
-        target.heading_rad = (from.heading_rad + d_rad * alpha + math.pi) % TWO_PI - math.pi
-      else
-        target.heading_rad = to.heading_rad
-      end
-      local from_segs = interp and from.segments or nil
-      local segs, seg_b, seg_cache, seg_v = to.segments, out.seg_backings, out.seg_view_cache, out.seg_views
-      local seg_count = #segs
-      for j = 1, seg_count do
-        local sb = seg_b[j]
-        if sb == nil then
-          sb = { x_m = 0, y_m = 0 }
-          seg_b[j], seg_cache[j] = sb, ro(sb)
+        target.x_m, target.y_m = from.x_m + (to.x_m - from.x_m) * alpha, from.y_m + (to.y_m - from.y_m) * alpha
+      elseif is_snake and extrap_ticks > 0 and latest.leaving ~= true and to == latest then
+        local can_extrap = from == nil
+        if not can_extrap then
+          local mvx, mvy = to.x_m - from.x_m, to.y_m - from.y_m
+          can_extrap = (mvx * mvx + mvy * mvy) > EXTRAP_MOVE_EPS_SQ
         end
-        seg_v[j] = seg_cache[j]
-        local seg = segs[j]
-        ---@type any
-        local pseg = from_segs ~= nil and from_segs[j] or nil
-        if pseg ~= nil then
-          sb.x_m, sb.y_m = pseg.x_m + (seg.x_m - pseg.x_m) * alpha, pseg.y_m + (seg.y_m - pseg.y_m) * alpha
+        if can_extrap then
+          local attrs, buffs = latest.attributes, latest.buffs
+          local speed_mps = Formulas.effectiveSpeedMps(
+            attrs ~= nil and attrs.speed_tier or 0, 0,
+            buffs ~= nil and (buffs.speed_boots_ticks or 0) > 0,
+            buffs ~= nil and buffs.mud_slowed == true,
+            buffs ~= nil and (buffs.golden_bell_ticks or 0) > 0
+          )
+          local radius_m = Formulas.effectiveDiameterM(
+            attrs ~= nil and attrs.size_tier or 0, 0,
+            buffs ~= nil and (buffs.giantize_ticks or 0) > 0
+          ) * 0.5
+          extrap_dist_m = speed_mps * (extrap_ticks / TICK_RATE)
+          local heading = to.heading_rad or 0
+          if from ~= nil and span_ticks ~= nil and span_ticks > 0 then
+            local d_rad = (heading - (from.heading_rad or heading) + math.pi) % TWO_PI - math.pi
+            local ang_vel = clamp(d_rad / span_ticks, -Kernel.MovementStep.MAX_TURN_RAD_PER_TICK, Kernel.MovementStep.MAX_TURN_RAD_PER_TICK)
+            extrap_heading = (heading + ang_vel * extrap_ticks + math.pi) % TWO_PI - math.pi
+          end
+          local lim_x, lim_y = HALF_WIDTH_M - radius_m, HALF_HEIGHT_M - radius_m
+          target.x_m = clamp(to.x_m + math.cos(heading) * extrap_dist_m, -lim_x, lim_x)
+          target.y_m = clamp(to.y_m + math.sin(heading) * extrap_dist_m, -lim_y, lim_y)
         else
-          sb.x_m, sb.y_m = seg.x_m, seg.y_m
+          target.x_m, target.y_m = to.x_m, to.y_m
         end
+      else
+        target.x_m, target.y_m = to.x_m, to.y_m
       end
-      for j = seg_count + 1, out.segment_count do seg_v[j] = nil end
-      out.segment_count = seg_count
-    else
-      copy_or_clear(target, to, PICKUP_FIELDS)
+      if is_snake then
+        copy_or_clear(target, latest, SNAKE_FIELDS)
+        copy_or_clear(out.attr_backing, latest.attributes, ATTR_FIELDS)
+        copy_or_clear(out.buff_backing, latest.buffs, BUFF_FIELDS)
+        if interp then
+          local d_rad = (to.heading_rad - from.heading_rad + math.pi) % TWO_PI - math.pi
+          target.heading_rad = (from.heading_rad + d_rad * alpha + math.pi) % TWO_PI - math.pi
+        elseif extrap_heading ~= nil then
+          target.heading_rad = extrap_heading
+        else
+          target.heading_rad = to.heading_rad
+        end
+        local from_segs = interp and from.segments or nil
+        local segs, seg_b, seg_cache, seg_v = to.segments, out.seg_backings, out.seg_view_cache, out.seg_views
+        local seg_count = #segs
+        local lead_x, lead_y = to.x_m, to.y_m
+        for j = 1, seg_count do
+          local sb = seg_b[j]
+          if sb == nil then
+            sb = { x_m = 0, y_m = 0 }
+            seg_b[j], seg_cache[j] = sb, ro(sb)
+          end
+          seg_v[j] = seg_cache[j]
+          local seg = segs[j]
+          ---@type any
+          local pseg = from_segs ~= nil and from_segs[j] or nil
+          if pseg ~= nil then
+            sb.x_m, sb.y_m = pseg.x_m + (seg.x_m - pseg.x_m) * alpha, pseg.y_m + (seg.y_m - pseg.y_m) * alpha
+          elseif extrap_dist_m > 0 then
+            local dx, dy = lead_x - seg.x_m, lead_y - seg.y_m
+            local dist = math.sqrt(dx * dx + dy * dy)
+            if dist > 1e-6 then
+              local ratio = extrap_dist_m < dist and (extrap_dist_m / dist) or 1
+              sb.x_m, sb.y_m = seg.x_m + dx * ratio, seg.y_m + dy * ratio
+            else
+              sb.x_m, sb.y_m = seg.x_m, seg.y_m
+            end
+          else
+            sb.x_m, sb.y_m = seg.x_m, seg.y_m
+          end
+          lead_x, lead_y = seg.x_m, seg.y_m
+        end
+        for j = seg_count + 1, out.segment_count do seg_v[j] = nil end
+        out.segment_count = seg_count
+      else
+        copy_or_clear(target, latest, PICKUP_FIELDS)
+      end
+      view_backing[i] = out.view
     end
-    view_backing[i] = out.view
   end
   for i = count + 1, prev_count do view_backing[i] = nil end
   return count
@@ -163,45 +238,124 @@ local function update_local_entity_id(self)
   self._local_entity_id = local_entity_id
 end
 
----@alias P1 { _cam_backing: table, _ever_followed: boolean, _latest_seq: integer?, _latest_tick: integer? }
+local function ring_slot(self, offset)
+  return self._ring[((self._ring_head - 1 + offset) % RING_CAPACITY) + 1]
+end
+
+local function find_bracket(self, render_tick)
+  local count = self._ring_count
+  if count == 0 then return nil, nil end
+  if count == 1 then return nil, ring_slot(self, 0) end
+  local newest = ring_slot(self, count - 1)
+  if render_tick >= newest.tick then
+    return ring_slot(self, count - 2), newest
+  end
+  local oldest = ring_slot(self, 0)
+  if render_tick <= oldest.tick then
+    return oldest, ring_slot(self, 1)
+  end
+  for i = count - 1, 1, -1 do
+    local prev_s, next_s = ring_slot(self, i - 1), ring_slot(self, i)
+    if render_tick >= prev_s.tick then return prev_s, next_s end
+  end
+  return oldest, ring_slot(self, 1)
+end
+
+local function find_snake_by_eid(snakes, eid)
+  if snakes == nil or eid == nil then return nil end
+  for i = 1, #snakes do
+    if snakes[i].entity_id == eid then return snakes[i] end
+  end
+  return nil
+end
+
+---@alias P1 { _cam_backing: table, _steer_backing: table, _ever_followed: boolean, _latest_seq: integer?, _latest_tick: integer? }
 ---@alias P2 { _local_account_id: string?, _local_entity_id: integer?, _local_player: table, _render_tick: number? }
----@alias P3 { _local_player_present: boolean, _prev: table?, _curr: table?, _slot_a: table, _slot_b: table }
+---@alias P3 { _local_player_present: boolean, _prev: table?, _curr: table?, _ring: table[], _ring_head: integer, _ring_count: integer }
 ---@alias P4 { _view_backing: table, _view: table, _snakes_backing: table, _pickups_backing: table }
----@alias P5 { _out_snakes: table[], _out_pickups: table[], _out_snake_count: integer, _out_pickup_count: integer }
----@class ClientArenaProjection: P1, P2, P3, P4, P5
+---@alias P5 { _out_snakes: table[], _out_pickups: table[], _out_snake_count: integer, _out_pickup_count: integer, _extrap_ticks: number }
+---@alias P6 { _predictor: ClientLocalPredictor, _since_last_snap_s: number, _jitter_ticks: number, _target_delay_ticks: number, _has_timed_snap: boolean }
+---@class ClientArenaProjection: P1, P2, P3, P4, P5, P6
 local Projection = {}
 Projection.__index = Projection
 Projection.ERRORS = { STALE_SNAPSHOT = "stale_snapshot" }
 
 function Projection:_sample(delta_seconds)
   local current, view, render_tick, alpha = self._curr, self._view_backing, self._render_tick, 1
+  local extrap_ticks = self._extrap_ticks or 0
+  local valid_dt = is_valid_dt(delta_seconds)
+  if valid_dt then
+    self._since_last_snap_s = self._since_last_snap_s + delta_seconds
+    self._predictor:advance(delta_seconds)
+  end
   if current == nil then
     render_tick, view.latest_tick, view.local_entity_id, view.local_player = nil, nil, nil, nil
+    self._extrap_ticks = 0.0
   else
     render_tick = render_tick or current.tick
-    if is_valid_dt(delta_seconds) and render_tick < current.tick then
-      render_tick = math.min(render_tick + delta_seconds * TICK_RATE, current.tick)
-      self._render_tick = render_tick
-    end
     local previous = self._prev
-    if previous ~= nil and current.tick > previous.tick then
-      alpha = clamp((render_tick - previous.tick) / (current.tick - previous.tick), 0, 1)
+    if valid_dt then
+      local dt_ticks = delta_seconds * TICK_RATE
+      if self._has_timed_snap and self._ring_count >= 2 then
+        -- 收到带时间间隔的连续快照后，无论有无抖动始终向 target_delay_ticks 做轻柔时钟调速，
+        -- 避免稳态锁死在半插值半外推极限环；离线不推进时间的单测则保留纯线性插值。
+        local desired_tick = current.tick - self._target_delay_ticks
+        local rate = clamp(1 + (desired_tick - render_tick) * CLOCK_CATCHUP_GAIN, CLOCK_RATE_MIN, CLOCK_RATE_MAX)
+        dt_ticks = dt_ticks * rate
+      end
+      if render_tick < current.tick then
+        local gap = current.tick - render_tick
+        if dt_ticks <= gap then
+          render_tick = render_tick + dt_ticks
+          extrap_ticks = 0.0
+        else
+          render_tick = current.tick
+          local max_ext = previous == nil and FIRST_PACKET_EXTRAP_MAX_TICKS or LATE_EXTRAP_MAX_TICKS
+          extrap_ticks = clamp(extrap_ticks + (dt_ticks - gap), 0.0, max_ext)
+        end
+        self._render_tick = render_tick
+      else
+        local max_ext = previous == nil and FIRST_PACKET_EXTRAP_MAX_TICKS or LATE_EXTRAP_MAX_TICKS
+        extrap_ticks = clamp(extrap_ticks + dt_ticks, 0.0, max_ext)
+      end
+      self._extrap_ticks = extrap_ticks
+    end
+    local from_slot, to_slot = find_bracket(self, render_tick)
+    if from_slot ~= nil and to_slot ~= nil and to_slot.tick > from_slot.tick then
+      alpha = clamp((render_tick - from_slot.tick) / (to_slot.tick - from_slot.tick), 0, 1)
     end
     view.latest_tick, view.local_entity_id = current.tick, self._local_entity_id
     view.local_player = self._local_player_present and self._local_player.view or nil
+    view.render_tick, view.alpha = render_tick, alpha
+    local active_to = to_slot or current
+    local active_extrap = (active_to == current) and extrap_ticks or 0
+    local span_ticks = (from_slot ~= nil and active_to ~= nil) and (active_to.tick - from_slot.tick) or 0
+    local snake_count = sync_out_list(
+      self._out_snakes, self._snakes_backing, current.snakes,
+      from_slot ~= nil and from_slot.snake_by_id or nil,
+      active_to ~= current and active_to.snake_by_id or nil,
+      self._out_snake_count, alpha, active_extrap, true,
+      self._predictor, self._local_entity_id, span_ticks
+    )
+    self._out_snake_count = snake_count
+    self._out_pickup_count = sync_out_list(
+      self._out_pickups, self._pickups_backing, current.pickups,
+      from_slot ~= nil and from_slot.pickup_by_id or nil,
+      active_to ~= current and active_to.pickup_by_id or nil,
+      self._out_pickup_count, alpha, 0, false,
+      nil, nil
+    )
   end
-  view.render_tick, view.alpha = render_tick, alpha
-
-  local previous = current ~= nil and self._prev or nil
-  local snake_count = sync_out_list(
-    self._out_snakes, self._snakes_backing, current ~= nil and current.snakes or EMPTY,
-    previous ~= nil and previous.snake_by_id or nil, self._out_snake_count, alpha, true
-  )
-  self._out_snake_count = snake_count
-  self._out_pickup_count = sync_out_list(
-    self._out_pickups, self._pickups_backing, current ~= nil and current.pickups or EMPTY,
-    previous ~= nil and previous.pickup_by_id or nil, self._out_pickup_count, alpha, false
-  )
+  if current == nil then
+    view.render_tick, view.alpha = render_tick, alpha
+    self._out_snake_count = sync_out_list(
+      self._out_snakes, self._snakes_backing, EMPTY, nil, nil, self._out_snake_count, alpha, 0, true, nil, nil
+    )
+    self._out_pickup_count = sync_out_list(
+      self._out_pickups, self._pickups_backing, EMPTY, nil, nil, self._out_pickup_count, alpha, 0, false, nil, nil
+    )
+  end
+  local snake_count = self._out_snake_count
   ---@type any
   local local_snake, local_entity_id, cam = nil, view.local_entity_id, self._cam_backing
   if local_entity_id ~= nil then
@@ -223,8 +377,15 @@ function Projection:_sample(delta_seconds)
       local_entity_id, local_snake.x_m, local_snake.y_m, size_scale, true
     cam.target_distance_m = target_dist
     if not self._ever_followed then self._ever_followed, cam.distance_m = true, target_dist end
+    local steer = self._steer_backing
+    local has_in, desired_h, delta_h = self._predictor:steer_feedback()
+    steer.has_input = has_in
+    steer.desired_heading_rad = has_in and desired_h or local_snake.heading_rad
+    steer.turn_lead_rad = has_in and clamp(delta_h, -0.35, 0.35) or 0
   else
     cam.has_target, cam.entity_id = false, nil
+    local steer = self._steer_backing
+    steer.has_input, steer.desired_heading_rad, steer.turn_lead_rad = false, 0, 0
   end
   if is_valid_dt(delta_seconds) then
     local target, cur = cam.target_distance_m, cam.distance_m
@@ -249,17 +410,25 @@ function Projection.new(options)
     pitch_deg = PITCH_DEG, x_m = 0, y_m = 0, distance_m = BASE_DISTANCE_M,
     target_distance_m = BASE_DISTANCE_M, size_scale = 1, has_target = false, entity_id = nil,
   }
-  local view_b = { alpha = 1, snakes = ro(snakes_b), pickups = ro(pickups_b), camera = ro(cam_b) }
+  local steer_b = { has_input = false, desired_heading_rad = 0, turn_lead_rad = 0 }
+  local view_b = {
+    alpha = 1, snakes = ro(snakes_b), pickups = ro(pickups_b), camera = ro(cam_b), local_steer = ro(steer_b),
+  }
+  local ring = {}
+  for i = 1, RING_CAPACITY do
+    ring[i] = { tick = 0, seq = 0, snakes = EMPTY, pickups = EMPTY, snake_by_id = {}, pickup_by_id = {} }
+  end
   local self = setmetatable({
-    _cam_backing = cam_b, _ever_followed = false, _local_account_id = options.local_account_id,
+    _cam_backing = cam_b, _steer_backing = steer_b, _ever_followed = false, _local_account_id = options.local_account_id,
     _local_player_present = false, _out_snakes = {}, _out_pickups = {}, _out_snake_count = 0, _out_pickup_count = 0,
+    _extrap_ticks = 0.0, _ring = ring, _ring_head = 1, _ring_count = 0,
+    _predictor = LocalPredictor.new(), _since_last_snap_s = 0.0, _jitter_ticks = 0.0,
+    _target_delay_ticks = SNAP_INTERVAL_TICKS + 0.0, _has_timed_snap = false,
     _local_player = {
       backing = lp_b, view = ro(lp_b), upgrades_backing = upg_b, shop_item_backings = shop_items,
       shop = ro(shop_b), revive_backing = rev_b, revive = ro(rev_b),
       modes_backing = modes_b, modes = ro(modes_b), mode_count = 0,
     },
-    _slot_a = { tick = 0, seq = 0, snakes = EMPTY, pickups = EMPTY, snake_by_id = {}, pickup_by_id = {} },
-    _slot_b = { tick = 0, seq = 0, snakes = EMPTY, pickups = EMPTY, snake_by_id = {}, pickup_by_id = {} },
     _view_backing = view_b, _view = ro(view_b), _snakes_backing = snakes_b, _pickups_backing = pickups_b,
   }, Projection)
   self:_sample(0)
@@ -286,21 +455,71 @@ function Projection:receive_normalized_message(msg)
     return false, Projection.ERRORS.STALE_SNAPSHOT
   end
   local current = self._curr
-  local target = current == self._slot_a and self._slot_b or self._slot_a
+  local slot_idx
+  if self._ring_count < RING_CAPACITY then
+    slot_idx = ((self._ring_head - 1 + self._ring_count) % RING_CAPACITY) + 1
+    self._ring_count = self._ring_count + 1
+  else
+    slot_idx = self._ring_head
+    self._ring_head = self._ring_head < RING_CAPACITY and (self._ring_head + 1) or 1
+  end
+  local target = assert(self._ring[slot_idx])
   target.tick, target.seq, target.snakes, target.pickups = msg.tick, msg.seq, msg.snakes, msg.pickups
   index_by_id(msg.snakes, target.snake_by_id)
   index_by_id(msg.pickups, target.pickup_by_id)
   if current == nil then
-    self._curr, self._render_tick = target, msg.tick
+    self._curr, self._render_tick, self._extrap_ticks = target, msg.tick, 0.0
+    self._since_last_snap_s, self._jitter_ticks = 0.0, 0.0
   else
-    self._prev, self._curr, self._render_tick = current, target, clamp(self._render_tick, current.tick, target.tick)
+    local tick_delta = msg.tick - current.tick
+    if self._since_last_snap_s > 0 and tick_delta > 0 then
+      self._has_timed_snap = true
+      local arrival_err = math.abs(self._since_last_snap_s * TICK_RATE - tick_delta)
+      local clamped_err = math.min(arrival_err, JITTER_MAX_TICKS)
+      self._jitter_ticks = self._jitter_ticks * 0.8 + clamped_err * 0.2
+      local base_delay = math.min(math.max(SNAP_INTERVAL_TICKS, tick_delta), MAX_BUFFER_DELAY_TICKS)
+      self._target_delay_ticks = clamp(base_delay + self._jitter_ticks * 1.25, base_delay, MAX_BUFFER_DELAY_TICKS)
+    end
+    self._since_last_snap_s = 0.0
+    local oldest = assert(ring_slot(self, 0))
+    -- 仅首包 Dead Reckoning 接续第二包时保留已外推位点避免倒退，稳态下由时钟调速维护完整插值区间。
+    local next_rt = self._prev == nil and (self._render_tick + (self._extrap_ticks or 0.0)) or self._render_tick
+    local min_rt = self._jitter_ticks > 0.05 and oldest.tick or current.tick
+    self._prev, self._curr, self._render_tick, self._extrap_ticks =
+      current, target, clamp(next_rt, min_rt, target.tick), 0.0
   end
   local has_local = msg.local_player ~= nil
   if has_local or self._local_player_present then sync_local_player(self._local_player, msg.local_player) end
   self._local_player_present, self._latest_seq, self._latest_tick = has_local, msg.seq, msg.tick
   update_local_entity_id(self)
+  local auth_local = find_snake_by_eid(msg.snakes, self._local_entity_id)
+  local ack_seq = has_local and msg.local_player.last_input_seq or nil
+  self._predictor:reconcile(msg.tick, auth_local, ack_seq)
   self:_sample(0)
   return true, nil, msg
+end
+
+---@param dx number
+---@param dy number
+function Projection:set_local_desired_direction(dx, dy)
+  self._predictor:set_desired_direction(dx, dy)
+  if self._predictor:is_active() then self:_sample(0) end
+end
+
+---@param seq integer
+---@param dx number
+---@param dy number
+function Projection:record_local_input(seq, dx, dy)
+  self._predictor:record_input(seq, dx, dy)
+  if self._predictor:is_active() then self:_sample(0) end
+end
+
+---@return table
+function Projection:prediction_stats()
+  local ps = self._predictor:stats()
+  ps.remote_jitter_ticks = self._jitter_ticks
+  ps.remote_buffer_delay_ms = (self._target_delay_ticks / TICK_RATE) * 1000
+  return ps
 end
 
 ---@param delta_seconds number

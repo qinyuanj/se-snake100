@@ -232,12 +232,13 @@ describe("client 拾取物校准、姿态矩阵合成与 60Hz 悬空自转", fun
       assert.are.equal(0, u_food5.secondary_slot_writes)
       assert.are.equal(0, u_mine.secondary_slot_writes)
 
-      -- 已部署 AutoTurret 与蛇头顶 HeldSkill 不受任何旋转/缩放副作用影响。
+      -- 已部署 AutoTurret 与蛇头顶 HeldSkill 不受旋转、上下浮动与缩放副作用影响（HeldSkill 仅随首包外推的蛇头水平前移）。
       assert.are.equal(0, u_turret.pivot_to_calls)
       assert.are.equal(0, u_held.pivot_to_calls)
       assert.are.same(turret_pos0, { u_turret.Position.x, u_turret.Position.y, u_turret.Position.z })
       assert.are.same(turret_sc0, { u_turret.Scale.x, u_turret.Scale.y, u_turret.Scale.z })
-      assert.are.same(held_pos0, { u_held.Position.x, u_held.Position.y, u_held.Position.z })
+      assert.is_near(held_pos0[2], u_held.Position.y, 1e-9)
+      assert.is_near(held_pos0[3], u_held.Position.z, 1e-9)
       assert.are.same(held_sc0, { u_held.Scale.x, u_held.Scale.y, u_held.Scale.z })
     end)
     BS.dispose()

@@ -334,8 +334,9 @@ describe("client 视觉反馈配置、外观映射与生命周期", function()
     assert.is_true(shield.update_count > su and shield.read_only_update_count > sro)
     snap1(3, 63, { snakes = { make_snake(7, 6, 5, 8, 0, 0, { segments = {} }) } })
     av1:advance(Protocol.SNAPSHOT.INTERVAL_TICKS / Kernel.Config.TICK_RATE)
+    -- prev=61 到 curr=63 间隔 2 拍，推进 3 拍超出 1 拍触发受限晚到外推（10 m/s * 1/30 s）。
     assert.is_true(f1.active_count == 1 and shield.destroyed and not head.destroyed and head.active
-      and head.descriptor.x_m == 6 and head.read_only_update_count > 0)
+      and math.abs(head.descriptor.x_m - (6 + 10 / 30)) < 1e-6 and head.read_only_update_count > 0)
 
     local _, f2, snap2 = new_vf()
     local mine_p = mine(10, 12)
@@ -398,12 +399,6 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     return nil
   end
 
-  local function find_head(world, x)
-    return assert(find_u(world, function(u)
-      return u.mesh_id == CFG.MODELS.SnakeHead and u.Position.x == x and u.rendered_alpha == 1
-    end))
-  end
-
   local function step(n, dt)
     for _ = 1, n or 1 do fake.run_service.FrameUpdate:Fire(dt or (1 / 60)) end
   end
@@ -431,10 +426,14 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     assert.is_true(#world.created == 2 and world.created[2].Position.x == 20 and world.created[2].Position.y == 0.9
       and world.created[2].Position.z == 0)
     fire_snap(3, 12)
-    assert.is_true(#world.created == 3 and world.created[1].destroyed and world.created[2].destroyed
-      and world.created[3].mesh_id == "official://mesh/90003")
+    -- 运行期过期 RenderUnit 回收入对象池隐藏（不立即 Destroy），待 dispose 统一释放。
+    assert.is_true(#world.created == 3 and world.created[1].ModelVisible == false
+      and world.created[2].ModelVisible == false and world.created[3].mesh_id == "official://mesh/90003")
     fire_snap(4, 18)
-    assert.is_true(world.created[3].destroyed and world.destroy_count == 3)
+    assert.is_true(world.created[3].ModelVisible == false)
+    assert.is_true(BS.dispose())
+    assert.is_true(world.created[1].destroyed and world.created[2].destroyed
+      and world.created[3].destroyed and world.destroy_count == 3)
     local pw = _G.World
     _G.World = nil
     local unavail, err = BS.create_visual_factory()
@@ -641,13 +640,20 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     local settle = math.ceil(Protocol.SNAPSHOT.INTERVAL_TICKS * 2 * (60 / Kernel.Config.TICK_RATE))
     fire_snap(1, 60, { snakes = { snake }, placed = { mine_p } })
     step(1)
+    -- 首包推进 1 帧（1/60 s）受限外推 10/60 m。
+    local head_x1 = 4 + 10 / 60
     local focus = assert(world.camera.Focus)
-    assert.is_true(world.camera.CFrame ~= nil and #world.created == 3 and world.destroy_count == 0)
-    fields(focus, { x = near(4), z = near(5) })
+    -- 蛇头 + 本地蛇头朝向指示标 + 金钟罩 + 伪装地雷共 4 个 RenderUnit。
+    assert.is_true(world.camera.CFrame ~= nil and #world.created == 4 and world.destroy_count == 0)
+    fields(focus, { x = near(head_x1, 1e-6), z = near(5) })
     for _, u in ipairs(world.created) do assert.is_false(u.destroyed) end
-    local head_u, mine_u = find_head(world, 4), assert(find_u(world, 10, 12))
+    local head_u = assert(find_u(world, function(u)
+      return u.mesh_id == CFG.MODELS.SnakeHead and math.abs(u.Position.x - head_x1) < 1e-6 and u.rendered_alpha == 1
+    end))
+    local mine_u = assert(find_u(world, 10, 12))
+    -- 金钟罩护盾随 60Hz 投影蛇头同步外推，不再滞留在旧快照坐标 x=4。
     local shield_u = assert(find_u(world, function(u)
-      return u.Position.x == 4 and u.Position.z == 5 and u.rendered_alpha < 1
+      return math.abs(u.Position.x - head_x1) < 1e-6 and u.Position.z == 5 and u.rendered_alpha < 1
     end))
     check_u(head_u, { rendered_color1 = { r = 67, g = 97, b = 238 } }, nil, { 1, 1, 1, 1e-6 }, { 0.5, 1e-6 })
     fields(shield_u, { rendered_color1 = { r = 255, g = 205, b = 76 }, rendered_alpha = near(0.2, 1e-6) })
@@ -655,13 +661,16 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     snake.x_m, snake.y_m, snake.buffs.golden_bell_ticks = 6, 5, 0
     fire_snap(2, 63, { snakes = { snake }, placed = { mine_p } })
     step(settle)
-    fields(shield_u, { destroyed = true, destroy_calls = 1 })
+    -- 12 帧推进超出 3 拍区间，触及 1.5 拍轻微晚到外推上限（6 + 10 * 1.5 / 30 = 6.5）；消失的护盾入池隐藏。
+    assert.is_false(shield_u.ModelVisible)
     assert.is_true(not head_u.destroyed and not mine_u.destroyed and world.camera.Focus == focus
-      and math.abs(head_u.Position.x - 6) < 1e-9)
-    fields(focus, { x = near(6), z = near(5) })
+      and math.abs(head_u.Position.x - 6.5) < 1e-6)
+    fields(focus, { x = near(6.5, 1e-6), z = near(5) })
     fire_snap(3, 66, { snakes = {}, placed = { mine_p } })
-    fields(head_u, { destroyed = true, destroy_calls = 1 })
-    assert.is_true(not mine_u.destroyed and world.destroy_count == 2)
+    assert.is_false(head_u.ModelVisible)
+    assert.is_true(not mine_u.destroyed and mine_u.ModelVisible == true)
+    assert.is_true(BS.dispose())
+    assert.are.equal(4, world.destroy_count)
 
     local wi = mount_world({ local_account_id = "acc-1", auto_mount = true }, false)
     local tok1 = Kernel.AccountToken.encode("acc-1")
@@ -677,23 +686,28 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     local wd, sd = mount_world({ local_account_id = "acc-7", auto_mount = true }, false), s7(300, 90)
     fire_snap(1, 60, { snakes = { sd }, pickups = { pickup(11, PK.FOOD1, 2, 3) }, placed = { mine_p } })
     step(1)
-    assert.is_true(wd.camera.CFrame ~= nil and #wd.created == 6 and wd.destroy_count == 0)
+    -- 蛇头 + 朝向指示标 + 1 节蛇身 + 拾取物 + 地雷 + 金钟罩 + 出生保护共 7 个 RenderUnit。
+    assert.is_true(wd.camera.CFrame ~= nil and #wd.created == 7 and wd.destroy_count == 0)
     for _ = 1, 2 do
       local disposed = BS.dispose()
-      assert.is_true(disposed and wd.destroy_count == 6)
+      assert.is_true(disposed and wd.destroy_count == 7)
       for _, u in ipairs(wd.created) do assert.is_true(u.destroyed and u.destroy_calls == 1) end
     end
     fire_snap(2, 63, { snakes = { sd } })
     fire_ev(3, { ev_of(64, 7, PSK.FIRE_RING, { x_m = 4, y_m = 5, radius_m = 5, duration_ticks = 9 }) })
-    assert.are.equal(6, #wd.created)
+    assert.are.equal(7, #wd.created)
 
     local ws, ss = mount_world({ local_account_id = "acc-7" }), s7(300, 90)
     fire_snap(1, 60, { snakes = { ss }, projectiles = { ink_proj(4, 5, 9, 5) } })
     step(1)
-    local v3_before, cf_before, hu = ws.vector3_calls, ws.cframe_lookalong_calls, find_head(ws, 4)
+    local x1 = 4 + 10 / 60
+    local v3_before, cf_before = ws.vector3_calls, ws.cframe_lookalong_calls
+    local hu = assert(find_u(ws, function(u)
+      return u.mesh_id == CFG.MODELS.SnakeHead and math.abs(u.Position.x - x1) < 1e-6 and u.rendered_alpha == 1
+    end))
     local pos_v, scale_v = hu.Position, hu.Scale
     assert.is_true(ws.camera.CFrame ~= nil and v3_before > 0 and cf_before == 1)
-    fields(pos_v, { x = near(4), y = near(0.5), z = near(5) })
+    fields(pos_v, { x = near(x1, 1e-6), y = near(0.5), z = near(5) })
     ss.x_m, ss.y_m = 6, 5
     fire_snap(2, 63, { snakes = { ss }, projectiles = { ink_proj(6, 5, 6, 5) } })
     assert.are.equal(v3_before, ws.vector3_calls)
@@ -701,6 +715,6 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     assert.is_true(ws.vector3_calls == v3_before and ws.cframe_lookalong_calls == cf_before + 10
       and hu.Position == pos_v and hu.Scale == scale_v)
     check_u(hu, nil, { 1 / 3, 1 / 3, 1 / 3 })
-    fields(hu.Position, { x = near(6), y = near(0.5), z = near(5) })
+    fields(hu.Position, { x = near(6.5, 1e-6), y = near(0.5), z = near(5) })
   end)
 end)

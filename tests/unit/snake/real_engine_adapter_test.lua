@@ -1432,8 +1432,9 @@ describe("真实引擎宿主接入与入口启动", function()
     end }
     go({ "hm" }, { "add", fake.local_player }, { "bi", ACC_AUTO }, { "s", 1, nil, nil, nil, nil, 12, -8 })
     ok_t(pcall(adv, 1 / 60, 61))
-    ok_t(has_near(12, -8))
-    assert_fields(assert(engine.camera.Focus), { x = H.near(12, 5), z = H.near(-8, 5) })
+    -- 首包推进 61 帧受限 Dead Reckoning 封顶 3 拍（1.0 m），蛇头停在 (13, -8) 不再发散。
+    ok_t(has_near(13, -8))
+    assert_fields(assert(engine.camera.Focus), { x = H.near(13, 5), z = H.near(-8, 5) })
 
     Host.dispose()
     local destroyed = 0

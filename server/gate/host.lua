@@ -53,6 +53,8 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field offline_players table<table, boolean>
 ---@field player_order string[]
 ---@field snapshot_players SnakePlayerEpoch[]
+---@field immediate_snapshot_players SnakePlayerEpoch[]
+---@field immediate_snapshot_seen table<string, boolean>
 ---@field leaderboards table<string, table>
 ---@field outbound table<string, table>
 ---@field control_queue function[]
@@ -595,8 +597,38 @@ local function step_once(s)
       if not ok and err ~= "not_mounted" and err ~= Protocol.ERRORS.CHANNEL_MISMATCH then return false, err end
     end
   end
-  if tick % Protocol.SNAPSHOT.INTERVAL_TICKS ~= 0 or not s.snapshot_encoder then return true end
-  local order, snap_remote = s.player_order, s.outbound[Protocol.CHANNELS.SNAPSHOT]
+  if not s.snapshot_encoder then return true end
+  local snap_remote = s.outbound[Protocol.CHANNELS.SNAPSHOT]
+  if tick % Protocol.SNAPSHOT.INTERVAL_TICKS ~= 0 then
+    -- 出生/复活首帧立即单播裁剪快照，消除非周期拍的 33–67 ms 首包等待。
+    if #events == 0 or not snap_remote then return true end
+    local ev_spawn, ev_revive = Protocol.EVENT_TYPES.SPAWN, Protocol.EVENT_TYPES.REVIVE
+    local targets, seen, tcount = s.immediate_snapshot_players, s.immediate_snapshot_seen, 0
+    for i = 1, #events do
+      local ev = events[i]
+      local et = ev.event_type
+      local aid = (et == ev_spawn or et == ev_revive) and ev.account_id or nil
+      if aid ~= nil and not seen[aid] then
+        local ep = s.players[aid]
+        if ep ~= nil and ep.is_current() then
+          seen[aid] = true
+          tcount = tcount + 1
+          targets[tcount] = ep
+        end
+      end
+    end
+    for i = 1, tcount do
+      local ep = targets[i]
+      targets[i], seen[ep.account_id] = nil, nil
+      if ep.is_current() then
+        local env, err = encode_snapshot(s, ep.account_id)
+        if not env then return false, err end
+        fire_remote(s, snap_remote, "FireClient", ep.player, env)
+      end
+    end
+    return true
+  end
+  local order = s.player_order
   if #order == 0 then
     if next(s.pending_joins) ~= nil then return true, nil end
     local env, err = encode_snapshot(s, nil)
@@ -913,7 +945,8 @@ function Host.mount()
   local s = {
     accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, leaderboard_time_s = 0,
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
-    snapshot_players = {}, leaderboards = {}, outbound = {}, control_queue = {}, deferred_tasks = {},
+    snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},
+    leaderboards = {}, outbound = {}, control_queue = {}, deferred_tasks = {},
     account_generations = {}, pending_joins = {}, initial_joins = {},
   }
   ---@cast s SnakeHostSession

@@ -6,7 +6,12 @@ local State = require("server.arena.state")
 local Config, Attributes, Revive = Kernel.Config, State.Attributes, State.Revive
 local READ_ONLY_ERROR_PREFIX = "快照为只读副本，禁止修改字段: "
 local CLIP_RADIUS_M = Protocol.SNAPSHOT.CLIP_RADIUS_M
+local CLIP_HYSTERESIS_M = Protocol.SNAPSHOT.CLIP_HYSTERESIS_M or 0
+local CLIP_EXIT_RADIUS_M = CLIP_RADIUS_M + CLIP_HYSTERESIS_M
 local CLIP_RADIUS_SQ = CLIP_RADIUS_M * CLIP_RADIUS_M
+local CLIP_EXIT_RADIUS_SQ = CLIP_EXIT_RADIUS_M * CLIP_EXIT_RADIUS_M
+-- 裁剪圆心瞬移超过该阈值（如出生/复活切点）时重置 AOI 迟滞表，避免旧视野残余实体跨区滞留。
+local AOI_RESET_JUMP_SQ = 20 * 20
 local DROP_POOL, SCALPEL_SLASH = Protocol.PICKUP_POOLS.DROP, Protocol.EFFECT_KINDS.SCALPEL_SLASH
 local PATH_MARGIN_M = Config.SNAKE.BASE_FOLLOW_SPACING_M
 local UPGRADE_KEYS = {
@@ -72,6 +77,7 @@ local function fill_local_player(target, state, account_id, session, encoder_opt
   target.paradise_coins = account and account.paradise_coins or 0
   target.lifetime_revive_count = account and account.lifetime_revive_count or 0
   target.session_revive_count = session.session_revive_count or 0
+  target.last_input_seq = session.last_input_seq
   local upgrades_row, shop_row = target.upgrades, target.shop
   for i = 1, #UPGRADE_KEYS do
     local key = UPGRADE_KEYS[i]
@@ -159,18 +165,53 @@ local function within_clip(x_m, y_m, cx, cy, range_sq)
   return dx * dx + dy * dy <= range_sq
 end
 
-local function snake_within_radius(snake, cx, cy)
+local function snake_within_radius(snake, cx, cy, radius_m, radius_sq)
   local dx, dy = snake.x_m - cx, snake.y_m - cy
   local distance_sq = dx * dx + dy * dy
-  if distance_sq <= CLIP_RADIUS_SQ then return true end
-  local reach_m = CLIP_RADIUS_M + snake.path_total_length_m + PATH_MARGIN_M
+  if distance_sq <= radius_sq then return true end
+  local reach_m = radius_m + snake.path_total_length_m + PATH_MARGIN_M
   if distance_sq > reach_m * reach_m then return false end
   local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
   if seg_x == nil or seg_y == nil then return false end
   for i = 1, snake.segment_count or 0 do
-    if within_clip(seg_x[i], seg_y[i], cx, cy, CLIP_RADIUS_SQ) then return true end
+    if within_clip(seg_x[i], seg_y[i], cx, cy, radius_sq) then return true end
   end
   return false
+end
+
+local function clear_map(t)
+  if t == nil then return end
+  for k in pairs(t) do t[k] = nil end
+end
+
+local function clear_session_aoi(session)
+  clear_map(session.aoi_snakes)
+  clear_map(session.aoi_pickups)
+  clear_map(session.aoi_placed)
+  clear_map(session.aoi_projectiles)
+  clear_map(session.aoi_effects)
+end
+
+-- 双缓冲乒乓 AOI 迟滞表：只保留当前可见实体 ID，避免单调递增 entity_id 在长局中无限膨胀哈希表。
+local function prepare_aoi_state(session, clip_enabled, cx, cy)
+  if session == nil or not clip_enabled or CLIP_HYSTERESIS_M <= 0 then
+    if session ~= nil and not clip_enabled and session.aoi_center_x ~= nil then
+      clear_session_aoi(session)
+      session.aoi_center_x, session.aoi_center_y = nil, nil
+    end
+    return false
+  end
+  local prev_x, prev_y = session.aoi_center_x, session.aoi_center_y
+  if prev_x == nil or prev_y == nil then
+    clear_session_aoi(session)
+  else
+    local dx, dy = cx - prev_x, cy - prev_y
+    if dx * dx + dy * dy > AOI_RESET_JUMP_SQ then
+      clear_session_aoi(session)
+    end
+  end
+  session.aoi_center_x, session.aoi_center_y = cx, cy
+  return true
 end
 
 local function resolve_local_and_clip(state, local_account_id)
@@ -198,7 +239,9 @@ local function resolve_local_and_clip(state, local_account_id)
 end
 
 -- 只传标量与静态行/方法引用，避免为每个实体或每次快照创建闭包、临时表。
-local function write_entities(source, include_extent, row, fill_fn, add_fn, encoder, clip_enabled, cx, cy)
+local function write_entities(
+  source, include_extent, row, fill_fn, add_fn, encoder, clip_enabled, cx, cy, aoi_prev, aoi_next
+)
   local slots = source.slots
   local list = slots or source
   local remaining = slots and source.capacity - source.free_top or #list
@@ -207,59 +250,99 @@ local function write_entities(source, include_extent, row, fill_fn, add_fn, enco
     local entity = list[i]
     if not slots or entity.in_use then
       remaining = remaining - 1
-      local range_sq = CLIP_RADIUS_SQ
+      local eid = entity.entity_id
+      local was_visible = aoi_prev ~= nil and aoi_prev[eid] == true
+      local base_r = was_visible and CLIP_EXIT_RADIUS_M or CLIP_RADIUS_M
+      ---@type number
+      local range_sq = was_visible and CLIP_EXIT_RADIUS_SQ or CLIP_RADIUS_SQ
       if include_extent then
-        local range_m = CLIP_RADIUS_M + (entity.radius_m or entity.length_m or 0)
+        local range_m = base_r + (entity.radius_m or entity.length_m or 0)
         range_sq = range_m * range_m
       end
-      if (not clip_enabled or within_clip(entity.x_m, entity.y_m, cx, cy, range_sq))
-        and not encoder:reuse_row(i, entity.entity_id)
-      then
-        fill_fn(row, entity)
-        add_fn(encoder, i)
+      if not clip_enabled or within_clip(entity.x_m, entity.y_m, cx, cy, range_sq) then
+        if aoi_next ~= nil then aoi_next[eid] = true end
+        if not encoder:reuse_row(i, eid) then
+          fill_fn(row, entity)
+          add_fn(encoder, i)
+        end
       end
     end
   end
+  if aoi_prev ~= nil then clear_map(aoi_prev) end
 end
 
 function Snapshot.write_wire(state, seq, local_account_id, encoder)
   local snapshot_identity = #state.session_order > 1 and state.snapshot_identity or nil
   encoder:begin(seq, state.snapshot_tick, snapshot_identity)
   local local_snake, clip_enabled, cx, cy = resolve_local_and_clip(state, local_account_id)
+  local session = local_account_id ~= nil and state.sessions[local_account_id] or nil
+  local use_aoi = prepare_aoi_state(session, clip_enabled, cx, cy)
+  local aoi_snakes_prev = use_aoi and session.aoi_snakes or nil
+  local aoi_snakes_next = use_aoi and session.aoi_snakes_next or nil
   local snakes, row = state.snakes, encoder.snake_row
   for i = 1, state.snake_capacity do
     local snake = snakes[i]
-    if snake ~= nil and snake.in_use
-      and (not clip_enabled or snake == local_snake or snake_within_radius(snake, cx, cy))
-      and not encoder:reuse_row(i, snake.entity_id)
-    then
-      local seg_count, segments = snake.segment_count or 0, row.segments
-      local pool = encoder.snake_segment_pool
-      for s = seg_count + 1, #segments do segments[s] = nil end
-      local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
-      for s = 1, seg_count do
-        local segment = pool[s]
-        if segment == nil then
-          segment = { x_m = 0, y_m = 0 }
-          pool[s] = segment
-        end
-        segment.x_m, segment.y_m = seg_x[s], seg_y[s]
-        segments[s] = segment
+    if snake ~= nil and snake.in_use then
+      local visible = not clip_enabled or snake == local_snake
+      if not visible then
+        local was_vis = aoi_snakes_prev ~= nil and aoi_snakes_prev[snake.entity_id] == true
+        visible = snake_within_radius(
+          snake, cx, cy,
+          was_vis and CLIP_EXIT_RADIUS_M or CLIP_RADIUS_M,
+          was_vis and CLIP_EXIT_RADIUS_SQ or CLIP_RADIUS_SQ
+        )
       end
-      fill_snake_fields(row, snake)
-      encoder:add_snake(i)
+      if visible then
+        if aoi_snakes_next ~= nil then aoi_snakes_next[snake.entity_id] = true end
+        if not encoder:reuse_row(i, snake.entity_id) then
+          local seg_count, segments = snake.segment_count or 0, row.segments
+          local pool = encoder.snake_segment_pool
+          for s = seg_count + 1, #segments do segments[s] = nil end
+          local seg_x, seg_y = snake.segment_x_m, snake.segment_y_m
+          for s = 1, seg_count do
+            local segment = pool[s]
+            if segment == nil then
+              segment = { x_m = 0, y_m = 0 }
+              pool[s] = segment
+            end
+            segment.x_m, segment.y_m = seg_x[s], seg_y[s]
+            segments[s] = segment
+          end
+          fill_snake_fields(row, snake)
+          encoder:add_snake(i)
+        end
+      end
     end
   end
+  if use_aoi and session ~= nil then
+    clear_map(aoi_snakes_prev)
+    session.aoi_snakes, session.aoi_snakes_next = aoi_snakes_next, aoi_snakes_prev
+  end
   encoder:end_snakes()
-  write_entities(state.pickups, false, encoder.pickup_row, fill_pickup_row, encoder.add_pickup, encoder, clip_enabled, cx, cy)
+  write_entities(
+    state.pickups, false, encoder.pickup_row, fill_pickup_row, encoder.add_pickup,
+    encoder, clip_enabled, cx, cy, use_aoi and session.aoi_pickups or nil, use_aoi and session.aoi_pickups_next or nil
+  )
+  if use_aoi and session ~= nil then session.aoi_pickups, session.aoi_pickups_next = session.aoi_pickups_next, session.aoi_pickups end
   encoder:end_pickups()
-  write_entities(state.placed, true, encoder.placed_row, fill_placed_fields, encoder.add_placed, encoder, clip_enabled, cx, cy)
+  write_entities(
+    state.placed, true, encoder.placed_row, fill_placed_fields, encoder.add_placed,
+    encoder, clip_enabled, cx, cy, use_aoi and session.aoi_placed or nil, use_aoi and session.aoi_placed_next or nil
+  )
+  if use_aoi and session ~= nil then session.aoi_placed, session.aoi_placed_next = session.aoi_placed_next, session.aoi_placed end
   encoder:end_placed()
-  write_entities(state.projectiles, true, encoder.projectile_row, fill_projectile_row, encoder.add_projectile, encoder, clip_enabled, cx, cy)
+  write_entities(
+    state.projectiles, true, encoder.projectile_row, fill_projectile_row, encoder.add_projectile,
+    encoder, clip_enabled, cx, cy, use_aoi and session.aoi_projectiles or nil, use_aoi and session.aoi_projectiles_next or nil
+  )
+  if use_aoi and session ~= nil then session.aoi_projectiles, session.aoi_projectiles_next = session.aoi_projectiles_next, session.aoi_projectiles end
   encoder:end_projectiles()
-  write_entities(state.effects, true, encoder.effect_row, fill_effect_row, encoder.add_effect, encoder, clip_enabled, cx, cy)
+  write_entities(
+    state.effects, true, encoder.effect_row, fill_effect_row, encoder.add_effect,
+    encoder, clip_enabled, cx, cy, use_aoi and session.aoi_effects or nil, use_aoi and session.aoi_effects_next or nil
+  )
+  if use_aoi and session ~= nil then session.aoi_effects, session.aoi_effects_next = session.aoi_effects_next, session.aoi_effects end
   encoder:end_effects()
-  local session = local_account_id ~= nil and state.sessions[local_account_id] or nil
   if session ~= nil and session.entity_id ~= nil then
     fill_local_player(encoder.local_player_row, state, local_account_id, session, encoder)
     encoder:add_local_player()

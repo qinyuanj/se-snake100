@@ -141,7 +141,7 @@ local VisualConfig = {
   FALLBACK_ICON = "official://image/11084",
   -- 逻辑外观到资源 ID 的可配置映射；缺项由 Appearance 回退到基础几何。
   MODELS = uri_map("official://mesh/", {
-    SnakeHead = "59274", SnakeSegment = "59274",
+    SnakeHead = "59274", SnakeSegment = "59274", HeadingIndicator = "59274",
     Food1 = "55702", Food3 = "58178", Food5 = "58149", Food10 = "58068",
     SpeedPickup = "59274", SizePickup = "59274", MagnetPickup = "59274",
     InkBomb = "400808", AutoTurret = "57287", Scalpel = "58038", GoldenBell = "50299",
@@ -166,6 +166,7 @@ local VisualConfig = {
   APPEARANCE = {
     SnakeHead = app("sphere", 1.0, nil, 1, true, "solid", nil, 0),
     SnakeSegment = app("sphere", 1.0, nil, 0.42, true, "jelly", nil, 0),
+    HeadingIndicator = app("sphere", 0.36, rgb(255, 250, 210), 0.95, true, "solid", nil, 0),
     Food1 = food_appearance(rgb(240, 96, 96)),
     Food3 = food_appearance(rgb(250, 170, 80)),
     Food5 = food_appearance(rgb(180, 130, 70), "solid"),
