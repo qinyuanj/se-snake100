@@ -40,7 +40,7 @@
 | `skill_caption` / `skill_name` / `skill_icon` / `skill_slot_bg` | EUITextLabel / EUIImage | `hud_skill_bg` | 头顶技能卡 |
 | `status_<id>_icon` / `status_<id>_name` / `status_<id>_time` | EUIImage / EUITextLabel | `hud_status_bg` | 六行增益减益 |
 | （蛋仔原生摇杆 / PC WASD） | CoreGuiType.Joystick + UserInputService | 宿主原生 | 移动由蛋仔原生摇杆（`CoreGuiType.Joystick` + `UserInputService.JoystickStart/Move/End`）与 PC 端 WASD（`UserInputService.InputBegan/InputEnded` + `IsKeyDown` 失焦纠偏）共同控制，共用相机基底映射与 HUD 门控，摇杆优先于键盘，无自定义 `joystick_move` EUI 节点 |
-| `btn_cast_skill` | EUIImage + 子 EUITextLabel | 无 | 右下技能键 |
+| （蛋仔原生技能动作按钮 / PC Space） | CoreGuiType.JumpButton + UserInputService | 宿主原生 | 技能释放由右下蛋仔原生动作按钮（`CoreGuiType.JumpButton` + `UserInputService.ClickEggyJump`）与 PC 端空格键（`UserInputService.InputBegan` + `Enums.KeyCode.Space`）共同控制，仅在 HUD 且持有头顶技能时启用显示；采用单更新帧防重与纯边沿触发，无自定义 `btn_cast_skill` EUI 节点 |
 | `btn_toggle_leaderboard` | EUIImage + 子 EUITextLabel | 无 | 右上榜单开关 |
 
 ### 榜单
@@ -94,7 +94,7 @@
 ## 3. 交互逻辑
 
 - **选色**：单击 `color_N_swatch` 或 `color_N_button` 即刻发送选色指令，无二次确认；服务端确认后面板隐藏，战斗 HUD 出现。
-- **HUD**：数值与状态行随快照刷新；持有头顶技能时右上技能卡显示技能名与图标，无技能时整卡隐藏、右下技能键置灰。
+- **HUD**：数值与状态行随快照刷新；持有头顶技能且处于战斗 HUD 时，右上技能卡（`hud_skill_bg`）显示技能名与图标，右下蛋仔原生动作按钮（`CoreGuiType.JumpButton`）启用显示，支持触控点击 `ClickEggyJump` 或 PC 端按 `Space` 释放（同帧防重、纯边沿触发、不做本地乐观消费）；无技能时右上技能卡整卡隐藏且 `JumpButton` 禁用隐藏；进入选色、复活、榜单、GM 抽屉或销毁时 `JumpButton` 一律禁用。SE 实机（`editor-cli 0.23.4 / sdk 10.0.404`）已核验 `CoreGuiType.JumpButton = 2`、`KeyCode.Space = 32`、`UserInputService.ClickEggyJump` 信号存在、`JumpButton` 在选色/无技能/持技能/榜单/GM/释放/阵亡间的实时显隐切换，以及 `hud_playtest`（52 项）与 `core_live_playtest`（94 项含 10 技能经 `Bootstrap.input():cast_skill` 全闭环）零错误通过；因自动化后台会话无法向游戏视口注入真实物理键盘按键，PC 物理按 `Space` 是否同时连带触发 `ClickEggyJump` 尚待人工聚焦视口实测（客户端已启用单更新帧防重兜底）。
 - **榜单**：`btn_toggle_leaderboard` 点击切换榜单模态；榜单展开时收起 GM 抽屉并隐藏 GM 入口。4 个榜签互斥切换：同一时刻只显示一个人屠/复活子卡或一张平台展示卡；满 10 条数据时按模态安全高度计算可见行数（横屏目标画幅 10 行全显），所有行与子卡不得越出底板安全区。
 - **榜单满数据自测**：`leaderboard_playtest` 在真实 4 Tab 联动断言后关闭自动榜单，用公开 `Bootstrap.create_leaderboard_panel` 创建手动实例并注入两榜各 10 条合法榜单消息；脚本通过按节点稳定 `UnitId` 对 `GetRootNode():GetDescendants()` 做的创建前后差集收集本实例节点，避免与自动实例同名节点混淆，脚本结束后随下一轮试玩重启回收。
 - **复活**：玩家阵亡后 `revive_root` 全屏展示倒计时自动复活区（顶部）、复活商城、乐园币与保级两张付费复活卡及底部反馈，不展示免费复活卡与合并惩罚卡。倒计时归零后服务端自动触发免费复活并关闭面板；商城按钮动态文案在子标签 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），`_status` 为静态效果说明；方式卡效果说明在 `_effect`，可用时 `_status.Text=""`，提交后显示「待确认」，服务端禁止时显示「不可用」。七处价格图标原图均为 156×156，白色原色渲染，按 1:1 缩放，与右侧纯数字金额垂直居中，检查横竖屏下完整可读、无重叠、无越界。自测脚本先经真实 GM 击杀验证服务端正倒计时严格递减、两张付费卡实时状态与全屏底板和内部卡片安全区，再用公开 `Bootstrap.create_revive_panel` 手动实例先验默认 Z 层顺序，再临时 `+1000` 局部 Z 避免与底层自动复活面板叠绘，验证保级复活待确认时两张卡都禁用、失败后恢复，再覆盖商城「已满级 / 不可用 / 待确认 / 购买」组合态并截图；可用/禁用态同时核对 `TouchEnabled` 与按钮颜色（`BTN_GOLD`/`BTN_BLUE` vs `BTN_DISABLED`）。

@@ -61,9 +61,16 @@ function Helpers.color_near(c, exp, tol)
   if c == nil or exp == nil or type(c.r) ~= "number" or type(c.g) ~= "number" or type(c.b) ~= "number" then
     return false
   end
+  local er, eg, eb = exp.r or exp[1], exp.g or exp[2], exp.b or exp[3]
+  if type(er) ~= "number" or type(eg) ~= "number" or type(eb) ~= "number" then return false end
+  local cr, cg, cb = c.r, c.g, c.b
+  -- SE SDK 10.0.404 中 RenderUnit.ModelColor1 返回归一化 [0,1] Color3，而 EUI Color 返回 [0,255]。
+  if cr >= 0 and cr <= 1 and cg >= 0 and cg <= 1 and cb >= 0 and cb <= 1
+    and (er > 1 or eg > 1 or eb > 1) then
+    cr, cg, cb = cr * 255, cg * 255, cb * 255
+  end
   tol = tol or 2
-  return math.abs(c.r - (exp.r or exp[1])) <= tol and math.abs(c.g - (exp.g or exp[2])) <= tol
-    and math.abs(c.b - (exp.b or exp[3])) <= tol
+  return math.abs(cr - er) <= tol and math.abs(cg - eg) <= tol and math.abs(cb - eb) <= tol
 end
 
 -- 实机 GetDescendants 每次返回新包装表，以稳定 UnitId 差集隔离手动实例节点。
@@ -83,12 +90,16 @@ function Helpers.open_manual_panel(r, create_fn, tag)
   return assert(panel, tag .. " returned nil"), by_name
 end
 
--- 沿父链检查整条可见链（上限 64 层），避免父隐藏而子节点残留 Visible=true 误判。
+-- 沿父链检查整条 EUI 可见链（止于 rootNode，上限 64 层），避免父隐藏而子节点残留 Visible=true 误判。
+-- SE SDK 10.0.404 中 EUIRootNode.Parent 为 World（无 Visible 字段），故到达 rootNode 即停止。
 function Helpers.node_visible(name)
   local cur, guard = TF.findNode(name), 0
   if cur == nil then return false end
+  local root = TF.rootNode
+  local root_uid = Helpers.prop(root, "UnitId")
   while cur ~= nil and guard < 64 do
     if Helpers.prop(cur, "Visible") ~= true then return false end
+    if cur == root or (root_uid ~= nil and Helpers.prop(cur, "UnitId") == root_uid) then return true end
     cur, guard = Helpers.prop(cur, "Parent"), guard + 1
   end
   return cur == nil
