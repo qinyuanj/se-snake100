@@ -6,7 +6,7 @@ local M = {
   POLL_INTERVAL_MS = 1000, MOUNT_POLL_INTERVAL_MS = 500, TICK_INTERVAL_MS = 1000,
   LOG_POLL_INTERVAL_MS = 1000, PLAY_COMMAND_TIMEOUT_MIN_S = 30, SCREENSHOT_RETRIES = 3,
   PROD_FORGE_SETTLE_MS = 1200, PROD_TURN_SETTLE_MS = 350,
-  MARKER_PATTERN = "\\[TEST:", END_PATTERN = "\\[TEST:END\\]",
+  LOG_MAX_MATCHES = 10000, MARKER_PATTERN = "\\[TEST:", END_PATTERN = "\\[TEST:END\\]",
 }
 
 local TIERS, MODES = { quick = 1, core = 1, matrix = 1, pointer = 1 }, { dev = 1, prod = 1 }
@@ -341,6 +341,112 @@ local function decode_json(stdout)
   return val
 end
 
+local function decode_lua_repr(src)
+  local pos, len = 1, #src
+  local function tail() return src:sub(pos) end
+  local function ws() pos = pos + #(tail():match("^[ \t\r\n]*")) end
+  local function parse_string()
+    pos = pos + 1
+    local out = {}
+    while pos <= len do
+      local ch = src:sub(pos, pos)
+      if ch == '"' then
+        pos = pos + 1
+        return table.concat(out)
+      elseif ch == "\\" then
+        local nxt = src:sub(pos + 1, pos + 1)
+        pos = pos + 2
+        local map = { a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v",
+          ["\\"] = "\\", ['"'] = '"', ["'"] = "'", ["\n"] = "\n" }
+        if map[nxt] ~= nil then
+          out[#out + 1] = map[nxt]
+        elseif nxt:match("%d") then
+          local digits = nxt
+          while #digits < 3 and src:sub(pos, pos):match("%d") do
+            digits, pos = digits .. src:sub(pos, pos), pos + 1
+          end
+          out[#out + 1] = string.char(tonumber(digits) % 256)
+        elseif nxt == "x" then
+          local hex = src:sub(pos, pos + 1)
+          if not hex:match("^%x%x$") then error("非法十六进制转义") end
+          out[#out + 1], pos = string.char(tonumber(hex, 16)), pos + 2
+        else
+          error("非法字符串转义")
+        end
+      else
+        out[#out + 1], pos = ch, pos + 1
+      end
+    end
+    error("字符串未闭合")
+  end
+  local parse_value
+  local function parse_table()
+    pos = pos + 1
+    local out, n = {}, 0
+    ws()
+    if src:sub(pos, pos) == "}" then pos = pos + 1; return out end
+    while true do
+      ws()
+      if src:sub(pos, pos) == "[" then
+        pos = pos + 1
+        local key = parse_value()
+        ws()
+        if src:sub(pos, pos) ~= "]" then error("缺 ]") end
+        pos = pos + 1
+        ws()
+        if src:sub(pos, pos) ~= "=" then error("缺 =") end
+        pos = pos + 1
+        if key == nil then error("表键不能为 nil") end
+        out[key] = parse_value()
+      else
+        n = n + 1
+        out[n] = parse_value()
+      end
+      ws()
+      local ch = src:sub(pos, pos)
+      if ch == "," or ch == ";" then
+        pos = pos + 1
+        ws()
+        if src:sub(pos, pos) == "}" then pos = pos + 1; return out end
+      elseif ch == "}" then
+        pos = pos + 1
+        return out
+      else
+        error("缺 , 或 }")
+      end
+    end
+  end
+  parse_value = function()
+    ws()
+    local ch = src:sub(pos, pos)
+    if ch == "{" then return parse_table() end
+    if ch == '"' then return parse_string() end
+    local rest = tail()
+    local num = rest:match("^[-+]?%d+%.?%d*[eE][-+]?%d+") or rest:match("^[-+]?%d+%.?%d*")
+    if num then pos = pos + #num; return tonumber(num) end
+    local word = rest:match("^[%a_][%w_]*")
+    if word == "true" then pos = pos + 4; return true end
+    if word == "false" then pos = pos + 5; return false end
+    if word == "nil" then pos = pos + 3; return nil end
+    error("非法值")
+  end
+  local ok, val = pcall(function()
+    local v = parse_value()
+    ws()
+    if pos <= len then error("存在多余内容") end
+    return v
+  end)
+  if not ok then return nil, tostring(val) end
+  return val
+end
+
+local function normalize_result(result)
+  if tbl(result) and result.type == "unserializable" and is_s(result.representation) then
+    return decode_lua_repr(result.representation)
+  end
+  return result
+end
+
 local function call_cli(d, exe, tail)
   local argv = { exe }
   if non_empty(d.editor_instance) then
@@ -371,7 +477,9 @@ local function exec_plat(d, exe, plat, code, file)
   if not res or res.error ~= nil or (res.execution_mode ~= nil and res.execution_mode ~= "sync_eval") then
     return nil, err or (plat .. " exec 失败")
   end
-  return res.result
+  local value, derr = normalize_result(res.result)
+  if derr then return nil, plat .. " 结果解析失败：" .. str(derr) end
+  return value
 end
 local function exec_client(d, exe, code) return exec_plat(d, exe, "client", code) end
 local function poll_client(d, exe, ts, ms, code)
@@ -570,9 +678,10 @@ local function run_playtest(d, exe, p)
   local max_try = max(1, math.ceil(ts * 1000 / M.LOG_POLL_INTERVAL_MS))
   for att = 1, max_try do
     local argv = cur == nil
-      and { "--json", "log", "grep", M.MARKER_PATTERN, "--play-session", sid, "--context", "0" }
+      and { "--json", "log", "grep", M.MARKER_PATTERN, "--play-session", sid, "--context", "0",
+        "--max-matches", str(M.LOG_MAX_MATCHES) }
       or { "--json", "log", "--cursor", str(cur.fileIdentity) .. "@" .. str(cur.offset),
-        "--pattern", M.MARKER_PATTERN, "--context", "0" }
+        "--pattern", M.MARKER_PATTERN, "--context", "0", "--max-matches", str(M.LOG_MAX_MATCHES) }
     local body, jerr = cli_json(d, exe, argv, "log 游标")
     cur = body and tbl(body.cursor) or nil
     if not body or not cur or not non_empty(cur.fileIdentity) or ton(cur.offset) == nil then
@@ -581,6 +690,7 @@ local function run_playtest(d, exe, p)
     for _, ent in ipairs(tbl(body.matches) or {}) do
       local line = tbl(ent) and ent.text or ent
       local tag, rest = (is_s(line) and line or ""):match("%[TEST:([A-Z_]+)%]%s*(.*)")
+      if rest ~= nil then rest = rest:gsub('"%s*$', ""):gsub("%s+$", "") end
       if tag == "BEGIN" and not begun and rest:match("^([^%s]+)") == suite then begun = true
       elseif begun and tag == "SCENE" then rep.scenes[#rep.scenes + 1] = rest:gsub("^=+%s*", ""):gsub("%s*=+$", "")
       elseif begun and tag == "GEOM" then rep.geom[#rep.geom + 1] = line
@@ -677,7 +787,8 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
     if not stopped or not idle then return "stop/空闲失败" end
     local sr, set_err = exec_plat(d, exe, "editor", build_viewport_code(vp))
     local vwh, rt = tbl(sr) and wh(sr.width, sr.height), tbl(sr) and str(sr.ratio or "") or ""
-    if set_err or not pos_wh(vwh) or (vp.ratio == "Ratio4X3" and not rt:find("Ratio4X3", 1, true))
+    if set_err or not pos_wh(vwh)
+      or (vp.ratio == "Ratio4X3" and not rt:find("Ratio4X3", 1, true) and not rt:find("4:3", 1, true))
       or (vp.ratio == "Free" and not near_wh(vwh, vp, 1)) then return "画幅切换失败：" .. vp.label end
     local sid, _, st_err = start_session(d, exe, { no_restart = false }, idle, ts)
     r.play_session = sid

@@ -280,6 +280,61 @@ describe("smoke --tier matrix 多画幅编排与证据汇总", function()
     assert.is_true(calls.stops >= 4)
   end)
 
+  it("H1：editor-cli legacy_lua_repr 包装的画幅探针结果可解码，不误判画幅切换失败", function()
+    local deps, calls = fake.make({
+      log_pages_by_call = end_pages(1, 7, { "color" }),
+      exec_hook = function(code, platform)
+        if platform == "editor" and type(code) == "string" and code:find("GameViewService", 1, true) then
+          return true, 0, dkjson.encode({
+            success = true, execution_mode = "sync_eval", result_serialization = "legacy_lua_repr",
+            result = {
+              type = "unserializable", lua_type = "unknown",
+              representation = '{ ["height"]=874, ["ratio"]="4:3", ["width"]=1166 }',
+            },
+          })
+        end
+      end,
+    })
+    assert.are.equal(0, smoke.run(deps, { tier = "matrix", scenes = { "color" }, viewports = "4x3", timeout = 5 }))
+    local round = report_of(calls).rounds[1]
+    assert.is_true(round.ok, round.error)
+    assert.are.equal(1166, round.camera_viewport_size.width)
+    assert.are.equal(874, round.camera_viewport_size.height)
+  end)
+
+  it("H2：游标轮询显式提高 max-matches，且日志外层引号不污染场景名与截图名", function()
+    local deps, calls = fake.make({
+      log_pages_by_call = {
+        {
+          matches = { '[23:01:05.463] [info/client] "[TEST:BEGIN] color_panel"' },
+          cursor = { fileIdentity = "win:quoted", offset = 101 },
+        },
+        {
+          matches = {
+            '[23:01:06.480] [info/client] "[TEST:GEOM] color_modal res=1920x1080"',
+            '[23:01:06.565] [info/client] "[TEST:SCREENSHOT_REQUEST] color_panel"',
+            '[23:01:06.566] [info/client] "[TEST:SCENE] === 初始状态 ==="',
+            '[23:01:06.567] [info/client] "[TEST:END] color_panel | passed=3 failed=0"',
+          },
+          cursor = { fileIdentity = "win:quoted", offset = 999 },
+        },
+      },
+    })
+    assert.are.equal(0, smoke.run(deps, {
+      tier = "matrix", scenes = { "color" }, viewports = "4x3", timeout = 5,
+    }))
+    local report = report_of(calls)
+    local round = report.rounds[1]
+    assert.is_true(round.ok, round.error)
+    assert.are.same({ "初始状态" }, round.scenes)
+    assert.is_truthy(round.screenshots[1]:find("/color_panel%.png$"), round.screenshots[1])
+    for _, argv in ipairs(calls.greps) do
+      local max_matches = tonumber(arg_value(argv, "--max-matches"))
+      assert.is_true(max_matches ~= nil and max_matches >= 1000,
+        "日志游标轮询须显式提高 max-matches，避免默认 50 截断 [TEST:END]")
+    end
+  end)
+
   it("脚本超时未见 END 在超时预算内失败、截图留证并停止试玩", function()
     local deps, calls = fake.make({
       log_pages_by_call = { { matches = { "[TEST:BEGIN] color_panel" }, cursor = { fileIdentity = "w", offset = 5 } } },
