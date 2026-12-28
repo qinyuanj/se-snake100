@@ -41,7 +41,7 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field hud_skill ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
 ---@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
----@field skill_button ClientUiRect
+---@field skill_button ClientUiRect -- 右下原生技能键预留禁区（供 GM 抽屉避让与布局契约校验）
 ---@field gm_drawer ClientUiRect
 ---@field gm_toggle ClientUiRect
 ---@field core_top_left ClientUiRect
@@ -160,7 +160,7 @@ function Layout.compute_into(sw, sh, frame)
   local skh = s4(L.SKILL_CARD_HEIGHT, scale, L.SKILL_CARD_MIN_HEIGHT)
   set_rect(frame.hud_skill, sw - margin - skw, rtop + th + gap, skw, skh)
 
-  -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）、右下圆形技能键、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
+  -- 左下原生摇杆与右下原生技能键预留禁区（供 GM 抽屉避让与布局契约校验）、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
   local joy = round4(math.max(L.JOYSTICK_MIN_SIZE, L.JOYSTICK_SIZE * scale))
   local sbtn = round4(math.max(L.SKILL_BUTTON_MIN_SIZE, L.SKILL_BUTTON_SIZE * core_scale))
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)

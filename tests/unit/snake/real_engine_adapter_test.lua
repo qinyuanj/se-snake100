@@ -17,8 +17,8 @@ local SNAP_TICKS, DT = Protocol.SNAPSHOT.INTERVAL_TICKS, 1 / Config.TICK_RATE
 local SNAP_DT, ACC, AUTO = DT * SNAP_TICKS, { local_account_id = "acc-1" }, { auto_mount = true }
 local ACC_AUTO = { local_account_id = "acc-1", auto_mount = true }
 local ZUP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
-local VT_ON, VT_OFF = { Visible = true, TouchEnabled = true }, { Visible = false, TouchEnabled = false }
-local DISABLED_CORE_BTNS = { "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton" }
+local VT_ON = { Visible = true, TouchEnabled = true }
+local DISABLED_CORE_BTNS = { "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton" }
 local with_gm, assert_fields, enc_env = H.with_gm_enabled, H.assert_fields, Protocol.encode_envelope
 
 local function eq(a, b, m) assert.are.equal(a, b, m) end
@@ -293,9 +293,21 @@ describe("真实引擎宿主接入与入口启动", function()
     return engine.starter_gui:GetCoreGuiEnabled(_G.Enums.CoreGuiType.Joystick)
   end
 
+  local function jump_enabled()
+    return engine.starter_gui:GetCoreGuiEnabled(_G.Enums.CoreGuiType.JumpButton)
+  end
+
   local function js_lcounts()
     local u = engine.user_input_service
     return lcounts(u.JoystickStart, u.JoystickMove, u.JoystickEnd)
+  end
+
+  local function jump_lcount()
+    return engine.user_input_service.ClickEggyJump:listener_count()
+  end
+
+  local function click_jump()
+    engine.user_input_service.ClickEggyJump:Fire()
   end
 
   local function input_lcounts()
@@ -324,6 +336,11 @@ describe("真实引擎宿主接入与入口启动", function()
     assert.is_nil(engine:find("joystick_move_knob"))
   end
 
+  local function assert_no_custom_skill_btn()
+    assert.is_nil(engine:find("btn_cast_skill"))
+    assert.is_nil(engine:find("btn_cast_skill_text"))
+  end
+
   local function assert_disabled_core_gui()
     local cgt = _G.Enums.CoreGuiType
     for _, k in ipairs(DISABLED_CORE_BTNS) do
@@ -331,21 +348,30 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end
 
-  local function fail_js_toggle(mode, want_enabled, err_msg)
+  local function fail_core_gui_toggle(gui_key, mode, want_enabled, err_msg)
     local sg, cgt = engine.starter_gui, _G.Enums.CoreGuiType
+    local target = cgt[gui_key]
     local orig, refuse, st = sg.SetCoreGuiEnabled, true, { n = 0 }
     st.allow = function() refuse = false end
     st.restore = function() sg.SetCoreGuiEnabled = orig end
     sg.SetCoreGuiEnabled = function(self, gui_type, enabled)
-      if gui_type == cgt.Joystick and (want_enabled == nil or enabled == want_enabled) then
+      if gui_type == target and (want_enabled == nil or enabled == want_enabled) then
         st.n = st.n + 1
         if (mode == "once" and st.n == 1) or (mode ~= "once" and refuse) then
-          error(err_msg or "引擎拒绝切换原生摇杆")
+          error(err_msg or ("引擎拒绝切换原生控件 " .. gui_key))
         end
       end
       return orig(self, gui_type, enabled)
     end
     return st
+  end
+
+  local function fail_js_toggle(mode, want_enabled, err_msg)
+    return fail_core_gui_toggle("Joystick", mode, want_enabled, err_msg or "引擎拒绝切换原生摇杆")
+  end
+
+  local function fail_jump_toggle(mode, want_enabled, err_msg)
+    return fail_core_gui_toggle("JumpButton", mode, want_enabled, err_msg or "引擎拒绝切换原生技能键")
   end
 
   local function mount_joystick(with_snap)
@@ -554,7 +580,7 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end)
 
-  it("摇杆生命周期/限频归零、5 种相机映射、10 技能中文名幂等与 7 档画幅圆钮内弦", function()
+  it("摇杆生命周期/限频归零、5 种相机映射、原生技能键 10 技能幂等与 ClickEggyJump 释放", function()
     local _, dirs = mount_joystick(true)
     local vis, fired = {}, false
     go({ "jd", 1, 0 })
@@ -702,56 +728,62 @@ describe("真实引擎宿主接入与入口启动", function()
     go({ "je" })
     eq(dc, dir_count())
 
-    expect_ui({
-      "btn_cast_skill", {
-        unit_type = "EUIImage", Anchor = { x = 0, y = 0 }, Image = "official://image/10059",
-        Position = { x = 1168, y = 16 }, Size = { x = 80, y = 80 }, TouchEnabled = false,
-      },
-      "btn_cast_skill_text", { Text = "无技能", FontSize = 16 },
-    })
+    assert_no_custom_skill_btn()
+    same({ false, 1 }, { jump_enabled(), jump_lcount() })
+    local cast_before = #sent
+    click_jump()
+    eq(cast_before, #sent)
+
     local sp = make_snap(2, nil, SKILLS.INK_BOMB, 10)
     sp.pickups, sp.local_player.gold_beans, sp.local_player.paradise_coins = { H.food5_pickup() }, 20, 50
     fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(sp)))
-    go(
-      { "a" }, { "u", { "btn_cast_skill", { TouchEnabled = true }, "btn_cast_skill_text", "释放\n墨汁炸弹" } },
-      { "c", "btn_cast_skill" }
-    )
+    adv()
+    assert.is_true(jump_enabled())
+    click_jump()
     eq(SKILLS.INK_BOMB, assert(last_of(MSG.CAST_SKILL)).skill)
+    -- 不做本地乐观消费：在服务端快照清空 held_skill 前 JumpButton 保持启用。
+    assert.is_true(jump_enabled())
     ok_t(#engine.render_units >= 2 and engine.camera.CFrame ~= nil)
 
-    local counts = {}
-    local _, unhook = boot(AUTO, { "btn_cast_skill_text", function(n)
-      intercept(n, function(k) counts[k] = (counts[k] or 0) + 1 end)
-    end })
-    unhook()
-    local btn, lbl, seq = req("btn_cast_skill"), req("btn_cast_skill_text"), 10
-    same({ false, "无技能" }, { btn.TouchEnabled, lbl.Text })
+    boot(ACC_AUTO)
+    assert_no_custom_skill_btn()
+    assert_disabled_core_gui()
+    same({ false, 1 }, { jump_enabled(), jump_lcount() })
+    local casts = collect_cmds(MSG.CAST_SKILL)
+    local jump_writes = 0
+    local orig_set_cg, cgt = engine.starter_gui.SetCoreGuiEnabled, _G.Enums.CoreGuiType
+    engine.starter_gui.SetCoreGuiEnabled = function(self, gui_type, enabled)
+      if gui_type == cgt.JumpButton then jump_writes = jump_writes + 1 end
+      return orig_set_cg(self, gui_type, enabled)
+    end
+    local seq = 10
     for _, c in ipairs({
-      { nil, "无技能", false, 0 }, { SKILLS.INK_BOMB, "释放\n墨汁炸弹", true, 1 }, { SKILLS.FIRE_RING, "释放\n火环", true, 1 },
-      { SKILLS.MUD_SWAMP, "释放\n泥巴沼泽", true, 1 }, { SKILLS.AUTO_TURRET, "释放\n自动炮台", true, 1 },
-      { SKILLS.SCALPEL, "释放\n手术刀", true, 1 }, { SKILLS.GOLDEN_BELL, "释放\n金钟罩", true, 1 },
-      { SKILLS.VACUUM, "释放\n吸尘器", true, 1 }, { SKILLS.SPEED_BOOTS, "释放\n飞毛腿", true, 1 },
-      { SKILLS.GIANTIZE, "释放\n巨大化", true, 1 }, { SKILLS.DISGUISE_MINE, "释放\n伪装地雷", true, 1 },
-      { nil, "无技能", false, 1 },
+      { nil, false, 0 }, { SKILLS.INK_BOMB, true, 1 }, { SKILLS.FIRE_RING, true, 0 },
+      { SKILLS.MUD_SWAMP, true, 0 }, { SKILLS.AUTO_TURRET, true, 0 },
+      { SKILLS.SCALPEL, true, 0 }, { SKILLS.GOLDEN_BELL, true, 0 },
+      { SKILLS.VACUUM, true, 0 }, { SKILLS.SPEED_BOOTS, true, 0 },
+      { SKILLS.GIANTIZE, true, 0 }, { SKILLS.DISGUISE_MINE, true, 0 },
+      { nil, false, 1 },
     }) do
-      local before = counts.Text or 0
+      local before_w = jump_writes
       for i = 1, 3 do
         seq = seq + 1
         snap(seq, nil, c[1], 10, DT)
-        same({ c[3], c[2], before + c[4] }, { btn.TouchEnabled, lbl.Text, counts.Text or 0 }, c[2] .. i)
+        same({ c[2], before_w + c[3] }, { jump_enabled(), jump_writes }, tostring(c[1]) .. i)
       end
+      local before_c = #casts
+      click_jump()
+      if c[1] ~= nil then
+        eq(before_c + 1, #casts, tostring(c[1]))
+        eq(c[1], casts[#casts].skill)
+        assert.is_true(jump_enabled(), tostring(c[1]))
+      else
+        eq(before_c, #casts, "no_skill")
+        assert.is_false(jump_enabled(), "no_skill")
+      end
+      adv(DT * 10)
     end
-
-    local valid = {}
-    for _, sz in pairs(UiTokens.FONT_SIZE) do valid[sz] = true end
-    for _, vp in ipairs({
-      { 1920, 1080 }, { 1920, 1440 }, { 1920, 1199 }, { 2280, 1080 }, { 2402, 1080 }, { 720, 1280 }, { 1280, 720 },
-    }) do
-      engine.resolution.x, engine.resolution.y = vp[1], vp[2]
-      adv(DT, 30)
-      local fs, r = lbl.FontSize, math.min(btn.Size.x, btn.Size.y) * 0.5
-      ok_t(valid[fs] == true and fs >= 16 and fs * 4 <= 2 * math.sqrt(r * r - fs * fs))
-    end
+    engine.starter_gui.SetCoreGuiEnabled = orig_set_cg
   end)
 
   it("EUI 左下原点/九宫格、4 档视口重排、按钮流/#101、五态互斥与手动榜单", function()
@@ -778,9 +810,10 @@ describe("真实引擎宿主接入与入口启动", function()
 
     boot(ACC_AUTO, { res = { x = 0, y = 0 } })
     assert_no_custom_js()
+    assert_no_custom_skill_btn()
     local init_n, vf = #engine.nodes, UiLayout.new_frame()
     local rects = {
-      "btn_cast_skill", "skill_button", "btn_toggle_leaderboard", "leaderboard_toggle",
+      "btn_toggle_leaderboard", "leaderboard_toggle",
       "hud_card_bg", "hud_card", "hud_status_bg", "hud_status", "hud_skill_bg", "hud_skill",
     }
     local inside = {
@@ -822,19 +855,19 @@ describe("真实引擎宿主接入与入口启动", function()
     fake.commodity_service.auto_complete = true
     boot(AUTO, { host = true, gm_mount = true })
     assert_no_custom_js()
+    assert_no_custom_skill_btn()
     assert_disabled_core_gui()
     local n_init = #engine.nodes
-    assert.is_false(js_enabled())
+    same({ false, false }, { js_enabled(), jump_enabled() })
     go(
-      { "u", { "leaderboard_title", false, "hud_card_bg", false, "btn_cast_skill", false,
-        "hud_status_bg", false } },
+      { "u", { "leaderboard_title", false, "hud_card_bg", false, "hud_status_bg", false } },
       { "c", "color_3_button", false, "snap" }
     )
     eq(n_init, #engine.nodes)
-    assert.is_true(js_enabled())
+    same({ true, false }, { js_enabled(), jump_enabled() })
     go(
       { "u", { "color_title", false, "stat_score_caption", true, "leaderboard_title", false,
-        "btn_toggle_leaderboard", true, "hud_card_bg", true, "btn_cast_skill", true,
+        "btn_toggle_leaderboard", true, "hud_card_bg", true,
         "hud_status_bg", true,
         "status_protection_name", true, "status_protection_time", true } },
       { "c", "btn_toggle_leaderboard", false, DT }, { "u", { "leaderboard_title", true } },
@@ -869,35 +902,43 @@ describe("真实引擎宿主接入与入口启动", function()
 
     boot(ACC_AUTO, { gm = true })
     assert_no_custom_js()
+    assert_no_custom_skill_btn()
     assert_disabled_core_gui()
-    local skill = req("btn_cast_skill")
     local modals = { "color_modal_mask", "revive_modal_mask", "hud_card_bg", "leaderboard_modal_mask", "gm_drawer" }
     local sent, nodes = collect_cmds(), #engine.nodes
 
-    local function assert_mode(expected)
+    local function assert_mode(expected, expect_jump)
       for i, name in ipairs(modals) do eq(i == expected, req(name).Visible, name) end
-      local st = VT_OFF
-      if expected == 3 then st = VT_ON end
       eq(expected == 3, js_enabled(), "CoreGuiType.Joystick")
-      expect_ui({ skill, st })
+      eq(expect_jump == true, jump_enabled(), "CoreGuiType.JumpButton")
       if expected ~= 3 then
         local n0 = #sent
-        go({ "jd", 1, 0 }, { "f", skill.OnClicked, fake.local_player })
+        go({ "jd", 1, 0 })
+        click_jump()
         eq(n0, #sent)
       end
     end
 
-    assert_mode(1)
+    assert_mode(1, false)
     for _, step in ipairs({
-      { 3, { "s", 1, nil, SKILLS.INK_BOMB } }, { 5, { "c", "gm_toggle" } },
-      { 4, { "c", "btn_toggle_leaderboard" } }, { 4, { "c", "gm_toggle" } },
-      { 2, { "s", 2, "revive" } }, { 2, { "c", "btn_toggle_leaderboard" } },
-      { 3, { "s", 3, nil, SKILLS.INK_BOMB } },
+      { 3, true, { "s", 1, nil, SKILLS.INK_BOMB } }, { 5, false, { "c", "gm_toggle" } },
+      { 4, false, { "c", "btn_toggle_leaderboard" } }, { 4, false, { "c", "gm_toggle" } },
+      { 2, false, { "s", 2, "revive" } }, { 2, false, { "c", "btn_toggle_leaderboard" } },
+      { 3, true, { "s", 3, nil, SKILLS.INK_BOMB } },
+      { 5, false, { "c", "gm_toggle" } }, { 3, true, { "c", "gm_collapse" } },
+      { 4, false, { "c", "btn_toggle_leaderboard" } }, { 3, true, { "c", "btn_toggle_leaderboard" } },
     }) do
-      go(step[2])
-      assert_mode(step[1])
+      go(step[3])
+      assert_mode(step[1], step[2])
     end
     eq(nodes, #engine.nodes)
+
+    -- 持有技能切回 HUD 后点击 ClickEggyJump 仍正常释放。
+    local casts_all = collect_cmds(MSG.CAST_SKILL)
+    click_jump()
+    eq(1, #casts_all)
+    eq(SKILLS.INK_BOMB, casts_all[1].skill)
+    assert.is_true(jump_enabled())
 
     go({ "c", "gm_toggle" }, { "u", { "gm_drawer", true } })
     for _, blk in ipairs({
@@ -909,6 +950,16 @@ describe("真实引擎宿主接入与入口启动", function()
       fh.allow()
       go({ "a", 1 / 60 }, { "u", { blk[1], false, blk[2], true } })
     end
+
+    -- dispose 强制关闭 JumpButton 并断开 ClickEggyJump 监听，销毁后再触发无副作用。
+    boot(ACC_AUTO)
+    local after_dispose_casts = collect_cmds(MSG.CAST_SKILL)
+    snap(1, nil, SKILLS.FIRE_RING)
+    same({ true, 1 }, { jump_enabled(), jump_lcount() })
+    ok_t(Boot.dispose())
+    same({ false, 0 }, { jump_enabled(), jump_lcount() })
+    click_jump()
+    eq(0, #after_dispose_casts)
 
     boot(ACC_AUTO)
     local auto_mask, count = req("leaderboard_modal_mask"), #engine.nodes
@@ -1044,44 +1095,75 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end)
 
-  it("技能文字与榜单触摸首次拒写后在下一帧恢复，同值快照不重复写入", function()
+  it("原生技能键启用与榜单触摸首次拒写后在下一帧恢复，同值快照不重复写入", function()
     boot(ACC_AUTO)
-    local label, toggle = req("btn_cast_skill_text"), req("btn_toggle_leaderboard")
-    local text = fail_on(label, "Text", "once")
+    local toggle = req("btn_toggle_leaderboard")
+    local jump = fail_jump_toggle("once", true)
     local touch = fail_on(toggle, "TouchEnabled", "once")
     snap(1, nil, SKILLS.INK_BOMB)
-    same({ "无技能", false, 1, 1 }, { label.Text, toggle.TouchEnabled, text.n, touch.n })
+    same({ false, false, 1, 1 }, { jump_enabled(), toggle.TouchEnabled, jump.n, touch.n })
     adv()
-    same({ "释放\n墨汁炸弹", true, 2, 2 }, { label.Text, toggle.TouchEnabled, text.n, touch.n })
+    same({ true, true, 2, 2 }, { jump_enabled(), toggle.TouchEnabled, jump.n, touch.n })
     snap(2, nil, SKILLS.INK_BOMB)
-    same({ "释放\n墨汁炸弹", true, 2, 2 }, { label.Text, toggle.TouchEnabled, text.n, touch.n })
+    same({ true, true, 2, 2 }, { jump_enabled(), toggle.TouchEnabled, jump.n, touch.n })
+    jump.restore()
   end)
 
-  it("拾取技能只更新技能键，榜单按钮和标签不重复写入", function()
+  it("拾取技能只更新原生技能键与技能卡，榜单按钮和标签不重复写入", function()
     boot(ACC_AUTO)
     snap(1)
+    assert.is_false(jump_enabled())
     local writes = {}
     local function record(field) writes[#writes + 1] = field end
     intercept(req("btn_toggle_leaderboard"), record)
     intercept(req("btn_toggle_leaderboard_text"), record)
     snap(2, nil, SKILLS.INK_BOMB)
-    expect_ui({ "btn_cast_skill_text", "释放\n墨汁炸弹", "btn_toggle_leaderboard", VT_ON })
+    assert.is_true(jump_enabled())
+    expect_ui({ "hud_skill_bg", true, "skill_name", "墨汁炸弹", "btn_toggle_leaderboard", VT_ON })
     same({}, writes)
     click("btn_toggle_leaderboard")
+    assert.is_false(jump_enabled())
     eq("关闭榜单", req("btn_toggle_leaderboard_text").Text)
     same({ "Text" }, writes)
   end)
 
-  it("技能文字写入失败期间切换技能，恢复时只应用最新值", function()
+  it("原生技能键拒写期间切换或清空技能，恢复时只应用最新值", function()
     boot(ACC_AUTO)
     snap(1)
-    local label = req("btn_cast_skill_text")
-    local text = fail_on(label, "Text", "once")
+    local jump = fail_jump_toggle("hold", true)
     snap(2, nil, SKILLS.INK_BOMB)
-    eq("无技能", label.Text)
+    same({ false, 1 }, { jump_enabled(), jump.n })
+    -- 拒写期间切换另一技能，解除拦截后下一帧启用并释放最新技能。
     snap(3, nil, SKILLS.FIRE_RING)
+    jump.allow()
     adv()
-    same({ "释放\n火环", 2 }, { label.Text, text.n })
+    assert.is_true(jump_enabled())
+    local casts = collect_cmds(MSG.CAST_SKILL)
+    click_jump()
+    eq(1, #casts)
+    eq(SKILLS.FIRE_RING, casts[1].skill)
+    jump.restore()
+
+    -- 关闭 JumpButton 首次报错时在下一帧重试关闭。
+    local j_off = fail_jump_toggle("once", false)
+    snap(4, nil, nil)
+    same({ true, 1 }, { jump_enabled(), j_off.n })
+    -- 尚未成功关闭但 held_skill 已清空，点击不应上报释放。
+    click_jump()
+    eq(1, #casts)
+    adv()
+    same({ false, 2 }, { jump_enabled(), j_off.n })
+    j_off.restore()
+
+    -- 启用拒写期间清空技能，解除拦截后下一帧保持禁用且不再尝试启用。
+    local j_on = fail_jump_toggle("hold", true)
+    snap(5, nil, SKILLS.MUD_SWAMP)
+    same({ false, 1 }, { jump_enabled(), j_on.n })
+    snap(6, nil, nil)
+    j_on.allow()
+    adv()
+    same({ false, 1 }, { jump_enabled(), j_on.n })
+    j_on.restore()
   end)
 
   it("写拦截/重入/幂等缓存与恢复（14 项场景）", function()
@@ -1174,18 +1256,28 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ 1, 2, 3, 4 }, r2)
 
     local allow = false
-    boot(ACC_AUTO, function(raw, w, ut, vals)
-      if vals.Name == "hud_card_bg" or (vals.Name == "btn_cast_skill" and not allow) then return nil end
-      return raw(w, ut, vals)
+    boot(false)
+    local orig_jconn = engine.user_input_service.ClickEggyJump.Connect
+    local r_sk = patch(engine.user_input_service.ClickEggyJump, "Connect", function(sig, cb)
+      if not allow then error("sim_skill_conn_fail") end
+      return orig_jconn(sig, cb)
     end)
-    go({ "u", { "btn_cast_skill", H.NIL } }, { "s", 1, nil, SKILLS.INK_BOMB }, { "c", "btn_toggle_leaderboard" })
+    local orig_create = _G.World.CreateUnit
+    local r_cr = patch(_G.World, "CreateUnit", function(w, ut, vals)
+      if type(vals) == "table" and vals.Name == "hud_card_bg" then return nil end
+      return orig_create(w, ut, vals)
+    end)
+    ok_t(Boot.init(ACC_AUTO))
+    same({ 0, false }, { jump_lcount(), jump_enabled() })
+    go({ "s", 1, nil, SKILLS.INK_BOMB }, { "c", "btn_toggle_leaderboard" })
     allow = true
-    go(
-      { "a", 1.01 },
-      { "u", { "hud_card_bg", H.NIL, "btn_cast_skill", VT_OFF, "btn_cast_skill_text", "释放\n墨汁炸弹" } },
-      { "c", "btn_toggle_leaderboard" },
-      { "u", { "btn_cast_skill", VT_ON, "btn_cast_skill_text", "释放\n墨汁炸弹" } }
-    )
+    go({ "a", 1.01 })
+    same({ 1, false }, { jump_lcount(), jump_enabled() })
+    expect_ui({ "hud_card_bg", H.NIL })
+    go({ "c", "btn_toggle_leaderboard" })
+    same({ 1, true }, { jump_lcount(), jump_enabled() })
+    r_sk()
+    r_cr()
 
     for _, cancel in ipairs({ false, true }) do
       go({ "b", ACC_AUTO }, { "s", 1 })
@@ -1196,7 +1288,7 @@ describe("真实引擎宿主接入与入口启动", function()
       if cancel then
         go(
           { "s", 3 },
-          { "u", { "hud_card_bg", true, "btn_cast_skill", true, "revive_modal_mask", false } }
+          { "u", { "hud_card_bg", true, "revive_modal_mask", false } }
         )
         assert.is_true(js_enabled())
         local b0 = jfh.n
@@ -1208,6 +1300,29 @@ describe("真实引擎宿主接入与入口启动", function()
         same({ false, 2 }, { js_enabled(), jfh.n })
       end
       jfh.restore()
+    end
+
+    for _, cancel in ipairs({ false, true }) do
+      go({ "b", ACC_AUTO }, { "s", 1, nil, SKILLS.INK_BOMB })
+      assert.is_true(jump_enabled())
+      local sfh = fail_jump_toggle("hold", false, "引擎拒绝隐藏原生技能键")
+      go({ "s", 2, "revive" }, { "u", { "hud_card_bg", false, "revive_modal_mask", false } })
+      same({ true, 1 }, { jump_enabled(), sfh.n })
+      if cancel then
+        go(
+          { "s", 3, nil, SKILLS.INK_BOMB },
+          { "u", { "hud_card_bg", true, "revive_modal_mask", false } }
+        )
+        assert.is_true(jump_enabled())
+        local b0 = sfh.n
+        adv(1 / 60)
+        eq(b0, sfh.n)
+      else
+        sfh.allow()
+        go({ "a", 1 / 60 }, { "u", { "hud_card_bg", false, "revive_modal_mask", true } })
+        same({ false, 2 }, { jump_enabled(), sfh.n })
+      end
+      sfh.restore()
     end
 
     local function with_obs(fn, ...)
@@ -1614,22 +1729,23 @@ describe("真实引擎宿主接入与入口启动", function()
     ok_t(Boot.init(AUTO))
     assert.is_not_nil(Boot.view())
     assert_no_custom_js()
-    local c_t, s_b, l_b = req("color_title"), req("btn_cast_skill"), req("btn_toggle_leaderboard")
+    local c_t, l_b = req("color_title"), req("btn_toggle_leaderboard")
+    assert_no_custom_skill_btn()
     -- JoystickMove 连接失败后，已先连上的 JoystickStart 须由 Spoke 清理回滚。
-    same({ 0, 0, 0 }, js_lcounts())
+    same({ { 0, 0, 0 }, 1 }, { js_lcounts(), jump_lcount() })
     res.x, res.y = 720, 1280
     r_jconn()
     adv(0.5)
     same({ 0, 0, 0 }, js_lcounts())
     adv(0.6)
-    same({ { 1, 1, 1 }, c_t, s_b, l_b }, {
-      js_lcounts(), req("color_title"), req("btn_cast_skill"), req("btn_toggle_leaderboard"),
+    same({ { 1, 1, 1 }, 1, c_t, l_b }, {
+      js_lcounts(), jump_lcount(), req("color_title"), req("btn_toggle_leaderboard"),
     })
     local layout = UiLayout.new_frame()
     ok_t(UiLayout.compute_into(720, 1280, layout))
-    rect(s_b, layout.skill_button, 1280, "既有技能键")
+    rect(l_b, layout.leaderboard_toggle, 1280, "既有榜单开关")
     go({ "s", 1 }, { "jd", 1, 0 }, { "a", DT })
-    ok_t(js_enabled() and #dirs > 0)
+    ok_t(js_enabled() and not jump_enabled() and #dirs > 0)
 
     local creates = 0
     boot(AUTO, function(raw, w, ut, vals)
@@ -1768,13 +1884,14 @@ describe("真实引擎宿主接入与入口启动", function()
     go(
       { "a", 1 / 60 },
       { "u", { "color_title", "*", "stat_score_caption", "*", "revive_countdown_caption", "*",
-        "leaderboard_title", "*", "btn_cast_skill", "*", "btn_toggle_leaderboard", "*" } }
+        "leaderboard_title", "*", "btn_toggle_leaderboard", "*" } }
     )
     assert_no_custom_js()
+    assert_no_custom_skill_btn()
     assert_disabled_core_gui()
     local after_mount = #engine.nodes
     adv(1 / 60, 60)
-    same({ after_mount, { 1, 1, 1 } }, { #engine.nodes, js_lcounts() })
+    same({ after_mount, { 1, 1, 1 }, 1, false }, { #engine.nodes, js_lcounts(), jump_lcount(), jump_enabled() })
     assert.is_not_nil(gui)
   end)
 

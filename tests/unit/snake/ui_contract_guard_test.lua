@@ -322,6 +322,12 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
     end
     for name, st in pairs(tokens.STRETCH) do assert.is_true(st.top == st.bottom and st.left == st.right, name) end
+    assert.is_nil(tokens.COLOR.SKILL_BTN_PRESS)
+    assert.is_nil(tokens.COLOR.SKILL_BTN_DISABLED)
+    assert.is_nil(tokens.ASSET.SKILL_BTN)
+    assert.is_nil(tokens.ASSET.SKILL_BTN_PRESS)
+    assert.is_nil(tokens.ASSET_META["official://image/10059"])
+    assert.is_nil(tokens.ASSET_META["official://image/10060"])
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
   end)
 
@@ -482,7 +488,10 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.is_true(r.w > 0 and r.h > 0 and r.x >= 0 and r.y >= 0 and r.x + r.w <= vp[1] and r.y + r.h <= vp[2], key)
       end
       assert.is_false(overlaps(frame.gm_drawer, frame.joystick), "GM 抽屉与摇杆热区重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下原生技能键避让区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.hud_card), "GM 抽屉与 HUD 热区重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下原生技能键避让区与摇杆热区重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.hud_skill), "右下原生技能键避让区与头顶技能卡重叠")
     end
   end)
 

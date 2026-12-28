@@ -10,8 +10,8 @@ local T, BS, fields = UiKit.Tokens, ClientApp.Bootstrap, ArenaHelpers.assert_fie
 local C = {
   lbl = { r = 168, g = 184, b = 212, a = 255 }, surf = { r = 20, g = 30, b = 48, a = 255 },
   norm = { r = 240, g = 245, b = 255, a = 255 }, acc = { r = 255, g = 214, b = 86, a = 255 },
-  slot = { r = 34, g = 48, b = 72, a = 255 }, dis = { r = 150, g = 150, b = 150, a = 255 },
-  gold = { r = 58, g = 42, b = 0, a = 255 }, white = { r = 255, g = 255, b = 255, a = 255 },
+  slot = { r = 34, g = 48, b = 72, a = 255 }, dis = { r = 216, g = 211, b = 200, a = 255 },
+  gold = { r = 58, g = 42, b = 0, a = 255 }, btn_gold = { r = 255, g = 200, b = 80, a = 255 },
 }
 local Z0, CARD, SCORE, MASK = { x = 0, y = 0 }, "hud_card_bg", "stat_score_value", "color_modal_mask"
 local ATT1 = { stat_score_caption = 1, color_title = 1 }
@@ -139,23 +139,23 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       { lbl, "set_size", 96, 32 }, { lbl, "set_font_size", 24 },
       { img, "set_image", "official://image/14095" }, { img, "set_visible", true },
     }) do s[1][s[2]](s[1], s[3], s[4]) end
-    local btn = assert(fac:create_button("btn_cast_skill", {
-      image = T.ASSET.SKILL_BTN, press_image = T.ASSET.SKILL_BTN_PRESS, disable_image = T.ASSET.SKILL_BTN,
-      color = T.COLOR.TINT_WHITE, press_color = T.COLOR.SKILL_BTN_PRESS, disable_color = T.COLOR.SKILL_BTN_DISABLED,
-      text = "释放技能", text_color = T.COLOR.BTN_GOLD_TEXT, disabled = true,
+    local btn = assert(fac:create_button("btn_action", {
+      image = T.ASSET.ROUND_RECT, press_image = T.ASSET.ROUND_RECT, disable_image = T.ASSET.ROUND_RECT,
+      color = T.COLOR.BTN_GOLD, press_color = T.COLOR.BTN_GOLD_PRESS, disable_color = T.COLOR.BTN_DISABLED,
+      text = "确认操作", text_color = T.COLOR.BTN_GOLD_TEXT, disabled = true,
     }))
     local bn, en = ui.created[3], assert(fac:create_button("btn_enabled"))
     assert_nodes({
       { "score", { 120, 448 }, { 96, 32 }, { Text = "积分", Visible = true, FontSize = 24 } },
       { "icon", nil, nil, { Image = "official://image/14095", Visible = true } },
-      { "btn_cast_skill", nil, nil, { unit_type = "EUIImage", Anchor = Z0, Image = T.ASSET.SKILL_BTN,
+      { "btn_action", nil, nil, { unit_type = "EUIImage", Anchor = Z0, Image = T.ASSET.ROUND_RECT,
         Color = C.dis, TouchEnabled = false } },
-      { "btn_cast_skill_text", nil, nil, { unit_type = "EUITextLabel", Parent = bn, TextColor = C.gold,
-        Text = "释放技能", FontSize = 20 } },
+      { "btn_action_text", nil, nil, { unit_type = "EUITextLabel", Parent = bn, TextColor = C.gold,
+        Text = "确认操作", FontSize = 20 } },
       { "btn_enabled", nil, nil, { TouchEnabled = true, Image = T.ASSET.ROUND_RECT } },
     })
     btn:set_disabled(false)
-    fields(bn, { TouchEnabled = true, Color = C.white })
+    fields(bn, { TouchEnabled = true, Color = C.btn_gold })
     for _, s in ipairs({ { btn, "set_disabled", true }, { btn, "set_size", 108, 108 },
       { btn, "set_position", 100, 200 }, { en, "set_disabled", true } }) do s[1][s[2]](s[1], s[3], s[4]) end
     fields(bn, { TouchEnabled = false, Color = C.dis, Position = { x = 100, y = 412 }, Size = { x = 108, y = 108 } })

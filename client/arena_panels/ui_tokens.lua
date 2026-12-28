@@ -41,11 +41,10 @@ Tokens.COLOR = {
   CARD_WARN = rgb(255, 236, 208), CARD_SELECTED = rgb(255, 224, 130),
   TEXT_DARK = rgb(45, 50, 62), TEXT_SUB = rgb(90, 96, 112),
   TEXT_GOLD = rgb(196, 120, 0), TEXT_DANGER = rgb(196, 56, 48), TEXT_SUCCESS = rgb(32, 136, 78),
-  -- 统一 11081 圆角按钮三态与圆形技能键
+  -- 统一 11081 圆角按钮三态
   BTN_GOLD = rgb(255, 200, 80), BTN_GOLD_PRESS = rgb(232, 172, 48), BTN_GOLD_TEXT = rgb(58, 42, 0),
   BTN_BLUE = rgb(62, 138, 235), BTN_BLUE_PRESS = rgb(44, 112, 204), BTN_BLUE_TEXT = rgb(255, 255, 255),
   BTN_DISABLED = rgb(216, 211, 200), BTN_DISABLED_TEXT = rgb(139, 135, 128),
-  SKILL_BTN_PRESS = rgb(230, 210, 170), SKILL_BTN_DISABLED = rgb(150, 150, 150),
   -- 开发期 GM 冷暗调试面板
   GM_SURFACE = rgb(18, 28, 46), GM_BTN = rgb(32, 46, 70), GM_BTN_PRESS = rgb(46, 66, 98),
   GM_TAB_ACTIVE = rgb(48, 70, 108), GM_TAB_INACTIVE = rgb(14, 20, 34),
@@ -57,7 +56,6 @@ Tokens.COLOR = {
 Tokens.ASSET = {
   BLOCK = "official://image/11017", CIRCLE = "official://image/11018",
   ROUND_RECT = "official://image/11081", SKILL_SLOT = "official://image/11084",
-  SKILL_BTN = "official://image/10059", SKILL_BTN_PRESS = "official://image/10060",
   MODAL_MASK = "official://image/14588", MODAL_PANEL = "official://image/31003",
   ICON_PARADISE_COIN = "official://image/15056", ICON_GOLD_BEAN = "official://image/15055",
   ICON_INK_BOMB = "official://image/16577", ICON_FIRE_RING = "official://image/14008",
@@ -73,8 +71,6 @@ Tokens.ASSET_META = {
   [Tokens.ASSET.CIRCLE] = { w = 120, h = 120, icon = true },
   [Tokens.ASSET.ROUND_RECT] = { w = 157, h = 156, stretch = { 20, 20, 20, 20 }, free_aspect = true },
   [Tokens.ASSET.SKILL_SLOT] = { w = 100, h = 100, icon = true },
-  [Tokens.ASSET.SKILL_BTN] = { w = 130, h = 130, icon = true },
-  [Tokens.ASSET.SKILL_BTN_PRESS] = { w = 130, h = 130, icon = true },
   [Tokens.ASSET.MODAL_MASK] = { w = 104, h = 174, free_aspect = true },
   [Tokens.ASSET.MODAL_PANEL] = { w = 1449, h = 906, stretch = { 60, 60, 60, 60 }, free_aspect = true },
 }

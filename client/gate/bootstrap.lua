@@ -17,9 +17,9 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local DEV_GM_CHANNEL, LayoutUtil = Kernel.DevConfig.GM_CHANNEL, UiKit.LayoutUtil
 local valid_resolution = LayoutUtil.valid_resolution
--- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆由当前 UI 模式按需显隐。
+-- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆与原生技能动作按钮（JumpButton）由当前 UI 模式与持有态按需显隐。
 local DISABLED_CORE_GUI = {
-  "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
+  "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
 }
 local ALIGN_H, ALIGN_V = { center = "Center", right = "Right" }, { top = "Top", bottom = "Bottom" }
 local DEFAULT_MESH_SPEC = { size = { x = 1, y = 1, z = 1 }, pivot = "center", tint1 = { r = 255, g = 255, b = 255 } }
@@ -774,12 +774,26 @@ end
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
 
+---@class ClientSkillInput
+---@field uis table           -- UserInputService 引用
+---@field visible boolean?    -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
+---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
+
 local function set_native_joystick_enabled(enabled)
   local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
   if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil or cgt.Joystick == nil then
     return true
   end
   local ok = pcall(sg.SetCoreGuiEnabled, sg, cgt.Joystick, enabled == true)
+  return ok == true
+end
+
+local function set_native_skill_button_enabled(enabled)
+  local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
+  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil or cgt.JumpButton == nil then
+    return true
+  end
+  local ok = pcall(sg.SetCoreGuiEnabled, sg, cgt.JumpButton, enabled == true)
   return ok == true
 end
 
@@ -924,6 +938,22 @@ local function project_joystick(s, vis)
   if not mi.synced then mi.synced = set_native_joystick_enabled(vis) end
 end
 
+local function project_skill_button(s, vis)
+  local si = s.skill_input
+  if si == nil then return end
+  if si.visible ~= vis then si.visible, si.synced = vis, false end
+  if not si.synced then si.synced = set_native_skill_button_enabled(vis) end
+end
+
+local function trigger_skill_cast(s, si)
+  if active_session ~= s or s.input == nil or s.skill_input ~= si
+    or s.active_ui_mode ~= M_HUD or s.release_capture
+    or si.visible ~= true or s.held_skill == nil then
+    return
+  end
+  s.input:cast_skill(s.held_skill)
+end
+
 local function write_panel_states(s, view)
   if s.color_panel ~= nil then s.color_panel:Update(view) end
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
@@ -960,7 +990,7 @@ local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel",
 
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
-  local prev_mode, btn = s.active_ui_mode, s.skill_button
+  local prev_mode = s.active_ui_mode
   if full then
     if s.release_capture then
       clear_move_input(s)
@@ -980,16 +1010,10 @@ local function sync_panel_mode(s, mode, full)
         end
       end
     end
-    if btn ~= nil then
-      local held = s.held_skill
-      if mode ~= M_HUD or hud then btn:set_visible(hud) end
-      btn:set_disabled(not hud or held == nil)
-      if held ~= s.skill_button_skill then
-        s.skill_button_skill = held
-        btn:set_text(held and ("释放\n" .. (UiKit.skill_name(held) or held)) or "无技能")
-      end
+    if mode ~= M_HUD then
+      project_joystick(s, false)
+      project_skill_button(s, false)
     end
-    if mode ~= M_HUD then project_joystick(s, false) end
   end
   if active_session ~= s or not s.project_modal then return end
   local hud_active = mode == M_HUD and s.active_ui_mode == M_HUD
@@ -997,16 +1021,16 @@ local function sync_panel_mode(s, mode, full)
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
     if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
   end
-  if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then return end
+  if mode ~= M_HUD and ((s.move_input ~= nil and not s.move_input.synced)
+    or (s.skill_input ~= nil and not s.skill_input.synced)) then
+    return
+  end
   s.project_modal = false
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
     if s.gm_panel ~= nil then s.gm_panel:set_mode(true, false) end
-    if btn ~= nil then
-      btn:set_visible(true)
-      btn:set_disabled(s.held_skill == nil)
-    end
     project_joystick(s, true)
+    project_skill_button(s, s.held_skill ~= nil and not s.release_capture)
   elseif mode == M_GM then
     if s.gm_panel ~= nil then s.gm_panel:set_mode(false, true) end
   else
@@ -1095,6 +1119,24 @@ local function mount_move_input(s, scope)
   return mi
 end
 
+local function mount_skill_input(s, scope)
+  local synced = set_native_skill_button_enabled(false)
+  local uis = get_service("UserInputService")
+  assert(uis ~= nil, "skill_input_unavailable")
+  ---@type ClientSkillInput
+  local si = { uis = uis, visible = false, synced = synced }
+  local conn = assert(safe_connect(uis.ClickEggyJump, function()
+    trigger_skill_cast(s, si)
+  end), "skill_input_unavailable")
+  scope:on_cleanup(function()
+    pcall(safe_release, conn)
+    set_native_skill_button_enabled(false)
+    if s.skill_input == si then s.skill_input = nil end
+  end)
+  s.skill_input = si
+  return si
+end
+
 local function set_panel_intent(s, next_intent)
   if next_intent ~= s.panel_intent then
     s.panel_intent = next_intent
@@ -1103,18 +1145,10 @@ local function set_panel_intent(s, next_intent)
   flush_control(s)
 end
 
-local function create_hud_button(s, fac, is_skill)
-  local btn = fac:create_button(is_skill and "btn_cast_skill" or "btn_toggle_leaderboard", is_skill and {
-    image = T.ASSET.SKILL_BTN, color = T.COLOR.TINT_WHITE, press_color = T.COLOR.SKILL_BTN_PRESS,
-    disable_color = T.COLOR.SKILL_BTN_DISABLED, text = "无技能", text_color = T.COLOR.BTN_GOLD_TEXT,
-    font_size = T.FONT_SIZE.CAPTION, z_order = T.Z.HUD_ACCENT, disabled = true,
-  } or { text = "榜单", z_order = T.Z.MODAL_LABEL })
+local function create_leaderboard_toggle(s, fac)
+  local btn = fac:create_button("btn_toggle_leaderboard", { text = "榜单", z_order = T.Z.MODAL_LABEL })
   if btn == nil then return nil end
-  local cb = is_skill and function()
-    if active_session == s and s.input ~= nil and s.active_ui_mode == M_HUD and s.held_skill ~= nil then
-      s.input:cast_skill(s.held_skill)
-    end
-  end or function()
+  local cb = function()
     local m = s.active_ui_mode
     if active_session == s and s.leaderboard_panel ~= nil and (m == M_HUD or m == M_LB or m == M_GM) then
       set_panel_intent(s, m ~= M_LB and M_LB or nil)
@@ -1176,6 +1210,7 @@ end
 ---@field project_modal boolean?
 ---@field revive_sending boolean?
 ---@field move_input ClientMoveInput?
+---@field skill_input ClientSkillInput?
 ---@field pending_controls table<table, integer>
 ---@field control_pass integer
 
@@ -1206,6 +1241,7 @@ local function drive_control(session)
   if active_session == session then
     session.channel:drain(assert(session.consume))
     if session.move_input ~= nil and not session.move_input.synced then mark_sync(session) end
+    if session.skill_input ~= nil and not session.skill_input.synced then mark_sync(session) end
     for i = 1, #PANEL_SPECS do
       local p = session[PANEL_SPECS[i][1]]
       if p ~= nil then p:_request_projection_retry() end
@@ -1349,6 +1385,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       if active_session == s then
         pcall(clear_move_input, s)
         pcall(set_native_joystick_enabled, false)
+        pcall(set_native_skill_button_enabled, false)
         active_session = nil
       end
       release_all(s.cleanups)
@@ -1424,6 +1461,7 @@ function Bootstrap.dispose()
   if s ~= nil then
     pcall(clear_move_input, s)
     pcall(set_native_joystick_enabled, false)
+    pcall(set_native_skill_button_enabled, false)
   end
   active_session = nil
   local cleaned, err = true, nil
@@ -1632,8 +1670,8 @@ install_auto_mount = function(builder, s)
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
     { key = "color_panel", create = PC.create_color_panel }, { key = "revive_panel", create = PC.create_revive_panel },
     { key = "move_input", create = mount_move_input, native = true },
-    { key = "skill_button", create = function(_, f) return create_hud_button(s, f, true) end, control = true },
-    { key = "leaderboard_toggle", create = function(_, f) return create_hud_button(s, f, false) end, control = true },
+    { key = "skill_input", create = mount_skill_input, native = true },
+    { key = "leaderboard_toggle", create = function(_, f) return create_leaderboard_toggle(s, f) end, control = true },
   }
   if Kernel.DevConfig.GM_ENABLED == true then slots[#slots + 1] = { key = "gm_panel", create = create_gm_panel } end
 
