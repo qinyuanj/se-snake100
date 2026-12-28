@@ -292,15 +292,17 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
     assert.is_true(#received == 1 and received[1].type == MT.SNAPSHOT and #received[1].snakes == 0)
     assert.is_true(BS.send(ArenaHelpers.select_color_message(2, "color-e2e", 7)))
     fake:advance_time(step_s)
-    assert.is_true(#received == 3 and received[2].type == MT.EVENT
+    -- tick 4 选色出生立即单播首帧快照，tick 6 再发周期快照，共收到 4 条（旧快照 + SPAWN 事件 + 2 份快照）。
+    assert.is_true(#received == 4 and received[2].type == MT.EVENT
       and received[2].events[1].event_type == Protocol.EVENT_TYPES.SPAWN
-      and received[3].type == MT.SNAPSHOT and player_count(received[3]) == 1 and #boards >= 2)
-    fields(received[3].snakes[1], { account_id = "acc-1", color_index = 7 })
+      and received[3].type == MT.SNAPSHOT and received[3].tick == Protocol.SNAPSHOT.INTERVAL_TICKS + 1
+      and received[4].type == MT.SNAPSHOT and player_count(received[4]) == 1 and #boards >= 2)
+    fields(received[4].snakes[1], { account_id = "acc-1", color_index = 7 })
     local mismatched = assert(valid_wire:gsub('"version":3', '"version":2', 1))
     assert.are_not.equal(valid_wire, mismatched)
     fake:remote(CH.COMMAND):FireServer(mismatched)
     fake:advance_time(step_s)
-    assert.is_true(#received == 4 and received[4].type == MT.SNAPSHOT and player_count(received[4]) == 1)
+    assert.is_true(#received == 5 and received[5].type == MT.SNAPSHOT and player_count(received[5]) == 1)
     local sd, cd = ServerApp.Host.dispose(), BS.dispose()
     assert.is_true(sd and cd and fake.heartbeat:listener_count() == 0
       and fake:remote(CH.COMMAND).OnServerEvent:listener_count() == 0)

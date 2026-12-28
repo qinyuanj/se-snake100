@@ -3,24 +3,17 @@ local Kernel = require("common.arena_rules.api")
 local State = require("server.arena.state")
 local Collision = require("server.arena.collision")
 
-local Config, Attributes = Kernel.Config, State.Attributes
-local sqrt, abs, atan, min, max = math.sqrt, math.abs, math.atan, math.min, math.max
-local TICK_RATE, TWO_PI = Config.TICK_RATE, math.pi * 2
-local MAX_TURN_RAD_PER_TICK = math.rad(Config.MOVEMENT.TURN_RATE_DEG_PER_S) / TICK_RATE
-local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
-local CONTACT_EPSILON_M, DIRECTION_EPSILON = 1e-9, 1e-10
-local WALL_RETURN_LOOKAHEAD_TICKS = 2
+local Config, Attributes, MovementStep = Kernel.Config, State.Attributes, Kernel.MovementStep
+local sqrt, atan, max = math.sqrt, math.atan, math.max
+local TICK_RATE = Config.TICK_RATE
+local MAX_TURN_RAD_PER_TICK = MovementStep.MAX_TURN_RAD_PER_TICK
+local HALF_WIDTH_M, HALF_HEIGHT_M = MovementStep.HALF_WIDTH_M, MovementStep.HALF_HEIGHT_M
 local PATH_INITIAL_CAPACITY = 128
 
 local Movement = {}
 
 local function is_finite_number(v)
   return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
-end
-
-local function normalize_angle(rad)
-  local normalized = rad % TWO_PI
-  return normalized > math.pi and (normalized - TWO_PI) or normalized
 end
 
 local function ring_index(start, capacity, offset)
@@ -167,120 +160,12 @@ function Movement.set_direction_input(snake, direction_x, direction_y, tick)
   snake.target_heading_rad = atan(direction_y, direction_x)
 end
 
-local function direction_components(angle)
-  local dx = abs(angle) == math.pi / 2 and 0 or math.cos(angle)
-  local dy = angle % math.pi == 0 and 0 or math.sin(angle)
-  return dx, dy
-end
-
-local function distance_to_edge(position_m, direction, limit_m)
-  if direction > 0 then
-    return (limit_m - position_m) / direction, 1
-  elseif direction < 0 then
-    return (-limit_m - position_m) / direction, -1
-  end
-  return math.huge, 0
-end
-
-local function turn_towards(heading, target)
-  local delta = normalize_angle(target - heading)
-  if delta > MAX_TURN_RAD_PER_TICK then
-    return normalize_angle(heading + MAX_TURN_RAD_PER_TICK)
-  elseif delta < -MAX_TURN_RAD_PER_TICK then
-    return normalize_angle(heading - MAX_TURN_RAD_PER_TICK)
-  end
-  return normalize_angle(target)
-end
-
-local function follow_wall_turn(snake, limit_x, limit_y, step_m, input_x, input_y)
-  local sign = snake.wall_turn_sign
-  local tangent = snake.wall_tangent_rad
-  local tx, ty = direction_components(tangent)
-  local nx, ny = -sign * ty, sign * tx
-  if input_x * nx + input_y * ny < 0 or input_x * tx + input_y * ty < -DIRECTION_EPSILON then
-    snake.wall_turn_sign = 0
-    return turn_towards(snake.heading_rad, snake.target_heading_rad)
-  end
-  if normalize_angle(tangent - snake.heading_rad) * sign > DIRECTION_EPSILON then
-    return turn_towards(snake.heading_rad, tangent)
-  end
-  -- 瞄准墙上前方两拍的位置，临近内缘时保留一拍转角，避免渐近而永不触边。
-  local gap_m = nx ~= 0 and limit_x - nx * snake.x_m or limit_y - ny * snake.y_m
-  local approach = max(MAX_TURN_RAD_PER_TICK, atan(gap_m, step_m * WALL_RETURN_LOOKAHEAD_TICKS))
-  return turn_towards(snake.heading_rad, tangent + sign * approach)
-end
-
-local function steer(snake, limit_x, limit_y, step_m)
-  local heading = snake.heading_rad
-  if not snake.has_direction_input then return heading end
-  local target = snake.target_heading_rad
-  local vertical = abs(snake.x_m) == limit_x and abs(heading) == math.pi / 2
-  local horizontal = abs(snake.y_m) == limit_y and heading % math.pi == 0
-  if snake.wall_turn_sign ~= 0 then
-    return follow_wall_turn(snake, limit_x, limit_y, step_m, direction_components(target))
-  end
-  if vertical or horizontal then
-    local dx, dy = direction_components(target)
-    local outward = vertical and dx * snake.x_m or dy * snake.y_m
-    if outward >= 0 then
-      local tangent = vertical and dy or dx
-      local forward = vertical and math.sin(heading) or math.cos(heading)
-      local along = tangent * forward
-      if along > DIRECTION_EPSILON then snake.leaving_corner = false end
-      if snake.leaving_corner or outward == 0 or along >= -DIRECTION_EPSILON then return heading end
-      -- 两条反向切线相差恰好半圈，首拍必须选经过场内的一侧。
-      local cross = vertical and forward * snake.x_m or -forward * snake.y_m
-      snake.wall_turn_sign = cross > 0 and 1 or -1
-      snake.wall_tangent_rad = normalize_angle(heading + math.pi)
-      return normalize_angle(heading + snake.wall_turn_sign * MAX_TURN_RAD_PER_TICK)
-    end
-  end
-  snake.leaving_corner = false
-  return turn_towards(heading, target)
-end
-
-local function advance(snake, radius_m, remaining_m)
-  local limit_x, limit_y = HALF_WIDTH_M - radius_m, HALF_HEIGHT_M - radius_m
-  constrain_head(snake, limit_x, limit_y)
-  snake.heading_rad = steer(snake, limit_x, limit_y, remaining_m)
-  local x, y = snake.x_m, snake.y_m
-  local dx, dy = direction_components(snake.heading_rad)
-  while true do
-    local to_x, side_x = distance_to_edge(x, dx, limit_x)
-    local to_y, side_y = distance_to_edge(y, dy, limit_y)
-    local travel_m = min(to_x, to_y)
-    if travel_m > remaining_m + CONTACT_EPSILON_M then break end
-    if abs(to_x - to_y) <= CONTACT_EPSILON_M then
-      x, y = side_x * limit_x, side_y * limit_y
-      dx, dy = 0, -side_y
-    elseif to_x < to_y then
-      x, y = side_x * limit_x, y + dy * to_x
-      dx, dy = 0, abs(dy) > DIRECTION_EPSILON and side_y or -side_x
-      if dy * y >= limit_y - CONTACT_EPSILON_M then dy = -dy end
-    else
-      x, y = x + dx * to_y, side_y * limit_y
-      dx, dy = abs(dx) > DIRECTION_EPSILON and side_x or side_y, 0
-      if dx * x >= limit_x - CONTACT_EPSILON_M then dx = -dx end
-    end
-    snake.leaving_corner, snake.wall_turn_sign = false, 0
-    if snake.has_direction_input and abs(x) >= limit_x - CONTACT_EPSILON_M
-      and abs(y) >= limit_y - CONTACT_EPSILON_M
-    then
-      local input_x, input_y = direction_components(snake.target_heading_rad)
-      snake.leaving_corner = input_x * x >= 0 and input_y * y >= 0
-    end
-    remaining_m = max(0, remaining_m - travel_m)
-    append_path_point(snake, x, y)
-    snake.heading_rad = atan(dy, dx)
-  end
-  snake.x_m, snake.y_m = x + dx * remaining_m, y + dy * remaining_m
-  return limit_x, limit_y
-end
-
 local function step_snake(snake, tick)
   local step_m = Attributes.speed_mps(snake, tick) / TICK_RATE
   local radius_m = Collision.effective_radius_m(snake, tick)
-  local limit_x, limit_y = advance(snake, radius_m, step_m)
+  local limit_x, limit_y = MovementStep.advance_head(
+    snake, radius_m, step_m, MAX_TURN_RAD_PER_TICK, append_path_point
+  )
   local spacing_m = Attributes.follow_spacing_m(snake, tick)
   append_path_point(snake, snake.x_m, snake.y_m)
   trim_path(snake, spacing_m)

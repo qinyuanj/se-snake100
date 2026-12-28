@@ -200,8 +200,10 @@ end
 ---@return table
 function ArenaView:advance(delta_seconds)
   self._projection:advance(delta_seconds)
-  sync_streams(self, false, true)
-  return self._projection:view()
+  local view = self._projection:view()
+  local visual_dirty = self._visual_model:sync_snake_poses(view.snakes)
+  sync_streams(self, visual_dirty, true)
+  return view
 end
 
 ---@return table
@@ -212,6 +214,24 @@ end
 ---@param account_id string?
 function ArenaView:set_local_account_id(account_id)
   self._projection:set_local_account_id(account_id)
+end
+
+---@param dx number
+---@param dy number
+function ArenaView:set_local_desired_direction(dx, dy)
+  self._projection:set_local_desired_direction(dx, dy)
+end
+
+---@param seq integer
+---@param dx number
+---@param dy number
+function ArenaView:record_local_input(seq, dx, dy)
+  self._projection:record_local_input(seq, dx, dy)
+end
+
+---@return table
+function ArenaView:prediction_stats()
+  return self._projection:prediction_stats()
 end
 
 ---@param factory table
@@ -229,12 +249,21 @@ end
 
 ---@return boolean, string?
 function ArenaView:dispose()
-  if self._disposed and self._entity_renderer == nil and self._visual_renderer == nil then return true end
+  if self._disposed and self._entity_renderer == nil and self._visual_renderer == nil and self._factory == nil then
+    return true
+  end
   self._disposed = true
+  local fac = self._factory
+  if fac ~= nil then fac._disposing = true end
   local entity_ok, visual_ok
   self._entity_renderer, entity_ok = dispose_renderer(self._entity_renderer)
   self._visual_renderer, visual_ok = dispose_renderer(self._visual_renderer)
-  if not entity_ok or not visual_ok then return false, "render_dispose_failed" end
+  local pool_ok = true
+  if fac ~= nil and type(fac.dispose) == "function" then
+    local ok, done = pcall(fac.dispose, fac)
+    pool_ok = ok and done ~= false
+  end
+  if not entity_ok or not visual_ok or not pool_ok then return false, "render_dispose_failed" end
   self._factory = nil
   return true
 end

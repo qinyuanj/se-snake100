@@ -176,6 +176,13 @@ local function enter_session(state, account_id)
   Accounts.ensure(state, account_id)
   local session = {
     color_index = nil, entity_id = nil, session_revive_count = 0, revive_waiting = nil,
+    last_input_seq = nil,
+    aoi_center_x = nil, aoi_center_y = nil,
+    aoi_snakes = {}, aoi_snakes_next = {},
+    aoi_pickups = {}, aoi_pickups_next = {},
+    aoi_placed = {}, aoi_placed_next = {},
+    aoi_projectiles = {}, aoi_projectiles_next = {},
+    aoi_effects = {}, aoi_effects_next = {},
     revive_waiting_buf = {
       total_ticks = 0, death_tick = 0, death_x_m = 0, death_y_m = 0,
       preserved = { score = 0, permanent_body_levels = 0, speed_pickup_count = 0, size_pickup_count = 0, magnet_pickup_count = 0, held_skill = false },
@@ -600,6 +607,8 @@ function Commands:_apply(state, events, entry, tick)
     local result = Commands.apply_purchase(state, entry.account_id, entry.message.product)
     Commands.push_purchase_result(events, tick, entry.account_id, entry.message.request_id, result)
   elseif msg_type == TYPES.DIRECTION_INPUT then
+    local session = state.sessions[entry.account_id]
+    if session ~= nil then session.last_input_seq = entry.message.seq end
     local snake = state:find_snake_by_account(entry.account_id)
     if snake ~= nil then Movement.set_direction_input(snake, entry.message.direction_x, entry.message.direction_y, tick) end
   elseif msg_type == TYPES.CAST_SKILL then

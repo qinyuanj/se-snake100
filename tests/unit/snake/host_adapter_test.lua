@@ -155,13 +155,15 @@ describe("server.gate Host 宿主适配", function()
     fields(snaps[1], { type = MT.SNAPSHOT, tick = SNAP_INT })
     cmd:FireServer(assert(Protocol.encode(H.select_color_message(2, "color-1", 7))))
     fake:advance_time(SNAP_S)
-    same({ 1, 1, 2, 1, true }, {
-      #events, #events[1].events, #snaps, player_count(snaps[2]), snaps[2].seq > events[1].seq,
+    -- tick 4 选色出生当拍立即单播首帧快照，tick 6 再发周期快照，共 3 份。
+    same({ 1, 1, 3, 1, true }, {
+      #events, #events[1].events, #snaps, player_count(snaps[3]), snaps[3].seq > events[1].seq,
     })
     fields(events[1], { type = MT.EVENT, channel = CH.EVENT })
     fields(events[1].events[1], { event_type = Protocol.EVENT_TYPES.SPAWN, account_id = "acc-1" })
-    fields(snaps[2], { type = MT.SNAPSHOT, tick = SNAP_INT * 2 })
-    fields(snaps[2].snakes[1], { account_id = "acc-1", color_index = 7 })
+    fields(snaps[2], { type = MT.SNAPSHOT, tick = SNAP_INT + 1 })
+    fields(snaps[3], { type = MT.SNAPSHOT, tick = SNAP_INT * 2 })
+    fields(snaps[3].snakes[1], { account_id = "acc-1", color_index = 7 })
 
     reset()
     local ev2, sn2, c2 = observe(CH.EVENT), observe(CH.SNAPSHOT), fake:remote(CH.COMMAND)
@@ -236,6 +238,7 @@ describe("server.gate Host 宿主适配", function()
         CH.REVIVE, p2, false, nil,
         { request_id = "batch-revive-p2", ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE },
       },
+      { CH.SNAPSHOT, p1, false, nil, { tick = 2 } },
       { CH.EVENT, nil, nil, { event_type = Protocol.EVENT_TYPES.SPAWN, tick = 3, account_id = "acc-2" } },
       { CH.SNAPSHOT, p1, nil, nil, { tick = 3 } }, { CH.SNAPSHOT, p2, nil, nil, { tick = 3 } },
       { CH.REVIVE, p1, false, nil, { request_id = "batch-revive-p1", ok = false } },
@@ -320,8 +323,9 @@ describe("server.gate Host 宿主适配", function()
       local self_s = assert(HH.find_snake_by_account(snaps[i], exp.acc))
       assert.is_nil(HH.find_snake_by_account(snaps[i], exp.excl))
       assert.is_nil(batch[i].payload.wire:find('"' .. exp.excl .. '"', 1, true))
-      for _, s in ipairs(snaps[i].snakes) do ok_t(min_dist_snake(self_s.x_m, self_s.y_m, s) <= CLIP_R + CLIP_TOL) end
-      for _, pk in ipairs(snaps[i].pickups) do ok_t(H.distance_between(self_s, pk) <= CLIP_R + CLIP_TOL) end
+      local clip_exit_r = CLIP_R + (Protocol.SNAPSHOT.CLIP_HYSTERESIS_M or 0) + CLIP_TOL
+      for _, s in ipairs(snaps[i].snakes) do ok_t(min_dist_snake(self_s.x_m, self_s.y_m, s) <= clip_exit_r) end
+      for _, pk in ipairs(snaps[i].pickups) do ok_t(H.distance_between(self_s, pk) <= clip_exit_r) end
     end
     assert.is_nil(snaps[3].local_player)
     assert.is_not_nil(HH.find_snake_by_account(snaps[3], "acc-1"))

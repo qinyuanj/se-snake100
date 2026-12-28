@@ -2,10 +2,12 @@
 local ConfigMod = require("common.arena_rules.config")
 local Formulas = require("common.arena_rules.formulas")
 local DevConfig = require("common.arena_rules.dev_config")
+local MovementStep = require("common.arena_rules.movement_step")
 
 return {
   Config = ConfigMod.Config,
   Formulas = Formulas,
+  MovementStep = MovementStep,
   AccountToken = ConfigMod.AccountToken,
   DevConfig = DevConfig,
   freeze = ConfigMod.freeze,

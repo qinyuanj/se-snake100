@@ -528,4 +528,13 @@ function M.cleanup_code(platform, token)
   }, "\n")
 end
 
+function M.telemetry_snapshot_code()
+  return table.concat({
+    "local Bootstrap = require('client.gate.api').Bootstrap",
+    "if type(Bootstrap.telemetry) ~= 'function' then return { ok = false, err = 'telemetry_unavailable' } end",
+    "local stats = Bootstrap.telemetry()",
+    "return { ok = stats ~= nil, stats = stats }",
+  }, "\n")
+end
+
 return M

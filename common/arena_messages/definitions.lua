@@ -2,8 +2,10 @@
 local RulesConfig = require("common.arena_rules.api").Config
 
 local VERSION = 3
--- 满员性能定标协议配置（ADR-0002）：模拟保持 30 Hz，快照按 10 Hz 广播并按本地蛇头裁剪。
-local SNAPSHOT = { BROADCAST_HZ = 10, CLIP_ENABLED = true, CLIP_RADIUS_M = 50, POSITION_DECIMALS = 3 }
+-- 满员性能定标协议配置（ADR-0002）：模拟保持 30 Hz，快照按 10 Hz 广播并按本地蛇头裁剪（含边界迟滞）。
+local SNAPSHOT = {
+  BROADCAST_HZ = 10, CLIP_ENABLED = true, CLIP_RADIUS_M = 50, CLIP_HYSTERESIS_M = 4, POSITION_DECIMALS = 3,
+}
 SNAPSHOT.INTERVAL_TICKS = assert(math.tointeger(RulesConfig.TICK_RATE / SNAPSHOT.BROADCAST_HZ))
 
 local CHANNELS = {
@@ -198,6 +200,7 @@ local LOCAL_PLAYER_SCHEMA = t_obj({
     { "remaining_ticks", TICKS }, { "total_ticks", TICKS },
     { "death_x_m", COORD }, { "death_y_m", COORD }, { "available_modes", t_arr(REVIVE_MODE_ENUM, 3) },
   }), true },
+  { "last_input_seq", t_int(0, LIMITS.MAX_SEQ), true },
 })
 
 local EVENT_BASE = { { "event_type", EVENT_TYPE_ENUM }, { "tick", TICKS } }

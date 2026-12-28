@@ -15,6 +15,7 @@ local flush_control
 local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HUD", "Leaderboard", "DevGM"
 -- 占位世界换算：待实机探针校准，不视为已证实的米与引擎单位换算事实。
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
+local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 192
 local DEV_GM_CHANNEL, LayoutUtil = Kernel.DevConfig.GM_CHANNEL, UiKit.LayoutUtil
 local valid_resolution = LayoutUtil.valid_resolution
 -- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆由当前 UI 模式按需显隐。
@@ -481,6 +482,7 @@ end
 ---@field _anim_z number?
 ---@field _anim_eid integer?
 ---@field _pivot_to function?
+---@field _unit_rot_dirty boolean[]
 local WorldRenderHandle = {}
 WorldRenderHandle.__index = WorldRenderHandle
 
@@ -537,6 +539,7 @@ function WorldRenderHandle:_apply_pickup_pose(time_s)
   local cf_new, pivot_to = fac._cframe12_new, self._pivot_to
   if cf_new ~= nil and pivot_to ~= nil then
     pivot_to(u, cf_new(tx, ty, tz, r00, r01, r02, r10, r11, r12, r20, r21, r22))
+    if self._unit_rot_dirty ~= nil then self._unit_rot_dirty[1] = true end
   else
     local pos = write_vec3(self._positions[1], tx, ty, tz)
     if pos == nil then error("vector3_construct_failed") end
@@ -548,22 +551,39 @@ function WorldRenderHandle:_apply_pickup_pose(time_s)
 end
 
 function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
+  local rot_dirty = self._unit_rot_dirty ~= nil and self._unit_rot_dirty[idx] == true
   local c = self._last_transforms[idx]
-  if c.x == px and c.y == py and c.z == pz and c.sx == sx and c.sy == sy and c.sz == sz then return end
+  if not rot_dirty and c.x == px and c.y == py and c.z == pz and c.sx == sx and c.sy == sy and c.sz == sz then return end
   local pos, scale = write_vec3(self._positions[idx], px, py, pz), write_vec3(self._scales[idx], sx, sy, sz)
   if pos == nil or scale == nil then error("vector3_construct_failed") end
+  if rot_dirty then
+    -- 对象池跨类型复用时清零前序 PivotTo 写入的旋转，防止地面圆环/蛇身继承 28 度拾取物倾角。
+    local cf_new = self._factory._cframe12_new
+    if cf_new ~= nil and type(unit.PivotTo) == "function" then
+      pcall(unit.PivotTo, unit, cf_new(px, py, pz, 1, 0, 0, 0, 1, 0, 0, 0, 1))
+    end
+    self._unit_rot_dirty[idx] = false
+  end
   unit.Position, unit.Scale = pos, scale
   c.x, c.y, c.z, c.sx, c.sy, c.sz = px, py, pz, sx, sy, sz
 end
 
 function WorldRenderHandle:update(desc)
   local mesh_ch, units, p, fb = false, self._units, desc.mesh_id, desc.fallback_mesh_id
+  local unit_meshes = self._unit_meshes
   if p ~= self._mesh_id or fb ~= self._fallback_mesh_id or self._applied_mesh_id == nil then
     self._mesh_id, self._fallback_mesh_id, mesh_ch, self._applied_mesh_id = p, fb, true, nil
     for i = 1, #units do
+      ---@type any
       local u = units[i]
-      local got = (u ~= nil and u.SetRenderMeshWithDefaultSkin ~= nil)
-        and (try_mesh(u, p) and p or (fb ~= p and try_mesh(u, fb) and fb or nil)) or nil
+      local cur_mesh = unit_meshes ~= nil and unit_meshes[i] or nil
+      local got = nil
+      if cur_mesh ~= nil and (cur_mesh == p or (p == nil and cur_mesh == fb)) then
+        got = cur_mesh
+      elseif u ~= nil and u.SetRenderMeshWithDefaultSkin ~= nil then
+        got = try_mesh(u, p) and p or (fb ~= p and try_mesh(u, fb) and fb or nil)
+        if unit_meshes ~= nil then unit_meshes[i] = got end
+      end
       if self._applied_mesh_id == nil then self._applied_mesh_id = got end
     end
   end
@@ -624,24 +644,177 @@ function WorldRenderHandle:update(desc)
     local thick = (desc.shape == "ring" and sym >= sxm * 0.5) and (sxm * 0.18) or sym
     sx, sy, sz = sxm * us / bx, thick * us / by, szm * us / bz
   end
+  if desc.kind == "SnakeHead" and count == 1 and desc.heading_rad ~= nil
+    and self._factory._cframe12_new ~= nil and self._pivot_to ~= nil
+  then
+    local px, pz = (desc.x_m or 0) * us, (desc.y_m or 0) * us
+    local heading = desc.heading_rad
+    local bank_roll = math.max(-0.26, math.min(0.26, (desc.turn_lead_rad or 0) * 0.45))
+    local c = self._last_transforms[1]
+    self:_set_scale_only(1, units[1], sx, sy, sz)
+    if c.x ~= px or c.y ~= py or c.z ~= pz or c.heading ~= heading or c.roll ~= bank_roll then
+      -- 局部 +X 对齐前进向量 (cos h, 0, sin h)，绕局部前进轴 +X 侧倾须传入 RotX 参数位 (cb, sb)。
+      local cb, sb = math.cos(bank_roll), math.sin(bank_roll)
+      local tx, ty, tz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = PickupPose.compose_cframe_components(
+        px, py, pz, -heading, cb, sb, 1, 0, 0, 0, 0
+      )
+      self._pivot_to(units[1], self._factory._cframe12_new(tx, ty, tz, r00, r01, r02, r10, r11, r12, r20, r21, r22))
+      if self._unit_rot_dirty ~= nil then self._unit_rot_dirty[1] = true end
+      c.x, c.y, c.z, c.heading, c.roll = px, py, pz, heading, bank_roll
+    end
+    return
+  end
   for i = 1, count do
     self:_set_transform(i, units[i], (desc.x_m or 0) * us, py, (desc.y_m or 0) * us, sx, sy, sz)
   end
 end
 
-function WorldRenderHandle:destroy()
+local function destroy_raw_unit(u)
+  if u == nil or u.Destroy == nil then return true end
+  local ok, done = pcall(u.Destroy, u)
+  return ok and done ~= false
+end
+
+local function evict_oldest_pooled_unit(fac)
+  local buckets = fac._pool_buckets
+  if buckets == nil then return end
+  ---@type string?
+  local oldest_key = nil
+  ---@type integer?
+  local oldest_idx = nil
+  local oldest_seq = math.huge
+  for key, list in pairs(buckets) do
+    for i = 1, #list do
+      local entry = list[i]
+      if entry.seq < oldest_seq then
+        oldest_key, oldest_idx, oldest_seq = key, i, entry.seq
+      end
+    end
+  end
+  if oldest_key == nil or oldest_idx == nil then return end
+  local list = buckets[oldest_key]
+  local evicted = table.remove(list, oldest_idx)
+  fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
+  fac._pool_evicts = (fac._pool_evicts or 0) + 1
+  if not destroy_raw_unit(evicted.unit) then
+    local failed = fac._pool_failed_destroy
+    if failed == nil then
+      failed = {}
+      fac._pool_failed_destroy = failed
+    end
+    failed[#failed + 1] = evicted.unit
+  end
+end
+
+local function release_unit_to_pool(fac, u, pos, scale, mesh_id, rot_dirty)
+  if fac == nil or fac._disposing == true or type(mesh_id) ~= "string" or mesh_id == "" then
+    return destroy_raw_unit(u)
+  end
+  -- SE 池化约束：不修改 Name（防 Duplicated UnitID revoking），仅隐藏并按同 mesh 桶复用。
+  pcall(write_raw, u, "ModelVisible", nil, false)
+  local buckets = fac._pool_buckets
+  local bucket = buckets[mesh_id]
+  if bucket == nil then
+    bucket = {}
+    buckets[mesh_id] = bucket
+  end
+  fac._pool_seq = (fac._pool_seq or 0) + 1
+  bucket[#bucket + 1] = {
+    unit = u, pos = pos, scale = scale, mesh_id = mesh_id, seq = fac._pool_seq, rot_dirty = rot_dirty == true,
+  }
+  fac._pool_size = (fac._pool_size or 0) + 1
+  while fac._pool_size > (fac._pool_capacity or RENDER_POOL_CAPACITY) do
+    evict_oldest_pooled_unit(fac)
+  end
+  return true
+end
+
+local function acquire_pooled_unit(fac, mesh_id)
+  if fac == nil or fac._disposing == true or type(mesh_id) ~= "string" or mesh_id == "" then return nil end
+  local buckets = fac._pool_buckets
+  local bucket = buckets ~= nil and buckets[mesh_id] or nil
+  if bucket == nil or #bucket == 0 then return nil end
+  local entry = bucket[#bucket]
+  bucket[#bucket] = nil
+  fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
+  fac._pool_hits = (fac._pool_hits or 0) + 1
+  pcall(write_raw, entry.unit, "ModelVisible", nil, true)
+  return entry
+end
+
+local function dispose_visual_pool(fac)
+  fac._disposing = true
+  local all_ok = true
+  local buckets = fac._pool_buckets
+  if buckets ~= nil then
+    for key, list in pairs(buckets) do
+      local rem = {}
+      for i = 1, #list do
+        local entry = list[i]
+        if not destroy_raw_unit(entry.unit) then
+          rem[#rem + 1] = entry
+          all_ok = false
+        else
+          fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
+        end
+      end
+      buckets[key] = #rem > 0 and rem or nil
+    end
+  end
+  local failed = fac._pool_failed_destroy
+  if failed ~= nil and #failed > 0 then
+    local rem = {}
+    for i = 1, #failed do
+      if not destroy_raw_unit(failed[i]) then
+        rem[#rem + 1] = failed[i]
+        all_ok = false
+      end
+    end
+    fac._pool_failed_destroy = rem
+  end
+  return all_ok
+end
+
+local function destroy_handle_raw(self)
   unregister_animated(self)
   self._anim_cal, self._last_anim_time = nil, nil
   local rem = {}
   for i = 1, #self._units do
     local u = self._units[i]
-    if u ~= nil and u.Destroy ~= nil then
-      local ok, done = pcall(u.Destroy, u)
-      if not ok or done == false then rem[#rem + 1] = u end
+    if u ~= nil and not destroy_raw_unit(u) then rem[#rem + 1] = u end
+  end
+  self._units = rem
+  if #rem == 0 then
+    self._positions, self._scales, self._last_transforms, self._unit_meshes, self._pivot_to = {}, {}, {}, {}, nil
+  end
+  return #rem == 0
+end
+
+function WorldRenderHandle:destroy()
+  unregister_animated(self)
+  self._anim_cal, self._last_anim_time = nil, nil
+  local fac = self._factory
+  local unit_meshes, rot_dirty = self._unit_meshes, self._unit_rot_dirty
+  local rem, rem_pos, rem_scale, rem_mesh, rem_rot = {}, {}, {}, {}, {}
+  for i = 1, #self._units do
+    local u = self._units[i]
+    if u ~= nil then
+      local pos, sc = self._positions[i], self._scales[i]
+      local mid = unit_meshes ~= nil and unit_meshes[i] or self._applied_mesh_id
+      local rdirty = rot_dirty ~= nil and rot_dirty[i] == true
+      if not release_unit_to_pool(fac, u, pos, sc, mid, rdirty) then
+        local n = #rem + 1
+        rem[n], rem_pos[n], rem_scale[n], rem_mesh[n], rem_rot[n] = u, pos, sc, mid, rdirty
+      end
     end
   end
   self._units = rem
-  if #rem == 0 then self._positions, self._scales, self._last_transforms, self._pivot_to = {}, {}, {}, nil end
+  if #rem == 0 then
+    self._positions, self._scales, self._last_transforms, self._unit_meshes, self._unit_rot_dirty, self._pivot_to =
+      {}, {}, {}, {}, {}, nil
+  else
+    self._positions, self._scales, self._unit_meshes, self._unit_rot_dirty = rem_pos, rem_scale, rem_mesh, rem_rot
+  end
   return #rem == 0
 end
 
@@ -650,6 +823,11 @@ end
 ---@field _anim_time_s number
 ---@field _animated_handles ClientWorldRenderHandle[]
 ---@field _cframe12_new function?
+---@field _create_unit_count integer?
+---@field _pool_hits integer?
+---@field _pool_misses integer?
+---@field _pool_size integer?
+---@field _pool_evicts integer?
 ---@field create fun(self: ClientWorldRenderFactory, desc: table): ClientWorldRenderHandle?
 ---@field advance_clock fun(self: ClientWorldRenderFactory, dt: number)
 ---@field step_animations fun(self: ClientWorldRenderFactory, dt: number)
@@ -697,28 +875,44 @@ local function compute_initial_scale(desc, us)
 end
 
 local function create_render_handle(fac, desc)
-  local h = setmetatable({ _factory = fac, _units = {}, _positions = {}, _scales = {}, _last_transforms = {} },
-    WorldRenderHandle)
+  local h = setmetatable({
+    _factory = fac, _units = {}, _positions = {}, _scales = {}, _last_transforms = {}, _unit_meshes = {},
+    _unit_rot_dirty = {},
+  }, WorldRenderHandle)
   local count = desc.shape == "trail" and 5
     or (desc.shape == "line" and math.max(2, math.min(8, math.ceil(desc.length_m or 0))) or 1)
+  local want_mesh = desc.mesh_id or desc.fallback_mesh_id
   -- SE sdk 10.0.404 实测约束：CreateUnit 构造期传入 Scale=(1,1,1) 再同帧 SetRenderMeshWithDefaultSkin + 改 Scale
-  -- 会导致渲染侧停留在构造期 Scale；须在 CreateUnit 时直接写入目标初始 Scale。
+  -- 会导致渲染侧停留在构造期 Scale；须在 CreateUnit 时直接写入目标初始 Scale，同 mesh 池化复用则跳过换肤。
   local isx, isy, isz = compute_initial_scale(desc, fac._meters_to_units)
   for _ = 1, count do
-    local pos, scale = new_vec3(0, 0, 0), new_vec3(isx, isy, isz)
-    -- 禁用静态优化（eggy-se-perf）：客户端动态渲染实体需实时移动与旋转。
-    local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
-      Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = 1,
-      UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
-    })
-    if ok and u ~= nil then
+    local pooled = acquire_pooled_unit(fac, want_mesh)
+    if pooled ~= nil then
       local idx = #h._units + 1
-      h._units[idx], h._positions[idx], h._scales[idx], h._last_transforms[idx] = u, pos, scale, {}
+      local u = pooled.unit
+      h._units[idx], h._positions[idx], h._scales[idx] = u, pooled.pos, pooled.scale
+      h._last_transforms[idx], h._unit_meshes[idx] = {}, pooled.mesh_id
+      h._unit_rot_dirty[idx] = pooled.rot_dirty == true
       if idx == 1 and type(u.PivotTo) == "function" then h._pivot_to = u.PivotTo end
+    else
+      local pos, scale = new_vec3(0, 0, 0), new_vec3(isx, isy, isz)
+      -- 禁用静态优化（eggy-se-perf）：客户端动态渲染实体需实时移动与旋转。
+      local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
+        Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = 1,
+        UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
+      })
+      if ok and u ~= nil then
+        fac._create_unit_count = (fac._create_unit_count or 0) + 1
+        fac._pool_misses = (fac._pool_misses or 0) + 1
+        local idx = #h._units + 1
+        h._units[idx], h._positions[idx], h._scales[idx], h._last_transforms[idx] = u, pos, scale, {}
+        h._unit_rot_dirty[idx] = false
+        if idx == 1 and type(u.PivotTo) == "function" then h._pivot_to = u.PivotTo end
+      end
     end
   end
   if #h._units == 0 or not pcall(h.update, h, desc) then
-    h:destroy()
+    destroy_handle_raw(h)
     return nil
   end
   return h
@@ -773,6 +967,10 @@ end
 ---@field key_d boolean
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
+---@field buf_active boolean  -- UI 切态窗口内是否缓冲了未送出的摇杆方向
+---@field buf_x number        -- 切态缓冲世界方向 X
+---@field buf_z number        -- 切态缓冲世界方向 Z
+---@field buf_expires_s number -- 切态缓冲截止时钟（秒）
 
 local function set_native_joystick_enabled(enabled)
   local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
@@ -788,6 +986,7 @@ local function clear_move_input(s)
   if mi == nil then return end
   mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
   mi.key_w, mi.key_a, mi.key_s, mi.key_d = false, false, false, false
+  mi.buf_active, mi.buf_x, mi.buf_z, mi.buf_expires_s = false, 0, 0, 0
   if not mi.active then return end
   mi.active = false
   if s.input ~= nil then s.input:set_direction(0, 0) end
@@ -866,9 +1065,13 @@ local function sync_move_direction(s)
   end
   if wx ~= 0 or wz ~= 0 then
     mi.active = true
+    s.last_input_sample_s = s.clock_s
+    if s.arena_view ~= nil then s.arena_view:set_local_desired_direction(wx, wz) end
     s.input:set_direction(wx, wz)
   elseif mi.active then
     mi.active = false
+    s.last_input_sample_s = s.clock_s
+    if s.arena_view ~= nil then s.arena_view:set_local_desired_direction(0, 0) end
     s.input:set_direction(0, 0)
   end
 end
@@ -901,6 +1104,44 @@ local function reconcile_keyboard_keys(s)
   if changed and not mi.joy_active then sync_move_direction(s) end
 end
 
+local function read_joystick_snapshot(uis)
+  if uis == nil then return nil, nil, nil end
+  local get_vec, get_len = uis.GetJoystickMoveVector, uis.GetJoystickMoveLength
+  if type(get_vec) ~= "function" then return nil, nil, nil end
+  local ok_v, vec = pcall(get_vec, uis)
+  if not ok_v or vec == nil then return nil, nil, nil end
+  local len = nil
+  if type(get_len) == "function" then
+    local ok_l, raw_len = pcall(get_len, uis)
+    if ok_l and is_finite(raw_len) then len = raw_len end
+  end
+  local vx, vy = vec.x, vec.y
+  if not is_finite(vx) or not is_finite(vy) then return nil, nil, nil end
+  return vx, vy, len
+end
+
+local function sync_joystick_and_buffer_on_hud_enter(s)
+  local mi = s.move_input
+  if mi == nil or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
+  local vx, vy, len = read_joystick_snapshot(mi.uis)
+  if vx ~= nil and vy ~= nil then
+    local wx, wz = map_screen_direction(vx, vy, len, resolve_world(true))
+    if wx ~= nil and (wx ~= 0 or wz ~= 0) then
+      mi.joy_active, mi.joy_x, mi.joy_z = true, wx, wz
+      mi.buf_active = false
+      sync_move_direction(s)
+      return
+    end
+  end
+  if mi.buf_active and s.clock_s <= mi.buf_expires_s and (mi.buf_x ~= 0 or mi.buf_z ~= 0) then
+    mi.joy_active, mi.joy_x, mi.joy_z = true, mi.buf_x, mi.buf_z
+    mi.buf_active = false
+    sync_move_direction(s)
+  else
+    mi.buf_active = false
+  end
+end
+
 local function sync_keyboard_keys_on_hud_enter(s)
   local mi = s.move_input
   if mi == nil or mi.uis == nil then return end
@@ -913,7 +1154,7 @@ local function sync_keyboard_keys_on_hud_enter(s)
   local d = is_key_down(uis, kc.D)
   if w == nil and a == nil and sv == nil and d == nil then return end
   mi.key_w, mi.key_a, mi.key_s, mi.key_d = w == true, a == true, sv == true, d == true
-  if mi.key_w or mi.key_a or mi.key_s or mi.key_d then sync_move_direction(s) end
+  if (mi.key_w or mi.key_a or mi.key_s or mi.key_d) and not mi.joy_active then sync_move_direction(s) end
 end
 
 local function project_joystick(s, vis)
@@ -1021,7 +1262,10 @@ local function sync_panel_mode(s, mode, full)
     tog:set_text(mode == M_LB and "关闭榜单" or "榜单")
   end
   s.active_ui_mode = mode
-  if mode == M_HUD and prev_mode ~= M_HUD then sync_keyboard_keys_on_hud_enter(s) end
+  if mode == M_HUD and prev_mode ~= M_HUD then
+    sync_joystick_and_buffer_on_hud_enter(s)
+    sync_keyboard_keys_on_hud_enter(s)
+  end
 end
 
 local function refresh_resolution(s)
@@ -1039,6 +1283,7 @@ local function mount_move_input(s, scope)
   local mi = {
     uis = uis, active = false, joy_active = false, joy_x = 0, joy_z = 0,
     key_w = false, key_a = false, key_s = false, key_d = false, visible = false, synced = false,
+    buf_active = false, buf_x = 0, buf_z = 0, buf_expires_s = 0,
   }
 
   local function connect_sig(sig, cb)
@@ -1049,12 +1294,22 @@ local function mount_move_input(s, scope)
   -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
   connect_sig(uis.JoystickStart, function() end)
   connect_sig(uis.JoystickMove, function(x, y, length)
-    if active_session ~= s or s.input == nil or s.move_input ~= mi
-      or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
-      return
-    end
+    if active_session ~= s or s.input == nil or s.move_input ~= mi then return end
     local wx, wz = map_screen_direction(x, y, length, resolve_world(true))
     if wx == nil then return end
+    if s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
+      -- 选色/复活/切态过渡窗口（非主动打开榜单或 GM 弹窗）缓存最新有效摇杆方向，待进入 HUD 首帧无缝衔接。
+      if s.panel_intent == nil and not s.release_capture then
+        if wx == 0 and wz == 0 then
+          mi.buf_active, mi.buf_x, mi.buf_z = false, 0, 0
+        else
+          mi.buf_active, mi.buf_x, mi.buf_z = true, wx, wz
+          mi.buf_expires_s = s.clock_s + INPUT_BUFFER_WINDOW_S
+        end
+      end
+      return
+    end
+    mi.buf_active = false
     if wx == 0 and wz == 0 then
       mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
     else
@@ -1064,6 +1319,7 @@ local function mount_move_input(s, scope)
   end)
   connect_sig(uis.JoystickEnd, function()
     if active_session ~= s or s.move_input ~= mi then return end
+    mi.buf_active, mi.buf_x, mi.buf_z = false, 0, 0
     mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
     sync_move_direction(s)
   end)
@@ -1178,6 +1434,23 @@ end
 ---@field move_input ClientMoveInput?
 ---@field pending_controls table<table, integer>
 ---@field control_pass integer
+---@field clock_s number
+---@field last_input_sample_s number?
+---@field last_input_send_s number?
+---@field last_input_throttle_ms number
+---@field last_input_seq integer
+---@field last_snap_recv_s number?
+---@field last_snap_interval_ms number
+---@field snap_recv_count integer
+---@field last_spawn_req_s number?
+---@field last_spawn_first_snap_ms number?
+---@field last_spawn_first_move_ms number?
+---@field spawn_create_unit_base integer
+---@field spawn_create_unit_count integer
+---@field spawn_track_active boolean
+---@field spawn_has_pos boolean
+---@field spawn_prev_x number
+---@field spawn_prev_y number
 
 local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPSHOT }
 local channel = Channel.new()
@@ -1241,6 +1514,36 @@ local function apply_receipt(s, msg)
   end
 end
 
+local function find_local_snake_in_view(view)
+  local eid, snakes = view ~= nil and view.local_entity_id or nil, view ~= nil and view.snakes or nil
+  if eid == nil or snakes == nil then return nil end
+  for i = 1, #snakes do
+    local sn = snakes[i]
+    if sn.entity_id == eid then return sn end
+  end
+  return nil
+end
+
+local function observe_spawn_telemetry(s, view, is_snapshot)
+  if not s.spawn_track_active or s.last_spawn_req_s == nil then return end
+  local local_snake = find_local_snake_in_view(view)
+  if local_snake == nil then return end
+  if not s.spawn_has_pos then
+    if is_snapshot then
+      local cur_creates = s.visual_factory ~= nil and (s.visual_factory._create_unit_count or 0) or 0
+      s.last_spawn_first_snap_ms = math.max(0, (s.clock_s - s.last_spawn_req_s) * 1000)
+      s.spawn_create_unit_count = math.max(0, cur_creates - s.spawn_create_unit_base)
+      s.spawn_prev_x, s.spawn_prev_y, s.spawn_has_pos = local_snake.x_m, local_snake.y_m, true
+    end
+    return
+  end
+  local dx, dy = local_snake.x_m - s.spawn_prev_x, local_snake.y_m - s.spawn_prev_y
+  if dx * dx + dy * dy > 1e-4 then
+    s.last_spawn_first_move_ms = math.max(0, (s.clock_s - s.last_spawn_req_s) * 1000)
+    s.spawn_track_active = false
+  end
+end
+
 local function advance(s, dt)
   local valid_dt, av, inp = is_finite(dt), s.arena_view, s.input
   if s.local_account_id == nil then
@@ -1251,11 +1554,15 @@ local function advance(s, dt)
     end
   end
   local sdt = valid_dt and math.max(0, dt) or 0
+  s.clock_s = s.clock_s + sdt
   if s.poll_mount ~= nil then s.poll_mount(sdt) end
   if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.advance_clock) == "function" then
     s.visual_factory:advance_clock(dt)
   end
-  if valid_dt and av ~= nil then av:advance(dt) end
+  if valid_dt and av ~= nil then
+    av:advance(dt)
+    if s.spawn_track_active then observe_spawn_telemetry(s, av:view(), false) end
+  end
   if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.step_animations) == "function" then
     s.visual_factory:step_animations(0)
   end
@@ -1308,7 +1615,29 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     s.local_account_id, s.arena_view = aid, av
     s.input = Input.new({ send = function(msg)
       if active_session ~= s then return false, "not_initialized" end
-      return Bootstrap.send(msg)
+      local ok, err = Bootstrap.send(msg)
+      if ok and type(msg) == "table" then
+        local mt = msg.type
+        if mt == Protocol.MESSAGE_TYPES.DIRECTION_INPUT then
+          s.last_input_send_s = s.clock_s
+          s.last_input_seq = msg.seq or 0
+          if s.arena_view ~= nil then
+            s.arena_view:record_local_input(msg.seq or 0, msg.direction_x or 0, msg.direction_y or 0)
+          end
+          if s.last_input_sample_s ~= nil then
+            s.last_input_throttle_ms = math.max(0, (s.clock_s - s.last_input_sample_s) * 1000)
+          else
+            s.last_input_throttle_ms = 0
+          end
+        elseif mt == Protocol.MESSAGE_TYPES.SELECT_COLOR or mt == Protocol.MESSAGE_TYPES.CHOOSE_REVIVE then
+          s.last_spawn_req_s = s.clock_s
+          s.last_spawn_first_snap_ms, s.last_spawn_first_move_ms = nil, nil
+          s.spawn_create_unit_base = s.visual_factory ~= nil and (s.visual_factory._create_unit_count or 0) or 0
+          s.spawn_create_unit_count = 0
+          s.spawn_track_active, s.spawn_has_pos = true, false
+        end
+      end
+      return ok, err
     end })
     builder:call(Spoke.Effect.new("client_ui_reconcile", function(effect)
       effect:d(s.sync_rev)
@@ -1366,7 +1695,15 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       if ch == CH.SNAPSHOT or ch == CH.EVENT then
         local ok, acc = pcall(av.receive_channel_message, av, msg)
         if ch == CH.SNAPSHOT and (not ok or not acc) then return end
-        if ch == CH.SNAPSHOT then sync_view(s, av) end
+        if ch == CH.SNAPSHOT then
+          if s.last_snap_recv_s ~= nil then
+            s.last_snap_interval_ms = math.max(0, (s.clock_s - s.last_snap_recv_s) * 1000)
+          end
+          s.last_snap_recv_s = s.clock_s
+          s.snap_recv_count = s.snap_recv_count + 1
+          sync_view(s, av)
+          if s.spawn_track_active then observe_spawn_telemetry(s, av:view(), true) end
+        end
       elseif ch == CH.REVIVE or ch == CH.SHOP then
         Spoke.batch(apply_receipt, s, msg)
       end
@@ -1394,6 +1731,9 @@ function Bootstrap.init(options)
   local s = {
     channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0,
     pending_controls = {}, control_pass = 0,
+    clock_s = 0, last_input_throttle_ms = 0, last_input_seq = 0, last_snap_interval_ms = 0,
+    snap_recv_count = 0, spawn_create_unit_base = 0, spawn_create_unit_count = 0,
+    spawn_track_active = false, spawn_has_pos = false, spawn_prev_x = 0, spawn_prev_y = 0,
     frame_counter = 0, screen_w = 0, screen_h = 0, waiting_for_room = false, enter_retry_elapsed = 0,
     in_arena = false, color_confirmed = false, revive_waiting = false, release_capture = false, reconcile_dirty = true,
   }
@@ -1441,6 +1781,35 @@ end
 function Bootstrap.view()
   local s = active_session
   return (s and s.arena_view) and s.arena_view:view() or nil
+end
+
+-- 返回客户端 Click-to-Photon 轻量延迟与渲染实例化计数副本（仅低频观测调用，不参与热路径）。
+function Bootstrap.telemetry()
+  local s = active_session
+  if s == nil then return nil end
+  local fac = s.visual_factory
+  local pred = s.arena_view ~= nil and s.arena_view:prediction_stats() or nil
+  return {
+    clock_s = s.clock_s,
+    last_input_seq = s.last_input_seq,
+    last_input_throttle_ms = s.last_input_throttle_ms,
+    last_snap_interval_ms = s.last_snap_interval_ms,
+    snap_recv_count = s.snap_recv_count,
+    last_spawn_first_snap_ms = s.last_spawn_first_snap_ms,
+    last_spawn_first_move_ms = s.last_spawn_first_move_ms,
+    spawn_create_unit_count = s.spawn_create_unit_count,
+    total_create_unit_count = fac ~= nil and (fac._create_unit_count or 0) or 0,
+    pool_hits = fac ~= nil and (fac._pool_hits or 0) or 0,
+    pool_misses = fac ~= nil and (fac._pool_misses or 0) or 0,
+    pool_size = fac ~= nil and (fac._pool_size or 0) or 0,
+    pool_evicts = fac ~= nil and (fac._pool_evicts or 0) or 0,
+    prediction_active = pred ~= nil and pred.active == true or false,
+    reconcile_count = pred ~= nil and pred.reconcile_count or 0,
+    last_reconcile_err_m = pred ~= nil and pred.last_reconcile_err_m or 0,
+    max_reconcile_err_m = pred ~= nil and pred.max_reconcile_err_m or 0,
+    remote_jitter_ticks = pred ~= nil and pred.remote_jitter_ticks or 0,
+    remote_buffer_delay_ms = pred ~= nil and pred.remote_buffer_delay_ms or 0,
+  }
 end
 
 function Bootstrap.input() return active_session ~= nil and active_session.input or nil end
@@ -1579,7 +1948,11 @@ function Bootstrap.create_visual_factory(options)
   return {
     _parent = o.parent, _world = world, _meters_to_units = m2u,
     _anim_time_s = 0, _animated_handles = {}, _cframe12_new = cf12_new,
+    _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0,
+    _pool_failed_destroy = nil, _disposing = false,
+    _create_unit_count = 0, _pool_hits = 0, _pool_misses = 0, _pool_evicts = 0,
     create = create_render_handle, advance_clock = advance_visual_clock, step_animations = step_visual_animations,
+    dispose = dispose_visual_pool,
   }
 end
 
