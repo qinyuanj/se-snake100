@@ -47,14 +47,8 @@ files["tests"] = {
 
 files["server/gate/host.lua"] = {
   read_globals = {
-    "CFrame",
-    "Color",
-    "Color3",
     "Enums",
-    "RaycastParams",
     "RemoteEvent",
-    "Vector2",
-    "Vector3",
     "game",
   },
 }
@@ -65,7 +59,6 @@ files["client/gate/bootstrap.lua"] = {
     "Color",
     "Color3",
     "Enums",
-    "RaycastParams",
     "RemoteEvent",
     "Vector2",
     "Vector3",

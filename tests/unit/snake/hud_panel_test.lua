@@ -194,11 +194,12 @@ describe("client.arena_panels HUD 面板", function()
     t:dispose()
 
     for _, c in ipairs({
-      { UiKit.HudPanel, "hud_card_bg", 144, 112 }, { UiKit.ColorPanel, "color_modal_mask", 720, 1280 },
+      { UiKit.HudPanel, "hud_card_bg", 144, 112 },
+      { UiKit.ColorPanel, "color_modal_mask", 720, 1280, { palette = ArenaViewApi.Config.PALETTE } },
     }) do
       for _, throw_once in ipairs({ false, true }) do
         local f = FakeUiFactory.new()
-        local cp = c[1].new(f):Init()
+        local cp = c[1].new(f, c[5]):Init()
         assert.is_true(cp:Relayout(1280, 720))
         if throw_once then
           hook(f, "set_layout_size", function(orig, self)

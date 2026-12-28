@@ -36,6 +36,8 @@ status: accepted
 
 > Spoke 演进说明（[ADR-0005](0005-spoke-dual-track-and-import-whitelist.md)）：只读镜像已整体升级至上游 `0538aeb` 并重算清单；下方“宿主授权边界”中 `require("common.packages.spoke.api")` 的 `is_spoke_importer` 白名单已修订为低频控制面、事务协作者与客户端面板深模块白名单，深层穿透仍禁止。SE 引擎全局白名单继续仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 两个文件，模块目录归属、依赖方向与旧路径过渡结论均保持不变。
 
+> 单真源 Clean Architecture 治理演进说明（[ADR-0006](0006-single-source-architecture-policy.md)）：7 个战场职责深模块目录与 `*/api.lua` 唯一公开门面保持不变；唯一客户端横向边 `client/arena_panels/color_panel.lua -> client/arena_view/api.lua` 已通过 `client/gate/bootstrap.lua` 构造注入 `palette` 消除，`client/arena_view` 与 `client/arena_panels` 升级为同层双向隔离。层序、显式禁向规则、孤儿拦截、命名空间投影环、`policy.edn` 语义防漂移与 `uml-viewer ir` 逐项全等对账统一收归 `tools/arch_policy/` 单一真源。SE 引擎全局白名单继续仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua`，并已清理 7 项实测冗余全局。
+
 ## 宿主授权边界
 
 - **授权只随入口文件移动，不扩大范围**：SE 引擎全局（`.luacheckrc` 按文件白名单）与 `require("common.packages.spoke.api")` 授权（`tests/native/repo_contracts_test.lua` 的 `is_spoke_importer`）仅属于两个宿主适配入口文件：
@@ -90,6 +92,6 @@ status: accepted
 ## 后续说明：客户端内部模块收敛（Batch 3）
 
 - 7 个一方职责目录、单向依赖拓扑（`client/gate -> client/arena_view`、`client/gate -> client/arena_panels`、`client/arena_panels -> client/arena_view` 单向配色读取）、唯一公开门面 `*/api.lua` 形状及 SE 引擎全局白名单（仍仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua`）全部保持不变；`client/main.lua` 与 `client/gate/api.lua` 零改动。
-- `client/arena_view/` 内部由 11 文件收敛为 5 文件（`visual_config` → `projection` → `effects_model` → `arena_view` → `api`），`client/arena_view/api.lua` 继续仅导出 `{ ArenaView, Config }`。
+- `client/arena_view/` 内部先收敛为 5 文件，随后随本地预测与拾取物姿态数学演进为 7 文件（`visual_config`、`local_predictor` → `pickup_pose`、`projection`、`effects_model` → `arena_view` → `api`），`client/arena_view/api.lua` 公开门面精确导出 3 键 `{ ArenaView, Config, PickupPose }`。
 - `client/arena_panels/` 从 21 个 Lua 文件收敛为 10 个。`ui_layout` 吸收 `layout_util`，`panel_base` 吸收 `panel_runtime`、`read_only` 和技能名称表。5 个面板各自合并模型与投影。`revive_panel` 和 `ui_layout` 共享 `revive_config` 的商城行和复活选项，复活几何由 `ui_layout` 统一计算。其余两个模块为 `ui_tokens` 和 `api`，公开门面保持 9 个键。
 - `client/gate/` 维持 4 文件结构（`channel`、`input`、`bootstrap`、`api`），内部合并统一 `UiNode` 适配器、4 标量按钮色缓存、共用 `Vector3` 写入与极简 Manual `SpokeTree` 壳，对外精确 14 个 `Bootstrap` 函数与 `Input` 接口全部保持不变。

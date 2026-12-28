@@ -3,6 +3,7 @@ local lfs = require("lfs")
 local json = require("dkjson")
 local sha256 = require("tools.sha256")
 local lua_scan = require("tools.lua_scan")
+local arch_policy = require("tools.arch_policy")
 
 local IS_POSIX = package.config:sub(1, 1) == "/"
 local textCache = {}
@@ -10,6 +11,7 @@ local scan_lua = lua_scan.scan
 local skip_lua_space = lua_scan.skip_space
 local read_static_string_literal = lua_scan.read_string_literal
 local decode_short_string = lua_scan.decode_short_string
+local REPO_ARCH_POLICY = arch_policy.load()
 
 local function read_text(path)
   local cached = textCache[path]
@@ -25,46 +27,7 @@ local function read_text(path)
 end
 
 local function find_static_requires(src)
-  local scanned = scan_lua(src)
-  local code = scanned.code
-  local no_comments = scanned.noComments
-  local requires = {}
-  local position = 1
-  while true do
-    local first, last = code:find("require", position, true)
-    if first == nil then
-      break
-    end
-    local before = first > 1 and code:sub(first - 1, first - 1) or ""
-    local after = code:sub(last + 1, last + 1)
-    local is_global_require = false
-    if before == "." then
-      local prefix = code:sub(1, first - 1)
-      local owner_start, owner = prefix:match("()([%a_][%w_]*)%s*%.$")
-      is_global_require = owner == "_G"
-        and (owner_start == 1 or prefix:sub(owner_start - 1, owner_start - 1):match("[%w_%.]") == nil)
-    end
-    if (before:match("[%w_%.]") == nil or is_global_require) and after:match("[%w_]") == nil then
-      local literal_position = skip_lua_space(no_comments, last + 1)
-      local parenthesized = code:sub(literal_position, literal_position) == "("
-      if parenthesized then
-        literal_position = skip_lua_space(no_comments, literal_position + 1)
-      end
-      local module_name, next_position = read_static_string_literal(src, literal_position)
-      if module_name ~= nil then
-        local trailing = skip_lua_space(no_comments, next_position)
-        local static_call = true
-        if parenthesized then
-          local delimiter = no_comments:sub(trailing, trailing)
-          static_call = delimiter == ")" or delimiter == ","
-        end
-        if static_call then
-          requires[#requires + 1] = module_name
-        end
-      end
-    end
-    position = last + 1
-  end
+  local requires = arch_policy.extract_requires(src)
   return requires
 end
 
@@ -442,6 +405,26 @@ local function collect_runtime_lua_files()
     end
   end
   table.sort(files)
+  return files
+end
+
+local function collect_production_lua_files()
+  local files = {}
+  for _, path in ipairs(collect_runtime_lua_files()) do
+    if not path:match("^client/test/") then
+      files[#files + 1] = path
+    end
+  end
+  return files
+end
+
+local function collect_client_playtest_lua_files()
+  local files = {}
+  for _, path in ipairs(collect_runtime_lua_files()) do
+    if path:match("^client/test/") then
+      files[#files + 1] = path
+    end
+  end
   return files
 end
 
@@ -895,13 +878,21 @@ local function realm_of(module_name)
   return module_name:match("^([^.]+)%.") or module_name
 end
 
-local FORBIDDEN_MODULE_EDGES = {
-  ["common.arena_rules->common.arena_messages"] = true,
-  ["server.arena->server.gate"] = true,
-  ["client.arena_view->client.gate"] = true,
-  ["client.arena_panels->client.gate"] = true,
-  ["client.arena_view->client.arena_panels"] = true,
-}
+local function matches_any_pattern(value, patterns)
+  for i = 1, #patterns do
+    if value:match(patterns[i]) ~= nil then return true end
+  end
+  return false
+end
+
+local function find_policy_forbidden_rule(policy, src, dst)
+  for _, rule in ipairs(policy.forbidden_dependency_rules or {}) do
+    if matches_any_pattern(src, rule.from or {}) and matches_any_pattern(dst, rule.to or {}) then
+      return rule
+    end
+  end
+  return nil
+end
 
 -- 过渡白名单：以下支撑层夹具仍直接构造内部状态，待支撑层门面收敛后逐条删除。
 -- 只放行已核实的精确文件与模块集合；文件内新增其他深 require 或任何白名单外文件深 require 均立即报错。
@@ -963,10 +954,13 @@ local function check_module_boundaries(edges, module_of)
             )
           end
           local mkey = sm .. "->" .. dm
-          if FORBIDDEN_MODULE_EDGES[mkey] then
-            violations[#violations + 1] = string.format(
-              "forbidden_direction: %s (%s) -> %s (%s)", src, sm, dst, dm
-            )
+          if not forbidden_realm then
+            local frule = find_policy_forbidden_rule(REPO_ARCH_POLICY, src, dst)
+            if frule ~= nil then
+              violations[#violations + 1] = string.format(
+                "forbidden_direction: %s (%s) -> %s (%s) [%s]", src, sm, dst, dm, tostring(frule.name)
+              )
+            end
           end
           if not modEdgeSeen[mkey] then
             modEdgeSeen[mkey] = true
@@ -1040,16 +1034,17 @@ describe("repo mechanical contracts", function()
     assert.is_true(eggy.isSEMap)
 
     local policy = read_text("policy.edn")
-    for _, root in ipairs({ "client", "common", "server" }) do
-      assert.is_not_nil(policy:find(':root "' .. root .. '"', 1, true), "policy.edn 缺 :root " .. root)
-    end
-    assert.is_not_nil(policy:find(':out "docs/uml/se-snake100.edn"', 1, true))
+    local projected_policy = arch_policy.project_uml_policy(REPO_ARCH_POLICY)
+    local policy_drift = arch_policy.check_uml_policy_drift(policy, projected_policy, "docs/uml/")
+    assert.are.same({}, policy_drift, table.concat(policy_drift, "\n"))
 
     local uq = assert(json.decode(read_text("uml-quality.json")))
     assert.are.same({ "client", "common", "server" }, uq.standardTools.sourceRoots)
     local exclude = {}
     for _, item in ipairs(uq.standardTools.exclude) do exclude[item] = true end
-    for _, item in ipairs({ "server/_trigger", "client/packages", "common/packages", "server/packages" }) do
+    for _, item in ipairs({
+      "server/_trigger", "client/packages", "common/packages", "server/packages", "client/test",
+    }) do
       assert.is_true(exclude[item] == true, "uml-quality.json 缺 exclude: " .. item)
     end
 
@@ -1094,6 +1089,24 @@ describe("repo mechanical contracts", function()
     local luacheckrc = read_text(".luacheckrc")
     local luacheck_violations = find_luacheck_config_violations(luacheckrc)
     assert.are.same({}, luacheck_violations, table.concat(luacheck_violations, "\n"))
+
+    local lc_env = { files = {} }
+    assert(load(luacheckrc, "@.luacheckrc", "t", lc_env))()
+    local host_globals = {}
+    for _, g in ipairs(lc_env.files["server/gate/host.lua"].read_globals) do
+      host_globals[#host_globals + 1] = g
+    end
+    table.sort(host_globals)
+    assert.are.same({ "Enums", "RemoteEvent", "game" }, host_globals)
+    local boot_globals = {}
+    for _, g in ipairs(lc_env.files["client/gate/bootstrap.lua"].read_globals) do
+      boot_globals[#boot_globals + 1] = g
+    end
+    table.sort(boot_globals)
+    assert.are.same({
+      "CFrame", "Color", "Color3", "Enums", "RemoteEvent",
+      "Vector2", "Vector3", "Vector4", "World", "game",
+    }, boot_globals)
 
     local clean_luacheck = table.concat({
       "-- std = 'lua51' 注释不得干扰",
@@ -1605,6 +1618,21 @@ describe("repo mechanical contracts", function()
     assert.is_nil(input.pending_direction)
   end)
 
+  it("共享内核、共享协议与客户端视图门面导出键集合精确锁定", function()
+    local function sorted_keys(tbl)
+      local out = {}
+      for key in pairs(tbl) do out[#out + 1] = key end
+      table.sort(out)
+      return out
+    end
+    assert.are.same(
+      { "AccountToken", "Config", "DevConfig", "Formulas", "MovementStep", "freeze" },
+      sorted_keys(require("common.arena_rules.api"))
+    )
+    assert.are.same({ "Protocol" }, sorted_keys(require("common.arena_messages.api")))
+    assert.are.same({ "ArenaView", "Config", "PickupPose" }, sorted_keys(require("client.arena_view.api")))
+  end)
+
   it("服务端 gate 内部模块不回流已拆除的测试导出与构造参数", function()
     local harness = require("tests.support.server_gate_harness")
     assert.is_nil(harness.Transactions)
@@ -1752,6 +1780,11 @@ describe("repo mechanical contracts", function()
   end)
 
   it("目录即深模块边界契约：三端源码与 tests/support 零环、无跨端 require、无 init.lua、跨模块必经 api.lua", function()
+    local prodFiles = collect_production_lua_files()
+    local playtestFiles = collect_client_playtest_lua_files()
+    assert.are.equal(51, #prodFiles, "生产 Lua 文件数异常，请核对是否新增了未登记模块")
+    assert.is_true(#playtestFiles > 0, "试玩脚本目录 client/test/ui 不应为空")
+
     local files = collect_runtime_lua_files()
     local moduleDirs, dirSeen = {}, {}
     for _, path in ipairs(files) do
@@ -1814,6 +1847,11 @@ describe("repo mechanical contracts", function()
       sources, moduleOf, modulePrefixes, SUPPORT_DEEP_REQUIRE_ALLOWLIST, supportTargets)
     assert.is_true(#edges > 0, "未提取到任何 require 边")
     local violations = check_module_boundaries(edges, moduleOf)
+    for _, edge in ipairs(edges) do
+      if not edge.src:match("^client%.test%.") and edge.dst:match("^client%.test%.") then
+        violations[#violations + 1] = "forbidden_playtest_dep: " .. edge.src .. " -> " .. edge.dst
+      end
+    end
     assert.are.same({}, violations, table.concat(violations, "\n"))
   end)
 
@@ -1850,10 +1888,13 @@ describe("repo mechanical contracts", function()
       { src = "client.gate.inner", dst = "client.arena_view.inner" },
       { src = "client.arena_panels.inner", dst = "client.arena_view.inner" },
     }, fakeModOf)
-    assert.are.equal(2, #vClientBypass)
+    local clientBypassHits, clientDirHits = 0, 0
     for _, msg in ipairs(vClientBypass) do
-      assert.is_truthy(msg:find("facade_bypass:", 1, true), msg)
+      if msg:find("facade_bypass:", 1, true) then clientBypassHits = clientBypassHits + 1 end
+      if msg:find("forbidden_direction:", 1, true) then clientDirHits = clientDirHits + 1 end
     end
+    assert.are.equal(2, clientBypassHits, table.concat(vClientBypass, "\n"))
+    assert.are.equal(1, clientDirHits, table.concat(vClientBypass, "\n"))
 
     local vRealm = check_module_boundaries({
       { src = "server.alpha.inner", dst = "client.gamma.api" },
@@ -1890,7 +1931,6 @@ describe("repo mechanical contracts", function()
     local vAllowedClient = check_module_boundaries({
       { src = "client.gate.inner", dst = "client.arena_view.api" },
       { src = "client.gate.inner", dst = "client.arena_panels.api" },
-      { src = "client.arena_panels.inner", dst = "client.arena_view.api" },
     }, fakeModOf)
     assert.are.same({}, vAllowedClient)
 
@@ -1903,6 +1943,12 @@ describe("repo mechanical contracts", function()
     for _, msg in ipairs(vForbiddenClient) do
       assert.is_truthy(msg:find("forbidden_direction:", 1, true), msg)
     end
+
+    local vForbiddenPanelsToView = check_module_boundaries({
+      { src = "client.arena_panels.inner", dst = "client.arena_view.api" },
+    }, fakeModOf)
+    assert.are.equal(1, #vForbiddenPanelsToView)
+    assert.is_truthy(vForbiddenPanelsToView[1]:find("forbidden_direction:", 1, true), vForbiddenPanelsToView[1])
 
     local vCycle = check_module_boundaries({
       { src = "server.alpha.inner", dst = "server.beta.api" },
@@ -2031,6 +2077,194 @@ describe("repo mechanical contracts", function()
       assert.is_nil(message:find("module_cycle:", 1, true), message)
     end
     assert.is_true(hasSupportFileCycle, table.concat(supportCycleViolations, "\n"))
+  end)
+
+  it("Clean Architecture 单真源门禁：零孤儿、零层违规、零禁向跳层、零投影环且与 uml-viewer IR 逐项全等", function()
+    local policy = arch_policy.load()
+
+    -- 元守卫：锁定 14 条关键禁向与跳层规则不得被静默删改。
+    local rule_names = {}
+    for _, r in ipairs(policy.forbidden_dependency_rules or {}) do
+      rule_names[r.name] = true
+    end
+    for _, required_rule in ipairs({
+      "no_server_to_client", "no_client_to_server", "no_common_to_server", "no_common_to_client",
+      "server_main_only_gate", "client_main_only_gate",
+      "server_gate_pure_no_arena", "client_gate_pure_no_view_or_panels",
+      "no_rules_to_messages", "no_server_arena_to_gate",
+      "no_client_view_to_gate", "no_client_panels_to_gate",
+      "no_client_view_to_panels", "no_client_panels_to_view",
+    }) do
+      assert.is_true(rule_names[required_rule] == true, "policy.json 缺少关键禁向规则: " .. required_rule)
+    end
+
+    local graph = arch_policy.scan_graph(".", policy)
+    local internal_count, foreign_count = 0, 0
+    for _ in pairs(graph.modules) do internal_count = internal_count + 1 end
+    for _ in pairs(graph.foreign_nodes) do foreign_count = foreign_count + 1 end
+    assert.are.equal(51, internal_count)
+    assert.are.equal(1, foreign_count)
+    assert.is_true(graph.foreign_nodes["common.packages.spoke"] == true)
+
+    local violations = arch_policy.check(policy, graph)
+    local msgs = {}
+    for _, v in ipairs(violations) do msgs[#msgs + 1] = v.message end
+    assert.are.same({}, msgs, table.concat(msgs, "\n"))
+
+    -- 本机存在 uml-viewer 时实时运行 uml-viewer ir policy.edn 并执行节点/边/层级/违规逐项全等对账。
+    local bin = arch_policy.locate_uml_viewer()
+    if bin ~= nil then
+      local ok, ir_text, err_text = arch_policy.run_uml_viewer_ir(bin, "policy.edn", ".")
+      assert.is_true(ok, "uml-viewer ir 执行失败: " .. tostring(err_text))
+      assert.are.equal("", tostring(err_text):gsub("%s+", ""), "uml-viewer ir stderr 存在告警: " .. tostring(err_text))
+      assert.is_string(ir_text)
+      local diffs = arch_policy.reconcile_ir(policy, graph, ir_text, "policy.edn")
+      assert.are.same({}, diffs, table.concat(diffs, "\n"))
+    end
+  end)
+
+  it("Clean Architecture 门禁负例自测：必拦截逆向层、禁向跳层、未归类孤儿、包级投影环、EDN 漂移与 IR 差集", function()
+    local policy = arch_policy.load()
+
+    local function has_kind(list, kind, substr)
+      for _, item in ipairs(list) do
+        if item.kind == kind and (substr == nil or item.message:find(substr, 1, true) ~= nil) then
+          return true
+        end
+      end
+      return false
+    end
+
+    -- 1. 注入逆向层依赖（低层 -> 高层，含 gate 纯用例 -> gate 宿主）。
+    local upward_v = arch_policy.check(policy, {
+      modules = {
+        ["common.arena_rules.formulas"] = true,
+        ["server.arena.state"] = true,
+        ["server.gate.purchase"] = true,
+        ["server.gate.host"] = true,
+      },
+      edges = {
+        { from = "common.arena_rules.formulas", to = "server.arena.state", foreign = false },
+        { from = "server.gate.purchase", to = "server.gate.host", foreign = false },
+      },
+    })
+    assert.is_true(has_kind(upward_v, "layer_violation", "common.arena_rules.formulas"))
+    assert.is_true(has_kind(upward_v, "layer_violation", "server.gate.purchase"))
+
+    -- 2. 注入禁向跳层与横向隔离（薄入口跳层、gate 纯通道越界、client<->server、panels->view）。
+    local skip_v = arch_policy.check(policy, {
+      modules = {
+        ["server.main"] = true,
+        ["server.arena.api"] = true,
+        ["client.gate.channel"] = true,
+        ["client.arena_view.api"] = true,
+        ["client.arena_panels.color_panel"] = true,
+        ["client.gate.bootstrap"] = true,
+        ["server.gate.api"] = true,
+      },
+      edges = {
+        { from = "server.main", to = "server.arena.api", foreign = false },
+        { from = "client.gate.channel", to = "client.arena_view.api", foreign = false },
+        { from = "client.arena_panels.color_panel", to = "client.arena_view.api", foreign = false },
+        { from = "client.gate.bootstrap", to = "server.gate.api", foreign = false },
+      },
+    })
+    assert.is_true(has_kind(skip_v, "forbidden_dependency", "server_main_only_gate"))
+    assert.is_true(has_kind(skip_v, "forbidden_dependency", "client_gate_pure_no_view_or_panels"))
+    assert.is_true(has_kind(skip_v, "forbidden_dependency", "no_client_panels_to_view"))
+    assert.is_true(has_kind(skip_v, "forbidden_dependency", "no_client_to_server"))
+
+    -- 3. 注入未归类孤儿模块。
+    local orphan_v = arch_policy.check(policy, {
+      modules = { ["server.orphan_dir.helper"] = true },
+      edges = {},
+    })
+    assert.is_true(has_kind(orphan_v, "unclassified_module", "server.orphan_dir.helper"))
+
+    -- 4. 注入文件级无环、但包级形成命名空间投影环的交叉边。
+    local proj_modules = {
+      ["server.arena.sub_a.first"] = true,
+      ["server.arena.sub_a.second"] = true,
+      ["server.arena.sub_b.first"] = true,
+      ["server.arena.sub_b.second"] = true,
+    }
+    local proj_edges = {
+      { from = "server.arena.sub_a.first", to = "server.arena.sub_b.first", foreign = false },
+      { from = "server.arena.sub_b.second", to = "server.arena.sub_a.second", foreign = false },
+    }
+    local proj_v = arch_policy.check(policy, { modules = proj_modules, edges = proj_edges })
+    assert.is_true(has_kind(proj_v, "projection_cycle", "server.arena"))
+
+    -- 5. 防双真源：policy.json 残留数字 layer 必报错；未编译策略传入 check 必报错。
+    local raw_bad = assert(json.decode(read_text("tools/arch_policy/policy.json")))
+    raw_bad.component_rules[1].layer = 9
+    assert.has_error(function()
+      arch_policy.compile(raw_bad, policy.level_groups, {}, "levels.edn")
+    end)
+    local uncompiled_v = arch_policy.check({ component_rules = {} }, { modules = {}, edges = {} })
+    assert.is_true(has_kind(uncompiled_v, "invalid_policy"))
+
+    -- 6. policy.edn 四分区语义防漂移：手改 :levels、加未知键、非法 :out 必报错；自由键与嵌套键序重排不误报。
+    local projected = arch_policy.project_uml_policy(policy)
+    local drifted_levels = projected:gsub(":common%.arena_messages", ":common.fake_layer")
+    assert.is_true(#arch_policy.check_uml_policy_drift(drifted_levels, projected, "docs/uml/") > 0)
+
+    local unknown_key = projected:gsub("}%s*$", ' :theme :dark}\n')
+    assert.is_true(#arch_policy.check_uml_policy_drift(unknown_key, projected, "docs/uml/") > 0)
+
+    local bad_out = projected:gsub('"docs/uml/se%-snake100%.edn"', '"server/leaked.edn"')
+    assert.is_true(#arch_policy.check_uml_policy_drift(bad_out, projected, "docs/uml/") > 0)
+
+    local reordered_clean = table.concat({
+      "; 顶部注释与重排顶层/嵌套键序均应放行",
+      '{:out "docs/uml/se-snake100.edn"',
+      ' :proposals [{:id :demo :name "提案示例"}]',
+      ' :omit [:common.packages.spoke]',
+      ' :hierarchical true',
+      ' :foreign [:common.packages.spoke]',
+      ' :exclude ["packages" "_trigger" "test"]',
+      ' :sources [{:root "client" :lang :lua :prefix "client"}',
+      '           {:prefix "common" :root "common" :lang :lua}',
+      '           {:lang :lua :root "server" :prefix "server"}]',
+      ' :levels [[:common.arena_rules]',
+      '          [:common.arena_messages]',
+      '          [:server.arena :client.arena_view :client.arena_panels]',
+      '          [:server.gate.goods_catalog :server.gate.persistence :server.gate.purchase',
+      '           :client.gate.channel :client.gate.input]',
+      '          [:server.gate :client.gate]',
+      '          [:server.main :client.main]]',
+      ' :title "se-snake100"}',
+    }, "\n")
+    assert.are.same({}, arch_policy.check_uml_policy_drift(reordered_clean, projected, "docs/uml/"))
+
+    -- 7. IR 对账正负例：注入少节点、多边、层级漂移、:violating true 与 :inheritance 均必报错。
+    local mini_graph = {
+      modules = { ["common.arena_rules.api"] = true, ["server.main"] = true },
+      foreign_nodes = { ["common.packages.spoke"] = true },
+      edges = {
+        { from = "server.main", to = "common.arena_rules.api", foreign = false },
+      },
+    }
+    local good_ir = table.concat({
+      "{:classes [{:id :common.arena_rules.api :level 0}",
+      "           {:id :server.main :level 5}",
+      "           {:id :common.packages.spoke :foreign true}]",
+      " :edges [{:from :server.main :to :common.arena_rules.api :kind :dependency}]}",
+    }, "\n")
+    assert.are.same({}, arch_policy.reconcile_ir(policy, mini_graph, good_ir, "good.edn"))
+
+    local bad_ir = table.concat({
+      "{:classes [{:id :common.arena_rules.api :level 0}",
+      "           {:id :server.main :level 1}",
+      "           {:id :common.packages.spoke :foreign true}]",
+      " :edges [{:from :server.main :to :common.arena_rules.api :kind :inheritance :violating true}",
+      "         {:from :server.main :to :common.packages.spoke :kind :dependency}]}",
+    }, "\n")
+    local ir_diffs = table.concat(arch_policy.reconcile_ir(policy, mini_graph, bad_ir, "bad.edn"), "\n")
+    assert.is_truthy(ir_diffs:find("ir_level_mismatch:", 1, true), ir_diffs)
+    assert.is_truthy(ir_diffs:find("ir_violating_edge:", 1, true), ir_diffs)
+    assert.is_truthy(ir_diffs:find("ir_inheritance_edge:", 1, true), ir_diffs)
+    assert.is_truthy(ir_diffs:find("extra_edge_in_ir:", 1, true), ir_diffs)
   end)
 
   it("SE 沙箱契约：三端运行时（排除 packages/ 与 _trigger/）禁止调用被裁剪的标准库", function()

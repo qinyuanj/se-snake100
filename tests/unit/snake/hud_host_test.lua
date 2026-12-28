@@ -3,6 +3,7 @@ local FakeWorld = require("tests.support.fake_world")
 local ArenaHelpers = require("tests.support.arena_test_helpers")
 local Protocol = require("common.arena_messages.api").Protocol
 local ClientApp = require("client.gate.api")
+local ArenaViewApi = require("client.arena_view.api")
 local UiKit = require("client.arena_panels.api")
 local Spoke = require("common.packages.spoke.api")
 
@@ -117,7 +118,8 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
   local function uikit_pair()
     local fac = own(assert(BS.create_ui_factory()))
-    return own(UiKit.HudPanel.new(fac):Init()), own(UiKit.ColorPanel.new(fac):Init())
+    return own(UiKit.HudPanel.new(fac):Init()),
+      own(UiKit.ColorPanel.new(fac, { palette = ArenaViewApi.Config.PALETTE }):Init())
   end
 
   after_each(teardown)
@@ -298,7 +300,11 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     assert.are.equal("99", N(SCORE).Text)
 
     for _, mk in ipairs({
-      function() return own(UiKit.ColorPanel.new(own(assert(BS.create_ui_factory()))):Init()) end,
+      function()
+        return own(UiKit.ColorPanel.new(own(assert(BS.create_ui_factory())), {
+          palette = ArenaViewApi.Config.PALETTE,
+        }):Init())
+      end,
       function() return own(assert(BS.create_color_panel({}))) end,
     }) do
       mount()

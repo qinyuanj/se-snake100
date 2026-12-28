@@ -1,5 +1,14 @@
-{:sources [{:lang :lua :root "client" :prefix "client"}
-          {:lang :lua :root "common" :prefix "common"}
-          {:lang :lua :root "server" :prefix "server"}]
+{:title "se-snake100"
+ :sources [{:lang :lua :prefix "client" :root "client"}
+           {:lang :lua :prefix "common" :root "common"}
+           {:lang :lua :prefix "server" :root "server"}]
+ :exclude ["packages" "_trigger" "test"]
+ :foreign [:common.packages.spoke]
  :hierarchical true
+ :levels [[:common.arena_rules]
+          [:common.arena_messages]
+          [:server.arena :client.arena_view :client.arena_panels]
+          [:server.gate.goods_catalog :server.gate.persistence :server.gate.purchase :client.gate.channel :client.gate.input]
+          [:server.gate :client.gate]
+          [:server.main :client.main]]
  :out "docs/uml/se-snake100.edn"}

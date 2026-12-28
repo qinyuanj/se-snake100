@@ -6,7 +6,8 @@
       "server/_trigger",
       "client/packages",
       "common/packages",
-      "server/packages"
+      "server/packages",
+      "client/test"
     ],
     "mutatorOptions": ["--busted-task", "mutate", "--select-specs", "--max-workers", "6"],
     "dryerOptions": ["--threshold", "0.82"]

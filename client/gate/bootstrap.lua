@@ -1935,14 +1935,17 @@ local PANEL_CREATORS = {
   create_color_panel = function(s, fac)
     ---@type ClientColorPanel
     local p
-    p = UiKit.ColorPanel.new(fac, { on_select = function(ci)
-      if s == nil or active_session ~= s or s.input == nil then return end
-      local ok, _, msg = s.input:select_color(ci)
-      if ok and msg ~= nil and msg.request_id ~= nil then
-        p:begin_select(ci, msg.request_id)
-        flush_control(s)
-      end
-    end })
+    p = UiKit.ColorPanel.new(fac, {
+      palette = ArenaViewApi.Config.PALETTE,
+      on_select = function(ci)
+        if s == nil or active_session ~= s or s.input == nil then return end
+        local ok, _, msg = s.input:select_color(ci)
+        if ok and msg ~= nil and msg.request_id ~= nil then
+          p:begin_select(ci, msg.request_id)
+          flush_control(s)
+        end
+      end,
+    })
     return p
   end,
   create_leaderboard_panel = function(s, fac)

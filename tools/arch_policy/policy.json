@@ -1,0 +1,196 @@
+{
+  "title": "se-snake100",
+  "out": "docs/uml/se-snake100.edn",
+  "sources": [
+    { "lang": "lua", "root": "client", "prefix": "client" },
+    { "lang": "lua", "root": "common", "prefix": "common" },
+    { "lang": "lua", "root": "server", "prefix": "server" }
+  ],
+  "exclude": ["packages", "_trigger", "test"],
+  "foreign": ["common.packages.spoke"],
+  "component_rules": [
+    {
+      "name": "common.arena_rules",
+      "component": "common.arena_rules",
+      "match": ["^common%.arena_rules$", "^common%.arena_rules%."]
+    },
+    {
+      "name": "common.arena_messages",
+      "component": "common.arena_messages",
+      "match": ["^common%.arena_messages$", "^common%.arena_messages%."]
+    },
+    {
+      "name": "server.arena",
+      "component": "server.arena",
+      "match": ["^server%.arena$", "^server%.arena%."]
+    },
+    {
+      "name": "client.arena_view",
+      "component": "client.arena_view",
+      "match": ["^client%.arena_view$", "^client%.arena_view%."]
+    },
+    {
+      "name": "client.arena_panels",
+      "component": "client.arena_panels",
+      "match": ["^client%.arena_panels$", "^client%.arena_panels%."]
+    },
+    {
+      "name": "server.gate.goods_catalog",
+      "component": "server.gate.goods_catalog",
+      "match": ["^server%.gate%.goods_catalog$"]
+    },
+    {
+      "name": "server.gate.persistence",
+      "component": "server.gate.persistence",
+      "match": ["^server%.gate%.persistence$"]
+    },
+    {
+      "name": "server.gate.purchase",
+      "component": "server.gate.purchase",
+      "match": ["^server%.gate%.purchase$"]
+    },
+    {
+      "name": "client.gate.channel",
+      "component": "client.gate.channel",
+      "match": ["^client%.gate%.channel$"]
+    },
+    {
+      "name": "client.gate.input",
+      "component": "client.gate.input",
+      "match": ["^client%.gate%.input$"]
+    },
+    {
+      "name": "server.gate",
+      "component": "server.gate",
+      "match": ["^server%.gate$", "^server%.gate%."]
+    },
+    {
+      "name": "client.gate",
+      "component": "client.gate",
+      "match": ["^client%.gate$", "^client%.gate%."]
+    },
+    {
+      "name": "server.main",
+      "component": "server.main",
+      "match": ["^server%.main$"]
+    },
+    {
+      "name": "client.main",
+      "component": "client.main",
+      "match": ["^client%.main$"]
+    }
+  ],
+  "forbidden_dependency_rules": [
+    {
+      "name": "no_server_to_client",
+      "description": "禁止服务端依赖客户端",
+      "from": ["^server%."],
+      "to": ["^client%."]
+    },
+    {
+      "name": "no_client_to_server",
+      "description": "禁止客户端依赖服务端",
+      "from": ["^client%."],
+      "to": ["^server%."]
+    },
+    {
+      "name": "no_common_to_server",
+      "description": "禁止共享层反向依赖服务端",
+      "from": ["^common%."],
+      "to": ["^server%."]
+    },
+    {
+      "name": "no_common_to_client",
+      "description": "禁止共享层反向依赖客户端",
+      "from": ["^common%."],
+      "to": ["^client%."]
+    },
+    {
+      "name": "server_main_only_gate",
+      "description": "服务端薄入口仅可挂载 server.gate，禁止向下跳层直连其他模块或 Spoke",
+      "from": ["^server%.main$"],
+      "to": [
+        "^common%.",
+        "^client%.",
+        "^server%.arena$",
+        "^server%.arena%.",
+        "^server%.main$"
+      ]
+    },
+    {
+      "name": "client_main_only_gate",
+      "description": "客户端薄入口仅可挂载 client.gate，禁止向下跳层直连其他模块或 Spoke",
+      "from": ["^client%.main$"],
+      "to": [
+        "^common%.",
+        "^server%.",
+        "^client%.arena_view$",
+        "^client%.arena_view%.",
+        "^client%.arena_panels$",
+        "^client%.arena_panels%.",
+        "^client%.main$"
+      ]
+    },
+    {
+      "name": "server_gate_pure_no_arena",
+      "description": "服务端 gate 纯用例与目录模块禁止直接依赖 server.arena，须经 host 编排",
+      "from": [
+        "^server%.gate%.goods_catalog$",
+        "^server%.gate%.persistence$",
+        "^server%.gate%.purchase$"
+      ],
+      "to": ["^server%.arena$", "^server%.arena%."]
+    },
+    {
+      "name": "client_gate_pure_no_view_or_panels",
+      "description": "客户端 gate 纯通道与输入模块禁止直接依赖 arena_view 或 arena_panels，须经 bootstrap 编排",
+      "from": [
+        "^client%.gate%.channel$",
+        "^client%.gate%.input$"
+      ],
+      "to": [
+        "^client%.arena_view$",
+        "^client%.arena_view%.",
+        "^client%.arena_panels$",
+        "^client%.arena_panels%."
+      ]
+    },
+    {
+      "name": "no_rules_to_messages",
+      "description": "共享规则内核禁止反向依赖协议消息模块",
+      "from": ["^common%.arena_rules$", "^common%.arena_rules%."],
+      "to": ["^common%.arena_messages$", "^common%.arena_messages%."]
+    },
+    {
+      "name": "no_server_arena_to_gate",
+      "description": "服务端战场模拟禁止反向依赖服务端接入层",
+      "from": ["^server%.arena$", "^server%.arena%."],
+      "to": ["^server%.gate$", "^server%.gate%."]
+    },
+    {
+      "name": "no_client_view_to_gate",
+      "description": "客户端视图投影禁止反向依赖客户端接入层",
+      "from": ["^client%.arena_view$", "^client%.arena_view%."],
+      "to": ["^client%.gate$", "^client%.gate%."]
+    },
+    {
+      "name": "no_client_panels_to_gate",
+      "description": "客户端界面面板禁止反向依赖客户端接入层",
+      "from": ["^client%.arena_panels$", "^client%.arena_panels%."],
+      "to": ["^client%.gate$", "^client%.gate%."]
+    },
+    {
+      "name": "no_client_view_to_panels",
+      "description": "客户端视图投影禁止横向依赖界面面板",
+      "from": ["^client%.arena_view$", "^client%.arena_view%."],
+      "to": ["^client%.arena_panels$", "^client%.arena_panels%."]
+    },
+    {
+      "name": "no_client_panels_to_view",
+      "description": "客户端界面面板禁止横向依赖视图投影（配色由 bootstrap 注入）",
+      "from": ["^client%.arena_panels$", "^client%.arena_panels%."],
+      "to": ["^client%.arena_view$", "^client%.arena_view%."]
+    }
+  ],
+  "allowed_cycles": []
+}

@@ -2,37 +2,46 @@
 -- 单击圆形色块或配色按钮均即刻发送 SELECT_COLOR，只消费服务端快照确认生效配色。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
-local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 
-local COLOR_COUNT, SHARED_PALETTE = Kernel.Config.PALETTE.COLOR_COUNT, ArenaViewApi.Config.PALETTE
+local COLOR_COUNT = Kernel.Config.PALETTE.COLOR_COUNT
 local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
 local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
 local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
 local REQUIRED_METHODS = { "create_label", "create_image", "create_button" }
 local STATUS_PROMPT, STATUS_PENDING = "请选择蛇体配色", "已提交配色，等待服务端确认"
 
-local COLORS, CONFIRMED_TEXT, seen_rgb = {}, {}, {}
-if #SHARED_PALETTE ~= COLOR_COUNT then error("共享配色数量必须与 Config.PALETTE.COLOR_COUNT 一致", 2) end
-for i = 1, COLOR_COUNT do
-  local src = SHARED_PALETTE[i]
-  local rgb = type(src) == "table" and src.rgb or nil
-  if type(src) ~= "table" or src.index ~= i or type(src.name) ~= "string" or #src.name == 0
-    or type(rgb) ~= "table" or math.type(rgb.r) ~= "integer"
-    or math.type(rgb.g) ~= "integer" or math.type(rgb.b) ~= "integer"
-  then
-    error("共享配色第 " .. tostring(i) .. " 项格式无效", 2)
+local function build_palette_entries(shared_palette)
+  if type(shared_palette) ~= "table" then
+    error("ColorPanel.new 必须通过 options.palette 传入共享配色表", 3)
   end
-  local r, g, b = rgb.r, rgb.g, rgb.b
-  local key = tostring(r) .. "," .. tostring(g) .. "," .. tostring(b)
-  if r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 or seen_rgb[key] then
-    error("共享配色须为 0-255 的彼此可区分颜色: " .. tostring(src.name), 2)
+  if #shared_palette ~= COLOR_COUNT then
+    error("共享配色数量必须与 Config.PALETTE.COLOR_COUNT 一致", 3)
   end
-  seen_rgb[key], COLORS[i] = true, { label = src.name, r = r, g = g, b = b }
-  CONFIRMED_TEXT[i] = "当前配色：" .. src.name
+  local colors, views, confirmed_text, seen_rgb = {}, {}, {}, {}
+  for i = 1, COLOR_COUNT do
+    local src = shared_palette[i]
+    local rgb = type(src) == "table" and src.rgb or nil
+    if type(src) ~= "table" or src.index ~= i or type(src.name) ~= "string" or #src.name == 0
+      or type(rgb) ~= "table" or math.type(rgb.r) ~= "integer"
+      or math.type(rgb.g) ~= "integer" or math.type(rgb.b) ~= "integer"
+    then
+      error("共享配色第 " .. tostring(i) .. " 项格式无效", 3)
+    end
+    local r, g, b = rgb.r, rgb.g, rgb.b
+    local key = tostring(r) .. "," .. tostring(g) .. "," .. tostring(b)
+    if r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 or seen_rgb[key] then
+      error("共享配色须为 0-255 的彼此可区分颜色: " .. tostring(src.name), 3)
+    end
+    seen_rgb[key] = true
+    local entry = { index = i, label = src.name, r = r, g = g, b = b, selected = false, enabled = true }
+    colors[i], views[i] = entry, PanelBase.readonly(entry)
+    confirmed_text[i] = "当前配色：" .. src.name
+  end
+  return colors, views, confirmed_text
 end
 
 ---@class ClientColorPanel: ClientPanelRuntime
@@ -53,7 +62,7 @@ local function write_selection(panel, pending, confirmed)
   local selected = pending or confirmed
   b.pending_color_index, b.confirmed_color_index, b.selected_color_index = pending, confirmed, selected
   b.visible = confirmed == nil
-  b.status_text = pending ~= nil and STATUS_PENDING or (confirmed and CONFIRMED_TEXT[confirmed] or STATUS_PROMPT)
+  b.status_text = pending ~= nil and STATUS_PENDING or (confirmed and m.confirmed_text[confirmed] or STATUS_PROMPT)
   local enabled = b.visible and pending == nil
   for i = 1, COLOR_COUNT do m.colors[i].selected, m.colors[i].enabled = selected == i, enabled end
   PanelBase.bump(panel._revision)
@@ -61,21 +70,17 @@ local function write_selection(panel, pending, confirmed)
 end
 
 ---@param factory ClientPanelFactory
----@param options table?
+---@param options table
 ---@return ClientColorPanel
 function ColorPanel.new(factory, options)
-  local colors, views = {}, {}
-  for i, def in ipairs(COLORS) do
-    local e = { index = i, label = def.label, r = def.r, g = def.g, b = def.b, selected = false, enabled = true }
-    colors[i], views[i] = e, PanelBase.readonly(e)
-  end
+  local colors, views, confirmed_text = build_palette_entries(type(options) == "table" and options.palette or nil)
   local backing = {
     visible = true, selected_color_index = nil, pending_color_index = nil, confirmed_color_index = nil,
     status_text = STATUS_PROMPT, colors = PanelBase.readonly(views),
   }
   return PanelBase.base(factory, "ColorPanel", REQUIRED_METHODS, {
     _m = {
-      backing = backing, colors = colors,
+      backing = backing, colors = colors, confirmed_text = confirmed_text,
       account_id = type(options) == "table" and options.local_account_id or nil,
       on_select = type(options) == "table" and options.on_select or nil,
     },
@@ -96,7 +101,7 @@ function ColorPanel:Init()
       "选好配色后由服务端确认入场，同一会话复活沿用所选配色", "direct"),
     cl(self, "color_status", bg, C.TEXT_GOLD, true, F.CAPTION, "center", Z, "", "direct_text"),
   }
-  for i, def in ipairs(COLORS) do
+  for i, def in ipairs(self._m.colors) do
     local p = "color_" .. tostring(i)
     local card = PanelBase.create_image(self, p .. "_card", PanelBase.card_opts(bg, C.CARD_CREAM), "direct")
     local swatch = PanelBase.create_image(self, p .. "_swatch", {

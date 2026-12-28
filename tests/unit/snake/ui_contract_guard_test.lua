@@ -1,5 +1,6 @@
 -- 全态 UI 几何与 Token 守卫：多画幅、满业务数据界面态、父子容器世界坐标、引擎左下原点换算与 dispose 零残留。
 local UiKit = require("client.arena_panels.api")
+local ArenaViewApi = require("client.arena_view.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Spoke = require("common.packages.spoke.api")
 local FakeUiFactory = require("tests.support.fake_ui_factory")
@@ -196,7 +197,7 @@ local function project_full_states(sw, sh)
   local states = {}
   for _, sp in ipairs({
     { "战斗 HUD", UiKit.HudPanel, function(p) p:Update(full_hud_snap()) end },
-    { "进房选色", UiKit.ColorPanel, function(p) p:Update(nil) end },
+    { "进房选色", UiKit.ColorPanel, function(p) p:Update(nil) end, { palette = ArenaViewApi.Config.PALETTE } },
     { "排行榜", UiKit.LeaderboardPanel, function(p)
       p:apply_message(full_lb_msg(Protocol.LEADERBOARD_BOARDS.KILLS, 1))
       p:apply_message(full_lb_msg(Protocol.LEADERBOARD_BOARDS.REVIVES, 1))
@@ -209,7 +210,7 @@ local function project_full_states(sw, sh)
     end },
   }) do
     local f, tree = FakeUiFactory.new(), nil
-    local p = sp[2].new(f):Init()
+    local p = sp[2].new(f, sp[4]):Init()
     if p.attach_spoke ~= nil then
       tree = Spoke.SpokeTree.spawn_manual(Spoke.LambdaEpoch.new(function(b) p:attach_spoke(b) end))
     end
