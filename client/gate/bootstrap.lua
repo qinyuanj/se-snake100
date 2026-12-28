@@ -775,9 +775,10 @@ end
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
 
 ---@class ClientSkillInput
----@field uis table           -- UserInputService 引用
----@field visible boolean?    -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
----@field synced boolean      -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
+---@field uis table                -- UserInputService 引用
+---@field visible boolean?         -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
+---@field synced boolean           -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
+---@field last_cast_frame integer? -- 最近一次释放技能对应的更新帧序号（同帧防重）
 
 local function set_native_joystick_enabled(enabled)
   local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
@@ -859,6 +860,20 @@ local function resolve_wasd_field(input_obj)
   if key_code == kc.S then return "key_s" end
   if key_code == kc.D then return "key_d" end
   return nil
+end
+
+---@return boolean
+local function is_space_key_input(input_obj)
+  if input_obj == nil then return false end
+  ---@type boolean, unknown, unknown
+  local ok, input_type, key_code = pcall(read_input_key, input_obj)
+  if not ok or key_code == nil then return false end
+  local enums = Enums
+  local uit = enums and enums.UserInputType
+  local kb = uit and uit.Keyboard
+  if kb == nil or input_type ~= kb then return false end
+  local kc = enums and enums.KeyCode
+  return kc ~= nil and kc.Space ~= nil and key_code == kc.Space
 end
 
 local function sync_move_direction(s)
@@ -951,6 +966,8 @@ local function trigger_skill_cast(s, si)
     or si.visible ~= true or s.held_skill == nil then
     return
   end
+  if si.last_cast_frame == s.update_frame then return end
+  si.last_cast_frame = s.update_frame
   s.input:cast_skill(s.held_skill)
 end
 
@@ -1125,11 +1142,20 @@ local function mount_skill_input(s, scope)
   assert(uis ~= nil, "skill_input_unavailable")
   ---@type ClientSkillInput
   local si = { uis = uis, visible = false, synced = synced }
-  local conn = assert(safe_connect(uis.ClickEggyJump, function()
+
+  local function connect_sig(sig, cb)
+    local conn = assert(safe_connect(sig, cb), "skill_input_unavailable")
+    scope:on_cleanup(function() pcall(safe_release, conn) end)
+  end
+
+  connect_sig(uis.ClickEggyJump, function()
     trigger_skill_cast(s, si)
-  end), "skill_input_unavailable")
+  end)
+  connect_sig(uis.InputBegan, function(input_obj, game_processed)
+    if game_processed == true or not is_space_key_input(input_obj) then return end
+    trigger_skill_cast(s, si)
+  end)
   scope:on_cleanup(function()
-    pcall(safe_release, conn)
     set_native_skill_button_enabled(false)
     if s.skill_input == si then s.skill_input = nil end
   end)
@@ -1211,6 +1237,7 @@ end
 ---@field revive_sending boolean?
 ---@field move_input ClientMoveInput?
 ---@field skill_input ClientSkillInput?
+---@field update_frame integer
 ---@field pending_controls table<table, integer>
 ---@field control_pass integer
 
@@ -1278,6 +1305,7 @@ local function apply_receipt(s, msg)
 end
 
 local function advance(s, dt)
+  s.update_frame = s.update_frame + 1
   local valid_dt, av, inp = is_finite(dt), s.arena_view, s.input
   if s.local_account_id == nil then
     s.local_account_id = resolve_local_account_id()
@@ -1431,7 +1459,7 @@ function Bootstrap.init(options)
   local s = {
     channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0,
     pending_controls = {}, control_pass = 0,
-    frame_counter = 0, screen_w = 0, screen_h = 0, waiting_for_room = false, enter_retry_elapsed = 0,
+    update_frame = 0, frame_counter = 0, screen_w = 0, screen_h = 0, waiting_for_room = false, enter_retry_elapsed = 0,
     in_arena = false, color_confirmed = false, revive_waiting = false, release_capture = false, reconcile_dirty = true,
   }
   local root = ClientSessionRoot.new()

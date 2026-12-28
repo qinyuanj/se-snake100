@@ -1931,7 +1931,7 @@ describe("真实引擎宿主接入与入口启动", function()
 
   it("PC 端 WASD 方向映射、过滤、摇杆仲裁、五模式门控、失焦防卡键与回滚清理", function()
     local uis, dirs = mount_joystick(true)
-    same({ 1, 1, 1, 1, 1 }, input_lcounts())
+    same({ 1, 1, 1, 2, 1 }, input_lcounts())
     local diag = -math.sqrt(0.5)
 
     local function expect_last(ex, ey, lbl)
@@ -2158,10 +2158,10 @@ describe("真实引擎宿主接入与入口启动", function()
       if m ~= nil and m.type == MSG.DIRECTION_INPUT then rb_dirs[#rb_dirs + 1] = { m.direction_x, m.direction_y } end
     end)
     ok_t(Boot.init(ACC_AUTO))
-    same({ 0, 0, 0, 0, 0 }, input_lcounts(), "InputEnded 连接失败须回滚全部 5 个输入信号")
+    same({ 0, 0, 0, 1, 0 }, input_lcounts(), "InputEnded 连接失败须回滚 move_input 全部 5 个输入信号（仅留 skill_input 的 InputBegan）")
     r_end()
     adv(1.1)
-    same({ 1, 1, 1, 1, 1 }, input_lcounts(), "重试挂载后全部 5 个输入信号恢复")
+    same({ 1, 1, 1, 2, 1 }, input_lcounts(), "重试挂载后全部输入信号恢复")
     snap(1)
     key_down("W")
     same({ { 0, -1 } }, rb_dirs, "恢复挂载后 WASD 生效")
@@ -2171,5 +2171,183 @@ describe("真实引擎宿主接入与入口启动", function()
     key_down("D")
     key_up("D")
     eq(2, #rb_dirs, "dispose 后键盘事件不再触发方向包")
+  end)
+
+  it("PC 端 Space 键释放技能、严格过滤、同帧防重、五态纯边沿触发与回滚清理", function()
+    boot(ACC_AUTO, { gm = true })
+    local uis = engine.user_input_service
+    local casts = collect_cmds(MSG.CAST_SKILL)
+
+    -- 1. 战斗 HUD 下无技能按 Space 不上报；持有技能按 Space 恰好上报一次且不本地乐观消费。
+    snap(1)
+    key_down("Space")
+    eq(0, #casts, "HUD 无技能时按 Space 不上报")
+    key_up("Space")
+
+    snap(2, nil, SKILLS.INK_BOMB, 10, DT)
+    assert.is_true(jump_enabled())
+    key_down("Space")
+    eq(1, #casts, "HUD 持有技能时按 Space 恰好上报一次")
+    eq(SKILLS.INK_BOMB, casts[1].skill)
+    assert.is_true(jump_enabled(), "按 Space 释放不做本地乐观消费")
+    key_up("Space")
+
+    -- 2. 严格过滤：gameProcessedEvent、非 Keyboard、缺少 UserInputType、非 Space 及异常输入对象均静默忽略。
+    adv()
+    local before_filter = #casts
+    key_down("Space", true)
+    key_down("Space", false, _G.Enums.UserInputType.MouseButton1)
+    key_down("Space", false, _G.Enums.UserInputType.Touch)
+    uis.InputBegan:Fire({ KeyCode = _G.Enums.KeyCode.Space }, false)
+    key_down("W")
+    key_down("Escape")
+    uis.InputBegan:Fire(nil, false)
+    uis.InputBegan:Fire("invalid-input", false)
+    uis.InputBegan:Fire(setmetatable({}, { __index = function() error("bad skill input") end }), false)
+    eq(before_filter, #casts, "processed/非键盘/无 UserInputType/非 Space/异常对象均应静默忽略")
+    key_up("W")
+    key_up("Escape")
+
+    -- 3. 单更新帧防重：同帧内 Space 与 ClickEggyJump 任意先后顺序仅上报 1 次，不额外消耗限频配额，下一帧放行，跨 30 帧归零边界不误拦截。
+    -- 先推进 6 拍回满 CAST_SKILL 令牌桶（capacity=3, refill_ticks=6），再在连续 3 帧各派发 2 次事件（共 6 次），验证 3 帧全部放行。
+    adv(DT, 6)
+    snap(3, nil, SKILLS.FIRE_RING, 10, DT)
+    local base_c = #casts
+    key_down("Space")
+    click_jump()
+    eq(base_c + 1, #casts, "同帧先 Space 后 ClickEggyJump 仅上报一次")
+    eq(SKILLS.FIRE_RING, casts[#casts].skill)
+    key_up("Space")
+
+    adv()
+    click_jump()
+    key_down("Space")
+    eq(base_c + 2, #casts, "下一更新帧先 ClickEggyJump 后 Space 仅上报一次")
+    key_up("Space")
+
+    adv()
+    key_down("Space")
+    key_down("Space")
+    eq(base_c + 3, #casts, "同帧连续两次 Space 仅上报一次，且 3 帧内 3 次有效释放未因同帧防重白耗限频配额")
+    key_up("Space")
+
+    -- 推进整整 30 帧（RES_POLL_FRAMES 周期，且足够回满令牌），若误复用会归零的 frame_counter 将撞帧被误拦截。
+    adv(DT, 30)
+    key_down("Space")
+    click_jump()
+    eq(base_c + 4, #casts, "跨 30 帧后应正常放行且同帧二次触发仍被防重")
+    key_up("Space")
+
+    -- 4. 五态门控与纯边沿触发：SelectColor / DevGM / Leaderboard / ReviveWaiting 下按住 Space 切回 HUD 不自动触发，松开重按才释放。
+    boot(ACC_AUTO, { gm = true })
+    uis = engine.user_input_service
+    local edge_casts = collect_cmds(MSG.CAST_SKILL)
+
+    -- 4a. SelectColor 期间按下并持续按住 Space，带技能切入 HUD 不自动释放。
+    key_down("Space")
+    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space), "SelectColor 按下后 IsKeyDown(Space) 为 true")
+    eq(0, #edge_casts, "SelectColor 下按 Space 不上报")
+    snap(1, nil, SKILLS.VACUUM, 10, DT)
+    assert.is_true(jump_enabled())
+    adv(DT, 2)
+    eq(0, #edge_casts, "SelectColor 持续按住 Space 切入 HUD 绝不自动释放技能")
+    key_up("Space")
+    eq(0, #edge_casts, "松开 Space 不触发释放")
+    adv()
+    key_down("Space")
+    eq(1, #edge_casts, "松开后重新按下 Space 才释放")
+    eq(SKILLS.VACUUM, edge_casts[1].skill)
+    key_up("Space")
+
+    -- 4b. DevGM 期间按下并持续按住 Space，关闭 GM 回到 HUD 不自动释放。
+    adv(DT, 6)
+    click("gm_toggle")
+    assert.is_false(jump_enabled())
+    key_down("Space")
+    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
+    eq(1, #edge_casts, "DevGM 下按 Space 不上报")
+    click("gm_collapse")
+    assert.is_true(jump_enabled())
+    adv(DT, 2)
+    eq(1, #edge_casts, "DevGM 持续按住 Space 切回 HUD 不自动释放")
+    key_up("Space")
+    adv()
+    key_down("Space")
+    eq(2, #edge_casts, "从 DevGM 回 HUD 松开重按 Space 才释放")
+    key_up("Space")
+
+    -- 4c. Leaderboard 期间按下并持续按住 Space，关闭榜单回到 HUD 不自动释放。
+    adv(DT, 6)
+    click("btn_toggle_leaderboard")
+    assert.is_false(jump_enabled())
+    key_down("Space")
+    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
+    eq(2, #edge_casts, "Leaderboard 下按 Space 不上报")
+    click("btn_toggle_leaderboard")
+    assert.is_true(jump_enabled())
+    adv(DT, 2)
+    eq(2, #edge_casts, "Leaderboard 持续按住 Space 切回 HUD 不自动释放")
+    key_up("Space")
+    adv()
+    key_down("Space")
+    eq(3, #edge_casts, "从 Leaderboard 回 HUD 松开重按 Space 才释放")
+    key_up("Space")
+
+    -- 4d. ReviveWaiting 期间按下并持续按住 Space，复活带技能回 HUD 不自动释放；离场（left）也不释放。
+    adv(DT, 6)
+    snap(2, "revive", nil, 10, DT)
+    assert.is_false(jump_enabled())
+    key_down("Space")
+    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
+    eq(3, #edge_casts, "ReviveWaiting 下按 Space 不上报")
+    snap(3, nil, SKILLS.SPEED_BOOTS, 10, DT)
+    assert.is_true(jump_enabled())
+    adv(DT, 2)
+    eq(3, #edge_casts, "ReviveWaiting 持续按住 Space 复活回 HUD 不自动释放")
+    key_up("Space")
+    adv()
+    key_down("Space")
+    eq(4, #edge_casts, "复活回 HUD 松开重按 Space 才释放")
+    eq(SKILLS.SPEED_BOOTS, edge_casts[4].skill)
+    key_up("Space")
+
+    adv(DT, 6)
+    snap(4, "left", nil, 10, DT)
+    assert.is_false(jump_enabled())
+    key_down("Space")
+    eq(4, #edge_casts, "离场状态下按 Space 不上报")
+    key_up("Space")
+
+    -- 5. skill_input 的 InputBegan.Connect 失败须完整回滚已连上的 ClickEggyJump，重试后恢复；dispose 断开全部监听且无副作用。
+    boot(false)
+    local orig_ib = engine.user_input_service.InputBegan.Connect
+    local ib_calls = 0
+    local r_ib = patch(engine.user_input_service.InputBegan, "Connect", function(sig, cb)
+      ib_calls = ib_calls + 1
+      if ib_calls == 2 then error("sim_skill_input_began_fail") end
+      return orig_ib(sig, cb)
+    end)
+    local rb_casts = collect_cmds(MSG.CAST_SKILL)
+    ok_t(Boot.init(ACC_AUTO))
+    same({ 0, { 1, 1, 1, 1, 1 }, false }, { jump_lcount(), input_lcounts(), jump_enabled() },
+      "skill_input 连接 InputBegan 失败须回滚已先连上的 ClickEggyJump")
+    r_ib()
+    adv(1.1)
+    same({ 1, { 1, 1, 1, 2, 1 }, false }, { jump_lcount(), input_lcounts(), jump_enabled() },
+      "重试挂载后 skill_input 的 ClickEggyJump 与 InputBegan 均恢复")
+    snap(1, nil, SKILLS.GOLDEN_BELL, 10, DT)
+    assert.is_true(jump_enabled())
+    key_down("Space")
+    eq(1, #rb_casts, "恢复挂载后按 Space 正常释放技能")
+    eq(SKILLS.GOLDEN_BELL, rb_casts[1].skill)
+    key_up("Space")
+
+    ok_t(Boot.dispose())
+    same({ false, 0, { 0, 0, 0, 0, 0 } }, { jump_enabled(), jump_lcount(), input_lcounts() },
+      "dispose 强制关闭 JumpButton 并断开全部技能与键盘输入监听")
+    key_down("Space")
+    key_up("Space")
+    click_jump()
+    eq(1, #rb_casts, "dispose 后触发 Space 与 ClickEggyJump 无任何上报或报错")
   end)
 end)
