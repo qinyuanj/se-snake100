@@ -288,7 +288,8 @@ describe("server.gate Host 会话与玩家归属", function()
     es(fake, player, 1, 3)
     reenter_hb()
     adv(fake, 1)
-    assert_snaps({ player, player }, { 3, 6 })
+    -- tick 1 出生立即单播首帧快照，随后重入心跳按序交付 tick 3 与 tick 6。
+    assert_snaps({ player, player, player }, { 1, 3, 6 })
 
     reset_fake()
     online(nil, true)
@@ -350,7 +351,9 @@ describe("server.gate Host 会话与玩家归属", function()
     es(fake, repl, 1, 3)
     fake.sent[SNAP_CH] = nil
     adv(fake, 1)
-    local snake = assert(snake_of(assert(Protocol.decode(assert_snaps({ other, repl })[2].payload)), "acc-1"))
+    -- 非周期拍选色先向 repl 立即单播首帧快照，再按 player_order 顺序发 other 与 repl 的周期快照。
+    local pkts = assert_snaps({ repl, other, repl })
+    local snake = assert(snake_of(assert(Protocol.decode(pkts[3].payload)), "acc-1"))
     assert.is_true(old_snake.entity_id ~= snake.entity_id and snake.score ~= 555
       and old_conns[1].releases == 1 and old_gm[1].releases == 1 and lc(repl) == 1)
   end)

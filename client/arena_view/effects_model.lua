@@ -18,6 +18,8 @@ local function t(s)
 end
 
 local EMPTY = ro({})
+local SPAWN_CUE_COLOR = ro({ r = 120, g = 240, b = 255 })
+local HEADING_CUE_COLOR = ro({ r = 255, g = 250, b = 210 })
 local TICKS = {
   ink_flight = t(SKILLS.InkBomb.FLIGHT_S), mud_landing = t(SKILLS.MudSwamp.LANDING_S),
   mud_duration = t(SKILLS.MudSwamp.DURATION_S), fire_ring = t(SKILLS.FireRing.EXPAND_EFFECT_DURATION_S),
@@ -142,7 +144,7 @@ end
 
 ---@alias EM1 { _appearance: table, _generation: integer, _next_id: integer, _entries: table[], _descriptors: table[] }
 ---@alias EM2 { _descriptor_view: table, _heads: table<integer, table>, _segments: table<integer, table[]> }
----@alias EM3 { _held_skills: table<integer, table>, _pickups: table<integer, table>, _maps_by_kind: table }
+---@alias EM3 { _held_skills: table<integer, table>, _pickups: table<integer, table>, _heading_cues: table<integer, table>, _maps_by_kind: table }
 ---@class ClientEntityModel: EM1, EM2, EM3
 local EntityModel = {}
 EntityModel.__index = EntityModel
@@ -151,12 +153,15 @@ EntityModel.__index = EntityModel
 ---@return ClientEntityModel
 function EntityModel.new(options)
   local opts = type(options) == "table" and options or EMPTY
-  local descriptors, heads, held_skills, pickups = {}, {}, {}, {}
+  local descriptors, heads, held_skills, pickups, heading_cues = {}, {}, {}, {}, {}
   return setmetatable({
     _appearance = opts.appearance, _generation = 0, _next_id = 0,
     _entries = {}, _descriptors = descriptors, _descriptor_view = ro(descriptors),
     _heads = heads, _segments = {}, _held_skills = held_skills, _pickups = pickups,
-    _maps_by_kind = { SnakeHead = heads, HeldSkill = held_skills, Pickup = pickups },
+    _heading_cues = heading_cues,
+    _maps_by_kind = {
+      SnakeHead = heads, HeldSkill = held_skills, Pickup = pickups, HeadingIndicator = heading_cues,
+    },
   }, EntityModel)
 end
 
@@ -166,15 +171,40 @@ function EntityModel:sync(view)
   self._generation = self._generation + 1
   local gen, appearance = self._generation, self._appearance
   local snakes, pickups = view ~= nil and view.snakes or EMPTY, view ~= nil and view.pickups or EMPTY
+  local local_eid = view ~= nil and view.local_entity_id or nil
+  local local_steer = view ~= nil and view.local_steer or nil
+  local turn_lead = local_steer ~= nil and (local_steer.turn_lead_rad or 0) or 0
 
   for i = 1, #snakes do
     local snake = snakes[i]
     local eid, d, color = snake.entity_id, snake_diameter_m(snake), appearance:color(snake.color_index)
+    local is_local = local_eid ~= nil and eid == local_eid
+    local prot_ticks = snake.buffs ~= nil and (snake.buffs.protection_ticks or 0) or 0
     local head = ensure_entry(self, self._heads, eid, "SnakeHead")
     local hb = head.backing
     hb.entity_id, hb.owner_id, hb.color_index = eid, eid, snake.color_index
     hb.heading_rad, hb.color, head.seen_generation = snake.heading_rad, color, gen
+    hb.is_local, hb.protection_ticks, hb.turn_lead_rad = is_local, prot_ticks, is_local and turn_lead or 0
     set_sphere_geom(hb, snake.x_m, snake.y_m, d, d / 2)
+
+    -- 本地蛇头专属朝向指示标：常规态贴头前示向并叠加瞬时转向超前反馈；出生保护期放大延展作出生方向提示。
+    if is_local then
+      local cue = ensure_entry(self, self._heading_cues, eid, "HeadingIndicator", "entity", "HeadingIndicator")
+      local cb = cue.backing
+      local is_spawn_cue = prot_ticks > 0
+      local cue_angle = (snake.heading_rad or 0) + turn_lead
+      local cue_offset_m = d * 0.5 + (is_spawn_cue and 0.95 or 0.35)
+      local cue_d = d * (is_spawn_cue and 0.46 or 0.34)
+      cb.entity_id, cb.owner_id, cb.heading_rad = eid, eid, cue_angle
+      cb.phase = is_spawn_cue and "spawn_cue" or "heading"
+      cb.color = is_spawn_cue and SPAWN_CUE_COLOR or HEADING_CUE_COLOR
+      cb.alpha = is_spawn_cue and 0.98 or 0.92
+      set_sphere_geom(
+        cb, snake.x_m + math.cos(cue_angle) * cue_offset_m, snake.y_m + math.sin(cue_angle) * cue_offset_m,
+        cue_d, d * 0.5 + (is_spawn_cue and 0.14 or 0.06)
+      )
+      cue.seen_generation = gen
+    end
 
     local segments = self._segments[eid]
     if segments == nil then
@@ -624,6 +654,44 @@ function VisualModel:apply_snapshot(snapshot)
   flush_pending_attacks(self, nil, vt)
   compact_views(self._entries, self._view_backing)
   return true
+end
+
+---@param snakes table[]
+---@return boolean
+function VisualModel:sync_snake_poses(snakes)
+  if type(snakes) ~= "table" then return false end
+  local bell_by_id, prot_by_id = self._pools.golden_shield.by_id, self._pools.protection_shield.by_id
+  local changed = false
+  for i = 1, #snakes do
+    local snake = snakes[i]
+    local eid = snake.entity_id
+    local bell = bell_by_id[eid]
+    local prot = prot_by_id[eid]
+    if bell ~= nil or prot ~= nil then
+      local sx, sy, d = snake.x_m, snake.y_m, snake_diameter_m(snake)
+      if bell ~= nil and bell.active then
+        local b = bell.entry.backing
+        if b.x_m ~= sx or b.y_m ~= sy or b.snake_diameter_m ~= d then
+          local shield_d = d * 1.8
+          local r = shield_d * 0.5
+          b.x_m, b.y_m, b.snake_diameter_m = sx, sy, d
+          set_box_geom(b, r, r, d * 0.5, shield_d, shield_d, shield_d)
+          changed = true
+        end
+      end
+      if prot ~= nil and prot.active then
+        local b = prot.entry.backing
+        if b.x_m ~= sx or b.y_m ~= sy or b.snake_diameter_m ~= d then
+          local shield_d = d * 1.55
+          local r = shield_d * 0.5
+          b.x_m, b.y_m, b.snake_diameter_m = sx, sy, d
+          set_box_geom(b, r, r, d * 0.5, shield_d, shield_d, shield_d)
+          changed = true
+        end
+      end
+    end
+  end
+  return changed
 end
 
 ---@return table

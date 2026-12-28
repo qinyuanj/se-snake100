@@ -141,7 +141,8 @@ describe("client ArenaView 无头会话与双流生命周期", function()
       assert.is_true(view.camera.has_target)
       assert.are.equal(0, #f:active_records(c[1]))
       assert.is_not_nil(f:find_active(c[2]))
-      if c[3] then assert.are.equal(12, eav:view().camera.x_m) end
+      -- 首包无 _prev 启用受限 Dead Reckoning：推进 1 拍（1/30 s）后基础速度 10 m/s 沿 0 rad 前移 1/3 m。
+      if c[3] then assert.is_near(12 + 10 * DT, eav:view().camera.x_m, 1e-6) end
     end
 
     local dav, df, dsnap = new_av()
@@ -281,7 +282,8 @@ describe("client ArenaView 宿主集成", function()
     assert.is_true(BS.attach_visual_factory({ factory = factory }))
     local head, shield = factory:find_active(SH), factory:find_active(GB)
     local view, input, outbound = assert(BS.view()), assert(BS.input()), {}
-    assert.is_true(factory.create_count == 2 and view.local_entity_id == 7 and view.camera.has_target)
+    -- 蛇头 + 本地蛇头朝向指示标 + 金钟罩共 3 个渲染句柄。
+    assert.is_true(factory.create_count == 3 and view.local_entity_id == 7 and view.camera.has_target)
     assert.has_error(function() view.latest_tick = 99 end)
     fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, p)
       outbound[#outbound + 1] = assert(Protocol.decode(p))
@@ -319,9 +321,9 @@ describe("client ArenaView 宿主集成", function()
     assert.is_true(in_ok and at_ok)
     fire_msg(fake, CH.SNAPSHOT, make_snap(1, 60, { make_snake("acc-1", 0, 7) }))
     fire_msg(fake, CH.EVENT, make_ev(2, { cast_ev(60, 7, PSK.SCALPEL) }))
-    assert.are.equal(6, #world.created)
-    -- world.created[2..6] 是同一个 ScalpelSlash trail 复合句柄的 5 个子单位。
-    local f_ent, f_err, f_false = world.created[1], world.created[3], world.created[6]
+    -- 蛇头 + 本地蛇头朝向指示标 + 5 个 ScalpelSlash trail 子单位共 7 个 RenderUnit。
+    assert.are.equal(7, #world.created)
+    local f_ent, f_err, f_false = world.created[1], world.created[4], world.created[7]
     local fail_set, attempts = { [f_ent] = true, [f_err] = true, [f_false] = true }, {}
     for _, u in ipairs(world.created) do
       attempts[u] = 0
@@ -337,10 +339,10 @@ describe("client ArenaView 宿主集成", function()
     end
     local ok, err = BS.dispose()
     assert.is_true(ok == false and err == "render_dispose_failed" and BS.view() == nil
-      and BS.input() == nil and world.destroy_count == 3)
+      and BS.input() == nil and world.destroy_count == 4)
     for _, u in ipairs(world.created) do assert.is_true(u.destroyed == (not fail_set[u]) and attempts[u] == 1) end
     assert.is_true(BS.dispose())
-    assert.are.equal(6, world.destroy_count)
+    assert.are.equal(7, world.destroy_count)
     for _, u in ipairs(world.created) do
       assert.is_true(u.destroyed and attempts[u] == (fail_set[u] and 2 or 1))
     end

@@ -863,7 +863,7 @@ describe("宿主快照广播定标行为", function()
       end
     end
     assert.is_not_nil(local_snake)
-    local radius_m = Protocol.SNAPSHOT.CLIP_RADIUS_M + 0.01
+    local radius_m = Protocol.SNAPSHOT.CLIP_RADIUS_M + (Protocol.SNAPSHOT.CLIP_HYSTERESIS_M or 0) + 0.01
     local radius_sq = radius_m * radius_m
     for i = 1, #snapshot.snakes do
       local snake = snapshot.snakes[i]
