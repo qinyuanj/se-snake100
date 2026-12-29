@@ -548,6 +548,8 @@ local function reset_snake_runtime(s)
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0
   s.pending_death_cause, s.pending_killer_id, s.pending_killer_kind, s.pending_killer_account_id = nil, 0, nil, nil
   s.ai_target_id, s.ai_target_slot, s.ai_target_is_placed, s.ai_next_decision_tick, s.ai_decision_phase = 0, 0, false, 0, 0
+  s.ai_self_turn_active, s.ai_self_turn_armed = false, true
+  s.ai_self_turn_target_rad, s.ai_self_turn_cooldown_ticks = 0, 0
 end
 
 local function new_snake_slot()
