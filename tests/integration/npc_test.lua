@@ -322,8 +322,9 @@ describe("server.arena.collision：放置物随阵亡与离房的生命周期", 
       end
     end
 
-    for _, want_leaving in ipairs({ false, true }) do
-      local sim, pfx = Core.Simulation.new({ seed = FIXED_SEED }), want_leaving and "leave-solo-" or "keep-"
+    for _, case in ipairs({ { false, FIXED_SEED }, { true, 20261223 } }) do
+      local want_leaving, seed = case[1], case[2]
+      local sim, pfx = Core.Simulation.new({ seed = seed }), want_leaving and "leave-solo-" or "keep-"
       join_step(sim, pfx, 1, 1, 1)
       H.step_many(sim, 600)
       sim:drain_events()
