@@ -197,6 +197,73 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     tree:dispose()
   end)
 
+  it("仅非投影原始字段变化时同步更新只读视图且手动树零待决零写入，展示变化正常置待决", function()
+    local f, p, g = open_panel()
+    local tree = Spoke.SpokeTree.spawn_manual(Spoke.LambdaEpoch.new(function(b) p:attach_spoke(b) end))
+    local cd, speed_btn = g("countdown_value"), g("shop_SPEED_button")
+
+    tree:flush()
+    assert.is_true(p:Relayout(1920, 1080))
+    local cur = make_snap({ tick = 100, session_revive = 0, rev = { 30, { MODES.FREE }, 240 } })
+    p:Update(cur)
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert.are.equal("1.0s", cd.Text)
+    local base, created = f:write_counts(), f.create_count
+
+    -- 仅变化 remaining_ticks（30 -> 29 仍投影为 "1.0s"）、total_ticks、session_revive_count：视图即时更新且零待决。
+    for _, case in ipairs({
+      { tick = 101, rem = 29, total = 240, rc = 0, label = "remaining_ticks 同文案波动" },
+      { tick = 102, rem = 29, total = 300, rc = 0, label = "total_ticks 变化" },
+      { tick = 103, rem = 29, total = 300, rc = 1, label = "session_revive_count 无展示变化" },
+      { tick = 104, rem = 28, total = 360, rc = 2, label = "三项非投影字段同帧变化" },
+    }) do
+      cur.latest_tick = case.tick
+      cur.local_player.session_revive_count = case.rc
+      cur.local_player.revive.remaining_ticks = case.rem
+      cur.local_player.revive.total_ticks = case.total
+      local view = p:Update(cur)
+      assert.are.equal(case.rem, view.remaining_ticks, case.label)
+      assert.are.equal(case.total, view.total_ticks, case.label)
+      assert.are.equal(case.rc, view.session_revive_count, case.label)
+      assert.are.equal("1.0s", view.countdown_text, case.label)
+      assert.is_false(tree:has_pending(), case.label)
+      assert.are.same(base, f:write_counts(), case.label)
+    end
+
+    -- 跨 0.1s 展示边界（28 -> 27，"1.0s" -> "0.9s"）：置待决，冲刷后仅更新倒计时文本节点。
+    cur.latest_tick = 105
+    cur.local_player.revive.remaining_ticks = 27
+    local changed_view = p:Update(cur)
+    assert.are.equal(27, changed_view.remaining_ticks)
+    assert.are.equal("0.9s", changed_view.countdown_text)
+    assert.is_true(tree:has_pending())
+    assert.are.same(base, f:write_counts())
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert.are.equal("0.9s", cd.Text)
+    base.revive_countdown_value.set_text = base.revive_countdown_value.set_text + 1
+    assert.are.same(base, f:write_counts())
+
+    -- 新一轮复活（session_revive_count 变化）伴随待决态清空时，因按钮状态变化仍须置待决并恢复可购。
+    begin_ok(p, true, UP.SPEED, "req-ep-reset")
+    assert.is_true(tree:has_pending())
+    tree:flush()
+    assert_btn(speed_btn, false, C.BTN_BLUE, "待确认", "待确认")
+    cur.latest_tick = 106
+    cur.local_player.session_revive_count = 3
+    p:Update(cur)
+    assert.is_true(tree:has_pending())
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert_btn(speed_btn, true, C.BTN_BLUE, "新轮次恢复可购", "购买")
+    assert.are.equal(created, f.create_count)
+    p:dispose()
+    tree:dispose()
+  end)
+
   it("Init 在真实父子容器内创建全量节点、登记资产与 Token，且只读视图枚举不泄漏底表", function()
     local f, p, g = open_panel()
     local first_cnt, root, mask, bg, btn_cnt = f.create_count, g("root"), g("modal_mask"), g("modal_bg"), 0

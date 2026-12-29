@@ -1795,7 +1795,12 @@ function Bootstrap.init(options)
   }
   local root = ClientSessionRoot.new()
   root.session, root.options, root.frame_signal = s, options, rs.FrameUpdate
-  local tree, fault = Spoke.SpokeTree.spawn_manual(root, nil, { rollback_on_error = true })
+  local tree, fault = Spoke.SpokeTree.create({
+    name = "SpokeTree (Manual)",
+    root = root,
+    mode = "Manual",
+    options = { rollback_on_error = true },
+  })
   if fault ~= nil or active_session ~= s then
     if fault == nil then tree:dispose() end
     if channel == s.channel then channel = Channel.new() end

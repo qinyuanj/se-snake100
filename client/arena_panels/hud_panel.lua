@@ -229,15 +229,13 @@ function HudPanel:Update(source)
   local mask = 0
   for i = 1, #STATUS_ROWS do
     local def, entry = STATUS_ROWS[i], m.status[i]
+    local prev_active, prev_text = entry.active, entry.text
     if def.mud then
-      local active = sb[def.field] == true
-      if entry.active ~= active then changed = true end
-      write_status(entry, def, active)
+      write_status(entry, def, sb[def.field] == true)
     else
-      local raw = sb[def.field] or 0
-      if entry.remaining_ticks ~= raw then changed = true end
-      write_status(entry, def, raw)
+      write_status(entry, def, sb[def.field] or 0)
     end
+    if entry.active ~= prev_active or entry.text ~= prev_text then changed = true end
     if entry.active then mask = mask | (1 << (i - 1)) end
   end
   m.mask = mask

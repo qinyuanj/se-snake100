@@ -121,9 +121,8 @@ local function measure_gc_kb(fn, ...)
 end
 
 local function observe_flushes(on_check)
-  local spawn, obs = Spoke.SpokeTree.spawn_manual, { flushes = 0, depth = 0 }
-  obs.stop = patch(Spoke.SpokeTree, "spawn_manual", function(...)
-    local tree, fault = spawn(...)
+  local create, spawn, obs = Spoke.SpokeTree.create, Spoke.SpokeTree.spawn_manual, { flushes = 0, depth = 0 }
+  local function instrument(tree, fault)
     if on_check ~= nil then
       local op = tree.has_pending
       tree.has_pending = function(self)
@@ -139,7 +138,10 @@ local function observe_flushes(on_check)
       if not ok then error(err, 0) end
     end
     return tree, fault
-  end)
+  end
+  local stop_create = patch(Spoke.SpokeTree, "create", function(...) return instrument(create(...)) end)
+  local stop_spawn = patch(Spoke.SpokeTree, "spawn_manual", function(...) return instrument(spawn(...)) end)
+  obs.stop = function() stop_create(); stop_spawn() end
   return obs
 end
 
@@ -171,7 +173,7 @@ describe("真实引擎宿主接入与入口启动", function()
     Boot.dispose()
     if restore_engine ~= nil then restore_engine() end
     engine, restore_engine = FakeWorld.install_engine(fake, cfg.res)
-    -- 保持无 _G.CFrame 语义以走内部预分配复用路径，守住 600 帧与 10 Hz <= 0.5 KB 堆预算。
+    -- 保持无 _G.CFrame 语义以走内部预分配复用路径，守住零脏帧与按需冲刷各自的堆预算。
     _G.CFrame = nil
     local unhook
     if hook ~= nil then
@@ -1041,22 +1043,55 @@ describe("真实引擎宿主接入与入口启动", function()
       return get_service(self, name)
     end)
     local col, decode = count_color_new(), Protocol.decode
+    local cd_node, cd_text_writes, cd_29_writes, cd_30_writes, other_ui_writes =
+      req("revive_countdown_value"), 0, 0, 0, 0
 
-    local function bump_ui() ui_writes = ui_writes + 1 end
-    for _, n in ipairs(engine.nodes) do intercept(n, bump_ui) end
+    local function bump_cd(field, val)
+      ui_writes = ui_writes + 1
+      if field == "Text" then
+        cd_text_writes = cd_text_writes + 1
+        if val == "2.9s" then
+          cd_29_writes = cd_29_writes + 1
+        elseif val == "3.0s" then
+          cd_30_writes = cd_30_writes + 1
+        end
+      else
+        other_ui_writes = other_ui_writes + 1
+      end
+    end
 
-    local function measure(revive, seq0)
+    local function bump_other()
+      ui_writes = ui_writes + 1
+      other_ui_writes = other_ui_writes + 1
+    end
+
+    for _, n in ipairs(engine.nodes) do intercept(n, n == cd_node and bump_cd or bump_other) end
+
+    local measure_modes = {
+      stable = { state = nil, exp_flush = 0, exp_writes = 0, exp_29 = 0, exp_30 = 0, budget_kb = 0.5 },
+      revive_same = {
+        state = "revive", exp_flush = 0, exp_writes = 0, exp_29 = 0, exp_30 = 0, budget_kb = 0.5,
+        ticks = function(i) return 89 - i % 2 end,
+      },
+      revive_change = {
+        state = "revive", exp_flush = snap_n, exp_writes = snap_n,
+        exp_29 = snap_n / 2, exp_30 = snap_n / 2, budget_kb = 50,
+        ticks = function(i) return 90 - (i % 2) * 3 end,
+      },
+    }
+
+    local function measure(mode, seq0)
+      local spec = assert(measure_modes[mode], "未知 10 Hz 测量模式: " .. tostring(mode))
       frame, wire_idx = 0, 0
-      local state = nil
-      if revive then state = "revive" end
       for i = 1, snap_n + warm_n do
-        local sp = make_snap(seq0 + i, state, nil, 42, 7, 9)
-        if revive then sp.local_player.revive.remaining_ticks = 89 - i % 2 end
+        local sp = make_snap(seq0 + i, spec.state, nil, 42, 7, 9)
+        if spec.ticks ~= nil then sp.local_player.revive.remaining_ticks = spec.ticks(i) end
         wires[i] = assert(enc_env(sp))
       end
       adv(1 / 60, warm_n * 6)
       local b_acc, b_exit, b_flush = accepted, checked_exits, obs.flushes
-      local b_ui, b_col, b_nodes, b_ren, dec_kb = ui_writes, col.calls, #engine.nodes, #engine.render_units, 0
+      local b_ui, b_cd, b_29, b_30, b_other = ui_writes, cd_text_writes, cd_29_writes, cd_30_writes, other_ui_writes
+      local b_col, b_nodes, b_ren, dec_kb = col.calls, #engine.nodes, #engine.render_units, 0
       Protocol.decode = function(wire)
         local b = collectgarbage("count")
         local msg, e = decode(wire)
@@ -1065,24 +1100,35 @@ describe("真实引擎宿主接入与入口启动", function()
       end
       local total_kb = measure_gc_kb(adv, 1 / 60, snap_n * 6)
       Protocol.decode = decode
-      local exp_flush = 0
-      if revive then exp_flush = snap_n end
       same(
-        { snap_n, snap_n, exp_flush, (seq0 + snap_n + warm_n) * SNAP_TICKS, 0 },
-        { accepted - b_acc, checked_exits - b_exit, obs.flushes - b_flush, Boot.view().latest_tick, in_frame }
+        { snap_n, snap_n, spec.exp_flush, (seq0 + snap_n + warm_n) * SNAP_TICKS, 0 },
+        { accepted - b_acc, checked_exits - b_exit, obs.flushes - b_flush, Boot.view().latest_tick, in_frame },
+        mode
       )
-      same({ b_ui, b_col, b_nodes, b_ren }, { ui_writes, col.calls, #engine.nodes, #engine.render_units })
+      same(
+        { spec.exp_writes, spec.exp_writes, spec.exp_29, spec.exp_30, 0, b_col, b_nodes, b_ren },
+        { ui_writes - b_ui, cd_text_writes - b_cd, cd_29_writes - b_29, cd_30_writes - b_30,
+          other_ui_writes - b_other, col.calls, #engine.nodes, #engine.render_units },
+        mode
+      )
       local residual = total_kb - dec_kb
-      ok_t(residual <= 0.5, string.format("总 %.3f / 解码 %.3f / 剩 %.3f KB", total_kb, dec_kb, residual))
+      ok_t(residual <= spec.budget_kb, string.format(
+        "%s: 总 %.3f / 解码 %.3f / 剩 %.3f KB（预算 %.1f KB）", mode, total_kb, dec_kb, residual, spec.budget_kb
+      ))
       return string.format("%.3f / %.3f / %.3f", total_kb, dec_kb, residual)
     end
 
     snap(1, nil, nil, 42, nil, 7, 9)
-    local stable = measure(false, 1)
+    local stable = measure("stable", 1)
     expect_ui({ "stat_score_value", "42", "gm_body_score_value", "42" })
     local rev_start = 2 + snap_n + warm_n
     snap(rev_start, "revive", nil, nil, nil, 7, 9)
-    local flushed = measure(true, rev_start)
+    local revive_same = measure("revive_same", rev_start)
+    eq(89, Boot.view().local_player.revive.remaining_ticks)
+    expect_ui({ "revive_countdown_value", { Visible = true, Text = "3.0s" } })
+    local rev_change_start = rev_start + snap_n + warm_n
+    local revive_change = measure("revive_change", rev_change_start)
+    eq(90, Boot.view().local_player.revive.remaining_ticks)
     expect_ui({ "revive_countdown_value", { Visible = true, Text = "3.0s" } })
     col.restore()
     r_gs()
@@ -1090,7 +1136,11 @@ describe("真实引擎宿主接入与入口启动", function()
     local summary_path = os.getenv("GITHUB_STEP_SUMMARY")
     if summary_path ~= nil then
       local summary = assert(io.open(summary_path, "a"))
-      summary:write("\n10 Hz 堆增长 KB（总量 / 协议解码 / 其余）\n\n- 标量不变：", stable, "\n- 同文案冲刷：", flushed, "\n")
+      summary:write(
+        "\n10 Hz 堆增长 KB（总量 / 协议解码 / 其余）\n\n- 标量不变：", stable,
+        "\n- 复活同文案稳态：", revive_same,
+        "\n- 复活真实文案变化：", revive_change, "\n"
+      )
       summary:close()
     end
   end)

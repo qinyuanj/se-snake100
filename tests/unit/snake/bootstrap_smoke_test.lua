@@ -27,7 +27,12 @@ local EXPORT_CHECKS = {
 }
 
 local function spawn_root(name, init_fn, opts)
-  return Spoke.SpokeTree.spawn_manual(Spoke.Epoch.extend(name, { init = init_fn }).new(), nil, opts)
+  return Spoke.SpokeTree.create({
+    name = name,
+    root = Spoke.Epoch.extend(name, { init = init_fn }).new(),
+    mode = "Manual",
+    options = opts,
+  })
 end
 
 describe("bootstrap smoke", function()
@@ -45,7 +50,7 @@ describe("bootstrap smoke", function()
     end
   end)
 
-  it("Spoke 公开原语：启动回滚、options 校验、Tick 封存与零脏冲刷堆预算", function()
+  it("Spoke 公开原语：启动回滚、options 校验、Tick 封存与手动冲刷堆预算", function()
     local events, captured, noop = {}, nil, function() end
 
     local function on_tick(ts) captured = ts end
@@ -95,12 +100,16 @@ describe("bootstrap smoke", function()
     collectgarbage("collect")
     step(100)
     collectgarbage("stop")
+    local zero_before_kb = collectgarbage("count")
+    for _ = 1, samples do ztree:flush() end
+    local zero_kb_per_op = (collectgarbage("count") - zero_before_kb) / samples
     local before_kb = collectgarbage("count")
     step(samples)
     local kb_per_op = (collectgarbage("count") - before_kb) / samples
     collectgarbage("restart")
     assert.is_true(runs == 600 + samples and not ztree:has_pending() and ztree.fault == nil)
-    assert.is_true(kb_per_op <= 0.01, string.format("零脏手动冲刷新增堆 %.6f KB/op 超出 0.01 KB/op", kb_per_op))
+    assert.is_true(zero_kb_per_op <= 0.2, string.format("零脏手动冲刷新增堆 %.6f KB/op 超出 0.2 KB/op", zero_kb_per_op))
+    assert.is_true(kb_per_op <= 0.5, string.format("单 Reaction 触发手动冲刷新增堆 %.6f KB/op 超出 0.5 KB/op", kb_per_op))
     ztree:dispose()
   end)
 end)

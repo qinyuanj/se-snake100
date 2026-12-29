@@ -35,7 +35,9 @@ Node.set_text = label_proxy("set_text", "Text", "ButtonText", "set_text_calls", 
 Node.set_font_size = label_proxy("set_font_size", "FontSize", "ButtonTextFontSize", "set_font_size_calls", false)
 Node.set_text_color = label_proxy("set_text_color", "TextColor", nil, "set_color_calls", true)
 
-function Node:set_image(image) self.Image = image end
+function Node:set_image(image)
+  self.Image, self.set_image_calls = image, self.set_image_calls + 1
+end
 
 function Node:set_color(r, g, b)
   self.Color.r, self.Color.g, self.Color.b, self.set_color_calls = r, g, b, self.set_color_calls + 1
@@ -118,7 +120,7 @@ local function new_node(factory, kind, name, parent)
     Position = { x = 0, y = 0 }, Size = { width = 0, height = 0 },
     Color = { r = 255, g = 255, b = 255, a = 255 }, TextColor = { 255, 255, 255, 255 },
     set_text_calls = 0, set_color_calls = 0, set_visible_calls = 0, set_disabled_calls = 0,
-    set_position_calls = 0, set_size_calls = 0, set_font_size_calls = 0,
+    set_position_calls = 0, set_size_calls = 0, set_font_size_calls = 0, set_image_calls = 0,
   }, Node)
   if parent ~= nil then parent.children[#parent.children + 1] = node end
   return node
@@ -189,6 +191,18 @@ function Factory:create_button(name, options)
     align_h = "center", align_v = "center", z_order = opts.z_order,
   })
   return node
+end
+
+function Factory:write_counts()
+  local out = {}
+  for name, nd in pairs(self.nodes) do
+    out[name] = {
+      set_text = nd.set_text_calls, set_disabled = nd.set_disabled_calls, set_visible = nd.set_visible_calls,
+      set_position = nd.set_position_calls, set_size = nd.set_size_calls,
+      set_font_size = nd.set_font_size_calls, set_color = nd.set_color_calls, set_image = nd.set_image_calls,
+    }
+  end
+  return out
 end
 
 function Factory:dispose()

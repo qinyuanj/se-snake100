@@ -1,6 +1,6 @@
 # 百人贪吃蛇大战的模块架构
 
-状态：首批路径迁移已按 [ADR-0003](../adr/0003-module-directory-layout.md) 完成（迁移基线为 [PR #33](https://github.com/qinyuanj/se-snake100/pull/33) 合并提交 `d0a1074`）；客户端视图已在 #57、#58 完成深视图演进与公开接口收口；Spoke 只读镜像已按 [ADR-0005](../adr/0005-spoke-dual-track-and-import-whitelist.md) 升级至上游 `0538aeb`。
+状态：首批路径迁移已按 [ADR-0003](../adr/0003-module-directory-layout.md) 完成（迁移基线为 [PR #33](https://github.com/qinyuanj/se-snake100/pull/33) 合并提交 `d0a1074`）；客户端视图已在 #57、#58 完成深视图演进与公开接口收口；Spoke 只读镜像已按 [ADR-0005](../adr/0005-spoke-dual-track-and-import-whitelist.md) 升级至上游 `dacaae8`。
 
 目录先告诉读者去哪找战场判定、复活商城和榜单，再说明代码怎么运行。借鉴 Skynet 的[薄启动脚本](https://github.com/cloudwu/skynet/blob/master/examples/login/main.lua)和[按职责命名的接入模块](https://github.com/cloudwu/skynet/blob/master/service/gate.lua)。不引入 Actor、邮箱、消息总线或 Skynet 运行环境。`gate` 指本端的 SE 接入和接线，不代表战场规则或玩家数据归接入层所有。
 
@@ -22,9 +22,9 @@
 
 ## Spoke 双轨架构与导入白名单（ADR-0005）
 
-高频数据面（服务端 30 Hz 权威模拟、NPC、空间网格与 10 Hz 流式快照编码；客户端 60 Hz 插值、实体渲染同步与相机更新）保持预分配缓冲与标量直通，禁止导入 Spoke 或逐实体建 `State`。低频控制面（宿主会话生命周期、`Dock` 托管、面板派生与低频购买/档案/榜单事务）采用手动 `SpokeTree.spawn_manual`，只在回调出口 `tree:has_pending()` 为真时经宿主重入守卫冲刷一次。对外 `*/api.lua` 门面不暴露 Spoke 类型或原语。
+高频数据面（服务端 30 Hz 权威模拟、NPC、空间网格与 10 Hz 流式快照编码；客户端 60 Hz 插值、实体渲染同步与相机更新）保持预分配缓冲与标量直通，禁止导入 Spoke 或逐实体建 `State`。低频控制面（宿主会话生命周期、`Dock` 托管、面板派生与低频购买/档案/榜单事务）采用手动 `SpokeTree`（`SpokeTree.spawn_manual`，需要 Init 失败回滚时用 `SpokeTree.create` 的 `mode = "Manual"` + `options.rollback_on_error`），只在回调出口 `tree:has_pending()` 为真时经宿主重入守卫冲刷一次。对外 `*/api.lua` 门面不暴露 Spoke 类型或原语。
 
-Spoke 原语只能经唯一公开门面 `common.packages.spoke.api` 导入。白名单精确到文件与直接子级面板模块：服务端 `server/gate/host.lua`、`runtime.lua`、`purchase.lua`、`persistence.lua`、`transactions.lua`；客户端 `client/gate/bootstrap.lua`（`client/gate/channel.lua` 已退出 Spoke 轨道，改为在 `bootstrap.lua` 经 `Spoke.batch` 直接批处理分发）；`client/arena_panels/` 直接子级单个 `.lua` 文件（不含 `init.lua` 与子目录）；以及 `tests/`。`common/arena_rules/`、`common/arena_messages/`、`server/arena/`、`client/arena_view/`、`client/gate/channel.lua`、`client/gate/input.lua`、两个 `gate/api.lua` 与所有白名单外文件继续禁止导入，任何模块都不得深层引用 `common.packages.spoke.*` 内部模块。SE 引擎全局白名单严格保持仅 `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 两个宿主适配入口，不因面板或事务协作者获准导入 Spoke 而扩大。面板使用 Spoke 时仍须遵守 ADR-0004 的 `UiFactory` 注入、原地重排与隐藏不销毁契约。上游 `0538aeb` 的 builder 非嵌套 Tick 复用与封存、单 `Dock` 256 槽位溢出告警、`SpokeTree` 的 `rollback_on_error` 事务回滚及 `Reaction` 静态触发器契约见 ADR-0005。
+Spoke 原语只能经唯一公开门面 `common.packages.spoke.api` 导入。白名单精确到文件与直接子级面板模块：服务端 `server/gate/host.lua`、`runtime.lua`、`purchase.lua`、`persistence.lua`、`transactions.lua`；客户端 `client/gate/bootstrap.lua`（`client/gate/channel.lua` 已退出 Spoke 轨道，改为在 `bootstrap.lua` 经 `Spoke.batch` 直接批处理分发）；`client/arena_panels/` 直接子级单个 `.lua` 文件（不含 `init.lua` 与子目录）；以及 `tests/`。`common/arena_rules/`、`common/arena_messages/`、`server/arena/`、`client/arena_view/`、`client/gate/channel.lua`、`client/gate/input.lua`、两个 `gate/api.lua` 与所有白名单外文件继续禁止导入，任何模块都不得深层引用 `common.packages.spoke.*` 内部模块。SE 引擎全局白名单严格保持仅 `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 两个宿主适配入口，不因面板或事务协作者获准导入 Spoke 而扩大。面板使用 Spoke 时仍须遵守 ADR-0004 的 `UiFactory` 注入、原地重排与隐藏不销毁契约。上游 `dacaae8` 的 Tick builder 逐窗口新建与永久封存、单 `Dock` 256 槽位溢出告警、`SpokeTree.create` 的 options 与 `rollback_on_error` 事务回滚及 `Reaction` 静态触发器契约见 ADR-0005。
 
 `server/gate/api.lua` 只公开 `Host`。损坏档案与存储冲突的底层异常测试经 `tests/support/server_gate_harness.lua` 注入存储替身，购买编排与补偿经公开 `Host` 门面与宿主端口验证，覆盖不减少，且测试专用构造器不进入生产门面。
 
