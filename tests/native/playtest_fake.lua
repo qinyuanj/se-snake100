@@ -41,6 +41,7 @@ local function default_goods()
   end
   return goods
 end
+M.default_goods = default_goods
 
 local function sandbox_require(state, platform, bootstrap)
   return function(name)

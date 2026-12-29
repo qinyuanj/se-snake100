@@ -1,6 +1,6 @@
 # 百人贪吃蛇大战 SE 草稿商品对齐与满级边界验收（#156）
 
-2026-12-29 验收通过。在基线 `e34a338` 使用 `editor-cli 0.23.4`（SDK `10.0.404`）核验。指定 `--editor-instance 百人贪吃蛇大战`（`http_port=19857`），`map current` 命中 SE 草稿 `map_key=ayXsPlBQdpLodBAG`（`map_id=6b25ec3e50507692e8741006`），`code diff` 与地图 97 个脚本完全一致，配置改动已执行 `map save` 落盘。
+2026-12-29 验收通过。使用 `editor-cli 0.23.4`（SDK `10.0.404`）指定 `--editor-instance 百人贪吃蛇大战`（`http_port=19857`），`map current` 命中 SE 草稿 `map_key=ayXsPlBQdpLodBAG`（`map_id=6b25ec3e50507692e8741006`）。实机编辑态商品修改与初轮 `code diff`（97 个地图脚本零差异）在 `e34a338` 基线启动并已 `map save` 落盘；后续 `smoke --release-check` 与全量离线门禁及归档提交基于父提交 `8a80d33` 验证通过。
 
 ## 7 件正式商品与道具配置回读
 
@@ -44,12 +44,12 @@
 在会话 `e61ebc6` 中对测试账号 `_b64_YVY0aFJQRThnK1RCT09UWA` 逐项验证 5 项 **PermanentUpgrade** 的最后一级可购态与满级拒购态，并通过公开运维入口 `Host.load_account` 同步服务端账号存档。
 
 - **测前原始等级（`rev=201`）：** `SNAKE_BODY=1, SIZE=1, SPEED=1, MAGNET=0, REVIVE_TIME_CARD=1`。
-- **最后一级可购态（`98/99`、`29/30`、`29/30`、`29/30`、`11/12`）：** 在 **ReviveShop** 中 5 项按钮均显示「购买」且 `TouchEnabled == true`（蓝色 `RGB 62,138,235`），逐项触发对应按钮 `OnClicked` 均成功弹出对应官方购买面板（未执行真钱付款，超时释放槽位）：
+- **最后一级可购态（`98/99`、`29/30`、`29/30`、`29/30`、`11/12`）：** 为保证充足的复活等待截屏窗口，实测分两阶段执行：阶段 1 将前 4 项设为最后一级（`98/99`、`29/30`、`29/30`、`29/30`）并将减时卡保持 `0/12`，确认 **ReviveShop** 中 4 项按钮均显示「购买」且 `TouchEnabled == true`（蓝色 `RGB 62,138,235`），逐项触发对应按钮 `OnClicked` 均成功弹出对应官方购买面板；阶段 2 将减时卡升至 `11/12`（入窗快照日志 `[156:PENULT5_UI]` 确认 5 项同时处于 `98/99, 29/30, 29/30, 29/30, 11/12` 且全部显示「购买」可点击），点击减时卡按钮后立即弹出「复活时间卡」官方面板（因 `11/12` 减时卡使当前会话复活倒计时缩短至 1 秒，延迟 1.2 秒截屏时已自动复活回到局内 HUD，右上角官方面板仍完整可见）。全部 5 项均未执行真钱付款，超时后恢复：
   - 永久蛇身 `98/99`：[boundary-penult-snake-body.png](boundary-penult-snake-body.png)
   - 永久变大 `29/30`：[boundary-penult-size.png](boundary-penult-size.png)
   - 永久加速 `29/30`：[boundary-penult-speed.png](boundary-penult-speed.png)
   - 永久吸力 `29/30`：[boundary-penult-magnet.png](boundary-penult-magnet.png)
-  - 减时卡 `11/12`：[boundary-penult-revive-time-card.png](boundary-penult-revive-time-card.png)（入窗快照日志 `[156:PENULT5_UI]` 确认 5 项同时为 `98/99, 29/30, 29/30, 29/30, 11/12` 且全为「购买」可点）
+  - 减时卡 `11/12`：[boundary-penult-revive-time-card.png](boundary-penult-revive-time-card.png)
 - **满级拒购态（`99/99`、`30/30`、`30/30`、`30/30`、`12/12`）：**
   - 同屏界面截屏见 [boundary-max5-shop.png](boundary-max5-shop.png)，全部 5 项按钮均置灰不可点（文案「已满级」、`TouchEnabled == false`、禁用色 `RGB 216,211,200`）。
   - 在 `ReviveWaiting` 下经公开协议 `Bootstrap.input():purchase_request` 直接向服务端发送全部 5 项购买请求，服务端均立即返回 `purchase_result`（`ok=false, reason=max_level`）且未弹出任何官方购买面板：`REVIVE_TIME_CARD (12/12)`、`SNAKE_BODY (99/99)`、`SIZE (30/30)`、`SPEED (30/30)`、`MAGNET (30/30)`。

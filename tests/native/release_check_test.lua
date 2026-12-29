@@ -23,6 +23,13 @@ local function report_of(calls)
   return dkjson.decode(body)
 end
 
+local function raw_id_of(product)
+  for _, entry in ipairs(fake.GOODS_FIXTURE) do
+    if entry.product == product then return entry.raw_id end
+  end
+  error('未知商品键: ' .. tostring(product))
+end
+
 describe('smoke 发布复核：商品只读可达性与生产 GM 边界', function()
   it('--release-check 在开发构建逐项查询 7 项正式商品且全部可售时通过，绝不支付或调 GetGoods', function()
     local deps, calls = fake.make({ server_gm = true, client_gm = true, ui_nodes = { { Name = 'gm_toggle', Visible = true } } })
@@ -51,59 +58,67 @@ describe('smoke 发布复核：商品只读可达性与生产 GM 边界', functi
   end)
 
   it('商品缺失、IsForSale=false、查询抛错或 RawId 错配均失败并打印具体商品键与原因，仍查满 7 项', function()
-    local missing_goods = {}
-    for _, e in ipairs(fake.GOODS_FIXTURE) do
-      missing_goods[e.raw_id] = { RawId = e.raw_id, IsForSale = true, BatchLimit = 1 }
-    end
-    missing_goods['ayx0SVBQdmOAyYV9'] = nil
+    local missing_goods = fake.default_goods()
+    missing_goods[raw_id_of('SPEED')] = nil
     local deps_missing, calls_missing = fake.make({ server_gm = true, goods = missing_goods })
     assert.are.equal(1, smoke.run(deps_missing, { release_check = true }))
     assert.is_truthy(all_logs(calls_missing):find('SPEED', 1, true), all_logs(calls_missing))
     assert.are.equal(7, #calls_missing.goods_queries)
 
-    local off_goods = {}
-    for _, e in ipairs(fake.GOODS_FIXTURE) do
-      off_goods[e.raw_id] = { RawId = e.raw_id, IsForSale = true, BatchLimit = 1 }
-    end
-    off_goods['ayx0SFBQdmOAyYV8'].IsForSale = false
+    local off_goods = fake.default_goods()
+    off_goods[raw_id_of('SNAKE_BODY')].IsForSale = false
     local deps_off, calls_off = fake.make({ server_gm = true, goods = off_goods })
     assert.are.equal(1, smoke.run(deps_off, { release_check = true }))
     assert.is_truthy(all_logs(calls_off):find('SNAKE_BODY', 1, true))
 
     local deps_err, calls_err = fake.make({
       server_gm = true,
-      goods_query_error = { ['ayx0W1BQdmOAyYWH'] = '平台商品服务超时' },
+      goods_query_error = { [raw_id_of('paradise_coin')] = '平台商品服务超时' },
     })
     assert.are.equal(1, smoke.run(deps_err, { release_check = true }))
     assert.is_truthy(all_logs(calls_err):find('paradise_coin', 1, true))
     assert.is_truthy(all_logs(calls_err):find('平台商品服务超时', 1, true))
     assert.are.equal(7, #calls_err.goods_queries)
 
-    local bad_raw_goods = {}
-    for _, e in ipairs(fake.GOODS_FIXTURE) do
-      bad_raw_goods[e.raw_id] = { RawId = e.raw_id, IsForSale = true, BatchLimit = 1 }
-    end
-    bad_raw_goods['ayx0S1BQdmOAyYV/'].RawId = 'wrong-raw-id'
+    local bad_raw_goods = fake.default_goods()
+    bad_raw_goods[raw_id_of('MAGNET')].RawId = 'wrong-raw-id'
     local deps_raw, calls_raw = fake.make({ server_gm = true, goods = bad_raw_goods })
     assert.are.equal(1, smoke.run(deps_raw, { release_check = true }))
     assert.is_truthy(all_logs(calls_raw):find('MAGNET', 1, true))
   end)
 
   it('商品 BatchLimit 不为 1（0、nil、2）时失败并打印具体商品键与 BatchLimit 原因，仍查满 7 项', function()
-    for _, bad_limit in ipairs({ 0, false, 2 }) do
-      local goods = {}
-      for _, e in ipairs(fake.GOODS_FIXTURE) do
-        goods[e.raw_id] = { RawId = e.raw_id, IsForSale = true, BatchLimit = 1 }
-      end
-      goods['ayx0SlBQdmOAyYV+'].BatchLimit = bad_limit == false and nil or bad_limit
+    local size_raw_id = raw_id_of('SIZE')
+    local cases = {
+      { label = '0', value = 0 },
+      { label = 'nil', value = nil },
+      { label = '2', value = 2 },
+    }
+    for _, case in ipairs(cases) do
+      local goods = fake.default_goods()
+      goods[size_raw_id].BatchLimit = case.value
       local deps, calls = fake.make({ server_gm = true, goods = goods })
-      assert.are.equal(1, smoke.run(deps, { release_check = true }))
+      assert.are.equal(1, smoke.run(deps, { release_check = true }), 'BatchLimit=' .. case.label)
       local logs = all_logs(calls)
       assert.is_truthy(logs:find('SIZE', 1, true), logs)
       assert.is_truthy(logs:find('BatchLimit', 1, true), logs)
       assert.are.equal(7, #calls.goods_queries)
       local report = report_of(calls)
       assert.is_false(report.goods.ok)
+      assert.are.equal(7, report.goods.total)
+      local seen_size = false
+      for _, item in ipairs(report.goods.items) do
+        if item.product == 'SIZE' then
+          seen_size = true
+          assert.is_false(item.ok)
+          assert.are.equal(case.value, item.batch_limit)
+          assert.is_truthy(type(item.reason) == 'string' and item.reason:find('BatchLimit', 1, true))
+        else
+          assert.is_true(item.ok)
+          assert.are.equal(1, item.batch_limit)
+        end
+      end
+      assert.is_true(seen_size)
     end
   end)
 
@@ -185,11 +200,8 @@ describe('smoke 发布复核：商品只读可达性与生产 GM 边界', functi
   end)
 
   it('商品 GetGoodsInfo 的 RawId 为 nil 也判失败（不再允许 nil 跳过核对）', function()
-    local missing_raw = {}
-    for _, e in ipairs(fake.GOODS_FIXTURE) do
-      missing_raw[e.raw_id] = { RawId = e.raw_id, IsForSale = true, BatchLimit = 1 }
-    end
-    missing_raw['ayx0SFBQdmOAyYV8'] = { IsForSale = true, BatchLimit = 1 }
+    local missing_raw = fake.default_goods()
+    missing_raw[raw_id_of('SNAKE_BODY')] = { IsForSale = true, BatchLimit = 1 }
     local deps, calls = fake.make({ server_gm = true, goods = missing_raw })
     assert.are.equal(1, smoke.run(deps, { release_check = true }))
     assert.is_truthy(all_logs(calls):find('SNAKE_BODY', 1, true))
