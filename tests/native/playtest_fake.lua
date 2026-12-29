@@ -37,7 +37,7 @@ M.arg_value = arg_value
 local function default_goods()
   local goods = {}
   for _, entry in ipairs(GOODS_FIXTURE) do
-    goods[entry.raw_id] = { RawId = entry.raw_id, IsForSale = true, Name = entry.product }
+    goods[entry.raw_id] = { RawId = entry.raw_id, IsForSale = true, BatchLimit = 1, Name = entry.product }
   end
   return goods
 end
