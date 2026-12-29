@@ -13,6 +13,8 @@ local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBa
 local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
 
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
+local PULSE_DURATION_S = 0.22
+local PULSE_INDEX = { score = 1, segments = 2, speed = 3, size = 4, magnet = 5, skill = 6 }
 local REQUIRED_METHODS = { "create_label", "create_image" }
 local STAT_ROWS = {
   { id = "score", label = "积分" }, { id = "segments", label = "蛇身节" },
@@ -69,10 +71,51 @@ function HudPanel.new(factory)
   backing.debuffs = PanelBase.readonly({ mud_swamp = PanelBase.readonly(st[5]) })
   backing.protection = PanelBase.readonly(st[6])
   return PanelBase.base(factory, "HudPanel", REQUIRED_METHODS, {
-    _m = { backing = backing, attr = attr, status = st, mask = 0 },
+    _m = { backing = backing, attr = attr, status = st, mask = 0, pulse_rem = { 0, 0, 0, 0, 0, 0 }, pulse_mask = 0 },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
     _sl = { ready = false }, _stat_rows = {}, _stat_vis = {}, _status_rows = {}, _skill_nodes = {},
   }, HudPanel)
+end
+
+-- 触发指定统计行或技能卡的短时高亮脉冲（零热路径表/字符串分配，仅状态翻转时写颜色）。
+---@param target string
+function HudPanel:pulse_stat(target)
+  if self._disposed or not self._initialized then return end
+  local idx = PULSE_INDEX[target]
+  if idx == nil then return end
+  local m = self._m
+  m.pulse_rem[idx] = PULSE_DURATION_S
+  local bit = 1 << (idx - 1)
+  if (m.pulse_mask & bit) == 0 then
+    m.pulse_mask = m.pulse_mask | bit
+    PanelBase.bump(self._revision)
+    PanelBase.sync(self, nil)
+  end
+end
+
+---@param dt number
+function HudPanel:advance_pulse(dt)
+  if self._disposed or not self._initialized or type(dt) ~= "number" or dt <= 0 then return end
+  local m = self._m
+  if m.pulse_mask == 0 then return end
+  local rem, changed = m.pulse_rem, false
+  for i = 1, 6 do
+    local t = rem[i]
+    if t > 0 then
+      t = t - dt
+      if t <= 0 then
+        rem[i] = 0
+        m.pulse_mask = m.pulse_mask & ~(1 << (i - 1))
+        changed = true
+      else
+        rem[i] = t
+      end
+    end
+  end
+  if changed then
+    PanelBase.bump(self._revision)
+    PanelBase.sync(self, nil)
+  end
 end
 
 ---@return ClientHudPanel
@@ -211,6 +254,24 @@ local function project(self, width, height, visible, mask)
   end
   PanelBase.project_snake_stats(self, view, stat_rows[1].value, stat_rows[2].value,
     stat_rows[3].value, stat_rows[4].value, stat_rows[5].value)
+  local pmask, C = self._m.pulse_mask, Tokens.COLOR
+  if pmask ~= 0 or self._last_pulse_mask ~= 0 then
+    local prev = self._last_pulse_mask or 0
+    for i = 1, #STAT_ROWS do
+      local bit = 1 << (i - 1)
+      local on = (pmask & bit) ~= 0
+      if on ~= ((prev & bit) ~= 0) then
+        local base_col = STAT_ROWS[i].accent and C.HUD_ACCENT or C.HUD_TEXT
+        expect(self, stat_rows[i].value, "set_text_color", on and C.GM_POS or base_col)
+      end
+    end
+    local sk_bit = 1 << 5
+    local sk_on = (pmask & sk_bit) ~= 0
+    if sk_on ~= ((prev & sk_bit) ~= 0) then
+      expect(self, sn[4], "set_text_color", sk_on and C.HUD_ACCENT or C.HUD_TEXT)
+    end
+    self._last_pulse_mask = pmask
+  end
 end
 
 ---@param source table?

@@ -3,6 +3,7 @@ local Kernel = require("common.arena_rules.api")
 local UiKit = require("client.arena_panels.api")
 local Channel = require("client.gate.channel")
 local Input = require("client.gate.input")
+local FeedbackRuntime = require("client.gate.feedback_runtime")
 local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 
@@ -16,6 +17,16 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 -- 占位世界换算：待实机探针校准，不视为已证实的米与引擎单位换算事实。
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 192
+local SKILL_BUFFER_WINDOW_S, SKILL_NEAR_PICKUP_SQ = 0.150, 4.0 * 4.0
+local BANNER_KILL_DURATION_S = 1.60
+local KILL_STREAK_TEXT = {
+  "淘汰对手！", "2 连杀！", "3 连杀！", "4 连杀！", "5 连杀！",
+  "6 连杀！", "7 连杀！", "8 连杀！", "9 连杀！", "10+ 连杀！",
+}
+local BANNER_KILL_BG = { 24, 118, 72, 230 }
+local BANNER_DEATH_BG = { 176, 44, 40, 236 }
+local DEATH_CAUSE_TEXT = UiKit.RevivePanel.DEATH_CAUSE_TEXT
+local ArenaView = ArenaViewApi.ArenaView
 local DEV_GM_CHANNEL, LayoutUtil = Kernel.DevConfig.GM_CHANNEL, UiKit.LayoutUtil
 local valid_resolution = LayoutUtil.valid_resolution
 -- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆与原生技能动作按钮（JumpButton）由当前 UI 模式与持有态按需显隐。
@@ -1020,8 +1031,12 @@ local function sync_camera(s)
   if s.arena_view == nil or Vector3 == nil or type(Vector3.New) ~= "function" then return false end
   local cam_unit = resolve_world(true)
   local cam = cam_unit ~= nil and s.arena_view:view().camera or nil
-  if cam == nil or not cam.has_target then return false end
+  if cam == nil or (not cam.has_target and not s.death_hold_active) then return false end
   local fx, fz, pitch = (cam.x_m or 0) * M2U, (cam.y_m or 0) * M2U, cam.pitch_deg or 55
+  if s.feedback_runtime ~= nil then
+    local sx, sz = s.feedback_runtime:camera_shake_offset()
+    fx, fz = fx + sx, fz + sz
+  end
   local dist, rad = (cam.distance_m or 0) * M2U, pitch * math.pi / 180
   local px, py, pz, vecs = fx, dist * math.sin(rad), fz + dist * math.cos(rad), s.camera_vectors
   if vecs == nil then
@@ -1069,6 +1084,8 @@ end
 ---@field visible boolean?         -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
 ---@field synced boolean           -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
 ---@field last_cast_frame integer? -- 最近一次释放技能对应的更新帧序号（同帧防重）
+---@field buf_active boolean?      -- 150ms 条件技能预缓冲是否活跃
+---@field buf_expires_s number?    -- 技能预缓冲过期时钟（秒）
 
 local function set_core_gui_enabled(gui_key, enabled)
   local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
@@ -1285,21 +1302,160 @@ local function project_skill_button(s, vis)
   if not si.synced then si.synced = set_core_gui_enabled("JumpButton", vis) end
 end
 
+local function hide_combat_banner(s)
+  local cb = s.combat_banner
+  if cb == nil or not cb.visible then return end
+  cb.visible = false
+  cb.bg:set_visible(false)
+  cb.label:set_visible(false)
+end
+
+local function show_combat_banner(s, text, bg_rgba, expires_s)
+  local cb = s.combat_banner
+  if cb == nil or type(text) ~= "string" or text == "" then return end
+  cb.visible = true
+  cb.expires_s = expires_s
+  cb.bg:set_rgba(bg_rgba)
+  cb.label:set_text(text)
+  cb.bg:set_visible(true)
+  cb.label:set_visible(true)
+end
+
+local function skip_death_hold(s)
+  if not s.death_hold_active then return end
+  s.death_hold_active = false
+  s.death_hold_until_s = 0
+  hide_combat_banner(s)
+  mark_sync(s)
+end
+
+local function apply_ui_feedback_cue(s, cue)
+  local ct = cue.cue_type
+  if ct == "hud_pulse" then
+    if s.hud_panel ~= nil then s.hud_panel:pulse_stat(cue.pulse_target) end
+  elseif ct == "kill_banner" then
+    local idx = cue.kill_streak or 1
+    if idx < 1 then idx = 1 elseif idx > #KILL_STREAK_TEXT then idx = #KILL_STREAK_TEXT end
+    show_combat_banner(s, KILL_STREAK_TEXT[idx], BANNER_KILL_BG, s.clock_s + BANNER_KILL_DURATION_S)
+  elseif ct == "death_hold" then
+    if s.auto_mount_enabled and not s.revive_waiting then
+      s.death_hold_active = true
+      s.death_hold_started_s = s.clock_s
+      s.death_hold_until_s = s.clock_s + (cue.hold_s or ArenaView.DEATH_HOLD_NORMAL_S)
+      local cause_txt = cue.cause ~= nil and DEATH_CAUSE_TEXT[cue.cause] or nil
+      if cause_txt ~= nil then show_combat_banner(s, cause_txt, BANNER_DEATH_BG, s.death_hold_until_s) end
+      mark_sync(s)
+    end
+  end
+end
+
+local function drain_and_apply_feedback(s)
+  local av = s.arena_view
+  if av == nil then return end
+  local cues, n = av:drain_feedback_cues()
+  if n <= 0 then return end
+  if s.feedback_runtime ~= nil then
+    s.feedback_runtime:consume_cues(cues, n, s._ui_cue_handler)
+  else
+    for i = 1, n do
+      local c = cues[i]
+      if c ~= nil then
+        local ct = c.cue_type
+        if ct == "hud_pulse" or ct == "kill_banner" or ct == "death_hold" then
+          apply_ui_feedback_cue(s, c)
+        end
+      end
+    end
+  end
+end
+
+local function has_nearby_skill_pickup(view)
+  if view == nil or view.local_entity_id == nil then return false end
+  local snakes, pickups = view.snakes, view.pickups
+  if snakes == nil or pickups == nil or #pickups == 0 then return false end
+  local lx, ly = nil, nil
+  for i = 1, #snakes do
+    if snakes[i].entity_id == view.local_entity_id then
+      lx, ly = snakes[i].x_m, snakes[i].y_m
+      break
+    end
+  end
+  if lx == nil or ly == nil then return false end
+  local skill_cfg = Kernel.Config.SKILLS
+  for i = 1, #pickups do
+    local p = pickups[i]
+    if p ~= nil and skill_cfg[p.pickup_kind] ~= nil then
+      local dx, dy = p.x_m - lx, p.y_m - ly
+      if dx * dx + dy * dy <= SKILL_NEAR_PICKUP_SQ then return true end
+    end
+  end
+  return false
+end
+
+local function try_cast_held_skill(s, si)
+  local skill = s.held_skill
+  if skill == nil or s.input == nil then return false end
+  local ok, err = s.input:cast_skill(skill)
+  if ok then
+    si.buf_active = false
+    si.last_cast_frame = s.update_frame
+    if s.arena_view ~= nil then
+      s.arena_view:trigger_local_skill_anticipation(skill)
+      drain_and_apply_feedback(s)
+    end
+    return true
+  end
+  if err == Protocol.VERDICTS.RATE_LIMITED then
+    si.buf_active = true
+    si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
+  end
+  return false
+end
+
+local function flush_skill_buffer(s)
+  local si = s.skill_input
+  if si == nil or not si.buf_active then return end
+  if s.clock_s > (si.buf_expires_s or 0) then
+    si.buf_active = false
+    return
+  end
+  if active_session ~= s or s.input == nil or s.active_ui_mode ~= M_HUD or s.release_capture then return end
+  if s.held_skill == nil then return end
+  if si.last_cast_frame == s.update_frame then return end
+  try_cast_held_skill(s, si)
+end
+
 local function trigger_skill_cast(s, si)
-  if active_session ~= s or s.input == nil or s.skill_input ~= si
-    or s.active_ui_mode ~= M_HUD or s.release_capture
-    or si.visible ~= true or s.held_skill == nil then
+  if active_session ~= s or s.input == nil or s.skill_input ~= si then return end
+  if s.death_hold_active then
+    skip_death_hold(s)
     return
   end
   if si.last_cast_frame == s.update_frame then return end
-  si.last_cast_frame = s.update_frame
-  s.input:cast_skill(s.held_skill)
+  if s.active_ui_mode == M_HUD and not s.release_capture and si.visible == true and s.held_skill ~= nil then
+    try_cast_held_skill(s, si)
+    return
+  end
+  -- 150ms 条件技能预缓冲：仅在 HUD 切态过渡或 4m 内有地面技能拾取物时激活，杜绝空手误触误发。
+  if s.panel_intent == nil and not s.revive_waiting and not s.release_capture then
+    local transitioning = s.in_arena and s.active_ui_mode ~= M_HUD
+    if transitioning or (s.arena_view ~= nil and has_nearby_skill_pickup(s.arena_view:view())) then
+      si.buf_active = true
+      si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
+    end
+  end
 end
 
 local function write_panel_states(s, view)
   if s.color_panel ~= nil then s.color_panel:Update(view) end
+  local prev_waiting = s.revive_waiting
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
   if s.revive_panel ~= nil then waiting = s.revive_panel:Update(view).visible end
+  if waiting and not prev_waiting and s.death_hold_active and view.local_player ~= nil and view.local_player.revive ~= nil then
+    local hold_s = ArenaView.resolve_death_hold_s(view.local_player.revive.total_ticks)
+    local cap_until = (s.death_hold_started_s or s.clock_s) + hold_s
+    if cap_until < (s.death_hold_until_s or cap_until) then s.death_hold_until_s = cap_until end
+  end
   local snake, eid = nil, view.local_entity_id
   if eid ~= nil then
     for i = 1, #view.snakes do
@@ -1311,6 +1467,10 @@ local function write_panel_states(s, view)
     end
   end
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
+  if in_arena and s.death_hold_active then
+    s.death_hold_active = false
+    hide_combat_banner(s)
+  end
   if waiting or not in_arena then intent = nil end
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
@@ -1322,6 +1482,7 @@ local function write_panel_states(s, view)
   if s.hud_panel ~= nil then s.hud_panel:Update(view) end
   if s.gm_panel ~= nil then s.gm_panel:Update(view) end
   if changed then mark_sync(s) end
+  if skill ~= nil then flush_skill_buffer(s) end
 end
 
 local PANEL_SPECS = {
@@ -1449,6 +1610,10 @@ local function mount_move_input(s, scope)
     sync_move_direction(s)
   end)
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
+    if s.death_hold_active and active_session == s then
+      skip_death_hold(s)
+      return
+    end
     if game_processed == true then return end
     if active_session ~= s or s.input == nil or s.move_input ~= mi
       or s.active_ui_mode ~= M_HUD or s.release_capture then
@@ -1597,6 +1762,7 @@ end
 ---@field spawn_has_pos boolean
 ---@field spawn_prev_x number
 ---@field spawn_prev_y number
+---@field feedback_runtime ClientFeedbackRuntime?
 
 local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPSHOT }
 local channel = Channel.new()
@@ -1716,6 +1882,16 @@ local function advance(s, dt)
   end
   reconcile_keyboard_keys(s)
   if valid_dt and inp ~= nil then inp:advance(dt) end
+  if valid_dt and s.feedback_runtime ~= nil then s.feedback_runtime:advance(sdt) end
+  if valid_dt and s.hud_panel ~= nil then s.hud_panel:advance_pulse(sdt) end
+  if s.combat_banner ~= nil and s.combat_banner.visible and s.clock_s >= (s.combat_banner.expires_s or 0) then
+    hide_combat_banner(s)
+  end
+  if s.death_hold_active and s.clock_s >= (s.death_hold_until_s or 0) then
+    skip_death_hold(s)
+  end
+  drain_and_apply_feedback(s)
+  flush_skill_buffer(s)
   if s.waiting_for_room then
     s.enter_retry_elapsed = s.enter_retry_elapsed + sdt
     if s.enter_retry_elapsed >= ENTER_RETRY_S then
@@ -1759,7 +1935,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     else
       aid = Kernel.AccountToken.encode(aid)
     end
-    local av = assert(ArenaViewApi.ArenaView.new({ local_account_id = aid, config = root.options.visual_config }))
+    local av = assert(ArenaView.new({ local_account_id = aid, config = root.options.visual_config }))
     s.local_account_id, s.arena_view = aid, av
     s.input = Input.new({ send = function(msg)
       if active_session ~= s then return false, "not_initialized" end
@@ -1798,8 +1974,10 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
         s.relayout_slots()
       end
       if s.reconcile_dirty or s.modal_recheck then
-        local mode = s.revive_waiting and M_REVIVE or (not s.color_confirmed and M_COLOR)
-          or (s.in_arena and (s.panel_intent or M_HUD)) or nil
+        local holding_death = s.death_hold_active == true and s.clock_s < (s.death_hold_until_s or 0)
+        local mode = (s.revive_waiting and not holding_death) and M_REVIVE
+          or (not s.color_confirmed and M_COLOR)
+          or ((s.in_arena or holding_death) and (s.panel_intent or M_HUD)) or nil
         local full = s.reconcile_dirty
         s.reconcile_dirty, s.modal_recheck = false, false
         sync_panel_mode(s, mode, full)
@@ -1829,10 +2007,20 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
         pcall(set_core_gui_enabled, "JumpButton", false)
         active_session = nil
       end
+      if s.feedback_runtime ~= nil then
+        pcall(s.feedback_runtime.dispose, s.feedback_runtime)
+        s.feedback_runtime = nil
+      end
       release_all(s.cleanups)
-      s.tree, s.poll_mount, s.relayout_slots, s.consume, s.visual_factory = nil, nil, nil, nil, nil
+      s.tree, s.poll_mount, s.relayout_slots, s.consume, s.visual_factory, s.combat_banner = nil, nil, nil, nil, nil, nil
     end)
     active_session = s
+    s._ui_cue_handler = function(cue) apply_ui_feedback_cue(s, cue) end
+    s.auto_mount_enabled = root.options.auto_mount == true
+    local sound_svc = get_service("SoundService")
+    if sound_svc ~= nil or root.options.enable_feedback == true then
+      s.feedback_runtime = FeedbackRuntime.new({ meters_to_units = M2U, sound = sound_svc })
+    end
     pcall(refresh_resolution, s)
     if root.options.auto_mount == true then
       install_auto_mount(builder, s)
@@ -1844,6 +2032,19 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       if ch == CH.SNAPSHOT or ch == CH.EVENT then
         local ok, acc = pcall(av.receive_channel_message, av, msg)
         if ch == CH.SNAPSHOT and (not ok or not acc) then return end
+        if ch == CH.EVENT then
+          -- 消费 30Hz 实时事件：立即刷新本地技能持有态、触发视听与预缓冲补发，不再干等 10Hz 快照。
+          drain_and_apply_feedback(s)
+          local v = av:view()
+          local ls = find_local_snake_in_view(v)
+          if ls ~= nil and ls.held_skill ~= s.held_skill then
+            s.held_skill = ls.held_skill
+            if s.active_ui_mode == M_HUD then
+              project_skill_button(s, s.held_skill ~= nil and not s.release_capture)
+            end
+            if s.held_skill ~= nil then flush_skill_buffer(s) end
+          end
+        end
         if ch == CH.SNAPSHOT then
           if s.last_snap_recv_s ~= nil then
             s.last_snap_interval_ms = math.max(0, (s.clock_s - s.last_snap_recv_s) * 1000)
@@ -1851,6 +2052,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
           s.last_snap_recv_s = s.clock_s
           s.snap_recv_count = s.snap_recv_count + 1
           sync_view(s, av)
+          drain_and_apply_feedback(s)
           if s.spawn_track_active then observe_spawn_telemetry(s, av:view(), true) end
         end
       elseif ch == CH.REVIVE or ch == CH.SHOP then
@@ -1968,6 +2170,11 @@ function Bootstrap.telemetry()
 end
 
 function Bootstrap.input() return active_session ~= nil and active_session.input or nil end
+
+function Bootstrap.feedback_stats()
+  local s = active_session
+  return (s and s.feedback_runtime) and s.feedback_runtime:stats() or nil
+end
 
 function Bootstrap.on_message(listener) return channel:on_message(listener) end
 
@@ -2137,8 +2344,41 @@ end
 
 function Bootstrap.attach_visual_factory(options) return attach_visual(active_session, options, true) end
 
+local function create_combat_banner(_, fac)
+  local bg = fac:create_image("combat_banner_bg", {
+    image = T.ASSET.ROUND_RECT, color = BANNER_KILL_BG, opacity = 0.92,
+    stretch = T.STRETCH.BUTTON, z_order = T.Z.TOAST,
+  })
+  if bg == nil then return nil end
+  local lbl = fac:create_label("combat_banner_text", {
+    parent = bg, text = "", color = T.COLOR.HUD_TEXT, bold = true,
+    font_size = T.FONT_SIZE.SUBTITLE, align_h = "center", align_v = "center", z_order = T.Z.TOAST,
+  })
+  if lbl == nil then return nil end
+  lbl._fill_parent = true
+  bg:set_visible(false)
+  lbl:set_visible(false)
+  return { bg = bg, label = lbl, visible = false, expires_s = 0 }
+end
+
 local function relayout_slot(slot, frame, w, h)
   if not valid_resolution(w) or not valid_resolution(h) or (slot.lw == w and slot.lh == h) then return end
+  if slot.banner then
+    if w ~= frame._w or h ~= frame._h then
+      if not UiKit.Layout.compute_into(w, h, frame) then return end
+      frame._w, frame._h = w, h
+    end
+    local bw = math.min(LayoutUtil.round4(420 * frame.scale), math.max(160, frame.modal_avail_width))
+    local bh = math.max(36, LayoutUtil.round4(48 * frame.scale))
+    local bx = LayoutUtil.round4((w - bw) * 0.5)
+    local by = frame.modal_top
+    slot.fac:set_layout_size(w, h)
+    slot.res.bg:set_position(bx, by)
+    slot.res.bg:set_size(bw, bh)
+    slot.res.label:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
+    slot.lw, slot.lh = w, h
+    return
+  end
   if not slot.control then
     slot.res:Relayout(w, h)
     slot.lw, slot.lh = w, h
@@ -2166,6 +2406,7 @@ install_auto_mount = function(builder, s)
     { key = "move_input", create = mount_move_input, native = true },
     { key = "skill_input", create = mount_skill_input, native = true },
     { key = "leaderboard_toggle", create = function(_, f) return create_leaderboard_toggle(s, f) end, control = true },
+    { key = "combat_banner", create = create_combat_banner, control = true, banner = true },
   }
   if Kernel.DevConfig.GM_ENABLED == true then slots[#slots + 1] = { key = "gm_panel", create = create_gm_panel } end
 

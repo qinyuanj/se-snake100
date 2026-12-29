@@ -273,16 +273,16 @@ describe("server.arena 公开门面：NPC 数量档位与生命周期", function
     end
     local a, b = run_lifecycle(), run_lifecycle()
     assert.are.same({ a.wires, a.events, a.cp }, { b.wires, b.events, {
-      t130 = { 50, 50, 0 }, t190 = { 40, 0, 40 }, t220 = { 50, 18, 32 },
+      t130 = { 50, 50, 0 }, t190 = { 42, 0, 42 }, t220 = { 50, 15, 35 },
     } })
-    H.assert_fields(a, { refill_deaths = 4, leaving_deaths = 10 })
+    H.assert_fields(a, { refill_deaths = 4, leaving_deaths = 8 })
     H.assert_fields(a.first_npc, {
       entity_id = 52, color_index = 3, score = 15, leaving = true,
-      x_m = H.near(57.171893, 1e-5), y_m = H.near(-9.561399, 1e-5), heading_rad = H.near(-0.649932, 1e-5),
+      x_m = H.near(57.345666, 1e-5), y_m = H.near(-8.924852, 1e-5), heading_rad = H.near(0.261807, 1e-5),
     })
     H.assert_fields(a.last_npc, {
       entity_id = 77, color_index = 10, score = 13, leaving = true,
-      x_m = H.near(49.856516, 1e-5), y_m = H.near(90.309915, 1e-5), heading_rad = H.near(-0.976621, 1e-5),
+      x_m = H.near(49.669907, 1e-5), y_m = H.near(90.586119, 1e-5), heading_rad = H.near(-0.976621, 1e-5),
     })
   end)
 end)

@@ -4,6 +4,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local VC = require("client.arena_view.visual_config")
 local Projection = require("client.arena_view.projection")
 local EffectsModel = require("client.arena_view.effects_model")
+local FeedbackRouter = require("client.arena_view.feedback_router")
 
 local Config, freeze = Kernel.Config, Kernel.freeze
 local EntityModel, VisualModel = EffectsModel.EntityModel, EffectsModel.VisualModel
@@ -141,8 +142,34 @@ local function handle_message(self, message, validate)
       if normalized == nil then return false, err end
       events = normalized.events
     end
+    local view = self._projection:view()
+    local local_eid = view.local_entity_id
+    local cam = view.camera
+    local entity_dirty, proj_dirty = false, false
+    for i = 1, #events do
+      local e = events[i]
+      if type(e) == "table" then
+        local et = e.event_type
+        if et == Protocol.EVENT_TYPES.PICKUP then
+          if self._projection:mark_pickup_consumed(e.pickup_id, e.tick) then
+            entity_dirty, proj_dirty = true, true
+          end
+          if e.entity_id == local_eid and e.pickup_kind ~= nil and Config.SKILLS[e.pickup_kind] ~= nil then
+            if self._projection:note_local_pickup_skill(e.entity_id, e.pickup_kind, e.tick) then
+              proj_dirty = true
+            end
+          end
+        elseif et == Protocol.EVENT_TYPES.SKILL_CAST and e.entity_id == local_eid then
+          self._projection:note_local_skill_cast(e.entity_id)
+        elseif et == Protocol.EVENT_TYPES.DEATH and e.entity_id == local_eid then
+          self._projection:record_local_death(e.cause, e.killer_id, e.x_m, e.y_m, e.tick)
+        end
+      end
+    end
+    if proj_dirty then self._projection:advance(0) end
+    self._feedback:route_events(events, local_eid, cam.x_m, cam.y_m, self._on_local_pickup)
     self._visual_model:apply_events(events)
-    sync_streams(self, true, false)
+    sync_streams(self, true, entity_dirty)
     return false
   end
   local recv = validate and self._projection.receive_message or self._projection.receive_normalized_message
@@ -164,17 +191,35 @@ end
 ---@alias VRend { _visual_model: ClientVisualModel, _entity_renderer: ClientVisualRenderer?, _disposed: boolean }
 ---@class ClientArenaView: VCore, VRend
 ---@field _visual_renderer ClientVisualRenderer?
+---@field _feedback ClientFeedbackRouter
+---@field _on_local_pickup fun(entity_id: integer, strength: number)
 local ArenaView = {}
 ArenaView.__index = ArenaView
+ArenaView.resolve_death_hold_s = FeedbackRouter.resolve_death_hold_s
+ArenaView.DEATH_HOLD_NORMAL_S = FeedbackRouter.DEATH_HOLD_NORMAL_S
 
 ---@param options table?
 ---@return ClientArenaView?, string?
 function ArenaView.new(options)
   options = options or {}
   local app = Appearance.new(options.config)
+  local proj = Projection.new(options)
+  local entity_model = EntityModel.new({ appearance = app })
+  local feedback = FeedbackRouter.new(app)
+  local visual_model = VisualModel.new({
+    appearance = app,
+    on_ink_explosion = function(x_m, y_m)
+      ---@type any
+      local cam = proj:view().camera
+      local cx = cam ~= nil and cam.x_m or 0
+      local cy = cam ~= nil and cam.y_m or 0
+      feedback:on_ink_explosion(x_m, y_m, cx, cy)
+    end,
+  })
   local self = setmetatable({
-    _projection = Projection.new(options), _entity_model = EntityModel.new({ appearance = app }),
-    _visual_model = VisualModel.new({ appearance = app }), _disposed = false,
+    _projection = proj, _entity_model = entity_model,
+    _visual_model = visual_model, _feedback = feedback, _disposed = false,
+    _on_local_pickup = function(eid, strength) entity_model:trigger_head_pulse(eid, strength) end,
   }, ArenaView)
   if options.factory ~= nil then
     local attached, err = self:attach_factory(options.factory)
@@ -200,10 +245,32 @@ end
 ---@return table
 function ArenaView:advance(delta_seconds)
   self._projection:advance(delta_seconds)
+  self._entity_model:advance_pulses(delta_seconds)
   local view = self._projection:view()
+  self._feedback:observe_frame(view, delta_seconds)
   local visual_dirty = self._visual_model:sync_snake_poses(view.snakes)
   sync_streams(self, visual_dirty, true)
   return view
+end
+
+-- 触发本地按键同帧即时起手反馈（<=16.7ms）：同时触发主角蛇头微脉冲与反馈指令。
+---@param skill string?
+function ArenaView:trigger_local_skill_anticipation(skill)
+  local view = self._projection:view()
+  local eid = view.local_entity_id
+  ---@type any
+  local cam = view.camera
+  local cx = cam ~= nil and cam.x_m or 0
+  local cy = cam ~= nil and cam.y_m or 0
+  if eid ~= nil then self._entity_model:trigger_head_pulse(eid, 0.26) end
+  self._feedback:trigger_local_skill_anticipation(skill, cx, cy)
+end
+
+-- 取走自上次调用以来累积的视听/相机/HUD 反馈指令（复用内部缓冲，零热路径分配）。
+---@return table[], integer
+function ArenaView:drain_feedback_cues()
+  local out, count = self._feedback:drain_into()
+  return out, count
 end
 
 ---@return table

@@ -383,12 +383,44 @@ function FakeWorld.install_engine(fake, opts)
   function uis:IsKeyDown(key_code) return self._keys_down[key_code] == true end
   state.core_gui, state.starter_gui, state.user_input_service = core_gui, starter_gui, uis
   fake.services.StarterGui, fake.services.UserInputService = starter_gui, uis
+  local with_fb = type(opts) == "table" and opts.with_feedback_host == true
+  if with_fb then
+    state.effect_units, state.audio_calls = {}, {}
+    fake.services.SoundService = {
+      PlayLocalSound = function(_, id, vol, pitch)
+        state.audio_calls[#state.audio_calls + 1] = { mode = "local", id = id, volume = vol, pitch = pitch }
+        return true
+      end,
+      Play2D = function(_, id, vol, pitch)
+        state.audio_calls[#state.audio_calls + 1] = { mode = "2d", id = id, volume = vol, pitch = pitch }
+        return true
+      end,
+      Play3D = function(_, id, pos, dur, vol, pitch)
+        state.audio_calls[#state.audio_calls + 1] = {
+          mode = "3d", id = id, pos = pos, dur = dur, volume = vol, pitch = pitch,
+        }
+        return true
+      end,
+    }
+  end
   ctors.World = {
     CurrentCamera = cam,
     CreateUnit = function(_, ut, v)
       if ut == "RenderUnit" then
         local u = make_unit(ut, v or {}, nil, true)
         state.render_units[#state.render_units + 1] = u
+        return u
+      end
+      if with_fb and ut == "EffectUnit" then
+        local vals = v or {}
+        local u = make_unit(ut, vals, nil, true)
+        u.Visible = vals.Visible ~= false
+        u.restart_calls = 0
+        function u:SetPosition(p) self.Position = p end
+        function u:SetScale(sc) self.Scale = sc end
+        function u:SetVisible(vis) self.Visible = vis == true end
+        function u:Restart() self.restart_calls = self.restart_calls + 1 end
+        state.effect_units[#state.effect_units + 1] = u
         return u
       end
       if type(ut) ~= "string" or ut:sub(1, 3) ~= "EUI" then return nil end
@@ -399,6 +431,7 @@ function FakeWorld.install_engine(fake, opts)
     fake.services.World = nil
     fake.services.StarterGui = nil
     fake.services.UserInputService = nil
+    if with_fb then fake.services.SoundService = nil end
   end)
 end
 

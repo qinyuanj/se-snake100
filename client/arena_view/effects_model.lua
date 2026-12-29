@@ -20,6 +20,9 @@ end
 local EMPTY = ro({})
 local SPAWN_CUE_COLOR = ro({ r = 120, g = 240, b = 255 })
 local HEADING_CUE_COLOR = ro({ r = 255, g = 250, b = 210 })
+local DANGER_CUE_COLOR = ro({ r = 255, g = 60, b = 60 })
+local SHIELD_CRITICAL_TICKS = assert(math.tointeger(1.0 * TICK_RATE)) -- 护盾最后 1.0s 加速闪烁预警
+local EAT_PULSE_DURATION_S = 0.14
 local TICKS = {
   ink_flight = t(SKILLS.InkBomb.FLIGHT_S), mud_landing = t(SKILLS.MudSwamp.LANDING_S),
   mud_duration = t(SKILLS.MudSwamp.DURATION_S), fire_ring = t(SKILLS.FireRing.EXPAND_EFFECT_DURATION_S),
@@ -159,10 +162,28 @@ function EntityModel.new(options)
     _entries = {}, _descriptors = descriptors, _descriptor_view = ro(descriptors),
     _heads = heads, _segments = {}, _held_skills = held_skills, _pickups = pickups,
     _heading_cues = heading_cues,
+    _eat_pulse_eid = nil, _eat_pulse_t = 0, _eat_pulse_strength = 0, _danger_clock_s = 0,
     _maps_by_kind = {
       SnakeHead = heads, HeldSkill = held_skills, Pickup = pickups, HeadingIndicator = heading_cues,
     },
   }, EntityModel)
+end
+
+-- 触发主角蛇头弹性吞咽/起手脉冲（零新增实体、零表分配）。
+function EntityModel:trigger_head_pulse(entity_id, strength)
+  if entity_id == nil then return end
+  self._eat_pulse_eid = entity_id
+  self._eat_pulse_t = EAT_PULSE_DURATION_S
+  self._eat_pulse_strength = strength or 0.22
+end
+
+function EntityModel:advance_pulses(dt)
+  if type(dt) ~= "number" or dt <= 0 then return end
+  self._danger_clock_s = self._danger_clock_s + dt
+  if self._eat_pulse_t > 0 then
+    self._eat_pulse_t = math.max(0, self._eat_pulse_t - dt)
+    if self._eat_pulse_t == 0 then self._eat_pulse_eid = nil end
+  end
 end
 
 ---@param view table
@@ -182,23 +203,30 @@ function EntityModel:sync(view)
     local prot_ticks = snake.buffs ~= nil and (snake.buffs.protection_ticks or 0) or 0
     local head = ensure_entry(self, self._heads, eid, "SnakeHead")
     local hb = head.backing
+    local head_d = d
+    if is_local and self._eat_pulse_eid == eid and self._eat_pulse_t > 0 then
+      local prog = 1 - (self._eat_pulse_t / EAT_PULSE_DURATION_S)
+      head_d = d * (1 + self._eat_pulse_strength * math.sin(prog * math.pi))
+    end
     hb.entity_id, hb.owner_id, hb.color_index = eid, eid, snake.color_index
     hb.heading_rad, hb.color, head.seen_generation = snake.heading_rad, color, gen
     hb.is_local, hb.protection_ticks, hb.turn_lead_rad = is_local, prot_ticks, is_local and turn_lead or 0
-    set_sphere_geom(hb, snake.x_m, snake.y_m, d, d / 2)
+    set_sphere_geom(hb, snake.x_m, snake.y_m, head_d, head_d / 2)
 
-    -- 本地蛇头专属朝向指示标：常规态贴头前示向并叠加瞬时转向超前反馈；出生保护期放大延展作出生方向提示。
+    -- 本地蛇头专属朝向指示标：常规态贴头前示向并叠加瞬时转向超前反馈；出生保护期放大延展；TTC<=0.3s 切红脉冲警戒。
     if is_local then
       local cue = ensure_entry(self, self._heading_cues, eid, "HeadingIndicator", "entity", "HeadingIndicator")
       local cb = cue.backing
       local is_spawn_cue = prot_ticks > 0
+      local is_danger = not is_spawn_cue and local_steer ~= nil and local_steer.danger_active == true
       local cue_angle = (snake.heading_rad or 0) + turn_lead
-      local cue_offset_m = d * 0.5 + (is_spawn_cue and 0.95 or 0.35)
-      local cue_d = d * (is_spawn_cue and 0.46 or 0.34)
+      local cue_offset_m = d * 0.5 + (is_spawn_cue and 0.95 or (is_danger and 0.52 or 0.35))
+      local danger_wave = is_danger and (1.0 + 0.38 * (0.5 + 0.5 * math.sin(self._danger_clock_s * 38))) or 1.0
+      local cue_d = d * (is_spawn_cue and 0.46 or (is_danger and (0.40 * danger_wave) or 0.34))
       cb.entity_id, cb.owner_id, cb.heading_rad = eid, eid, cue_angle
-      cb.phase = is_spawn_cue and "spawn_cue" or "heading"
-      cb.color = is_spawn_cue and SPAWN_CUE_COLOR or HEADING_CUE_COLOR
-      cb.alpha = is_spawn_cue and 0.98 or 0.92
+      cb.phase = is_spawn_cue and "spawn_cue" or (is_danger and "danger" or "heading")
+      cb.color = is_spawn_cue and SPAWN_CUE_COLOR or (is_danger and DANGER_CUE_COLOR or HEADING_CUE_COLOR)
+      cb.alpha = is_spawn_cue and 0.98 or (is_danger and 1.0 or 0.92)
       set_sphere_geom(
         cb, snake.x_m + math.cos(cue_angle) * cue_offset_m, snake.y_m + math.sin(cue_angle) * cue_offset_m,
         cue_d, d * 0.5 + (is_spawn_cue and 0.14 or 0.06)
@@ -405,6 +433,9 @@ local function deactivate_ink_group(model, group, tick)
   local b = spawn_transient(model, "InkBombExplosion", "explosion", "ground", nil, tick, dur, group.radius_m)
   b.x_m, b.y_m = group.target_x_m, group.target_y_m
   set_box_geom(b, group.radius_m, r, 0.08, r * 2, 0.08, r * 2)
+  if model._on_ink_explosion ~= nil then
+    model._on_ink_explosion(group.target_x_m, group.target_y_m)
+  end
 end
 
 local function sync_mud_state(model, state, source, tick, list)
@@ -524,6 +555,16 @@ local function upsert_shield(model, is_golden, entity_id, x_m, y_m, ticks_left, 
   local r = shield_d * 0.5
   b.entity_id, b.phase, b.remaining_ticks, b.total_ticks = entity_id, "active", ticks_left, full
   b.progress, b.x_m, b.y_m, b.snake_diameter_m = clamp((full - ticks_left + 1) / full, 0, 1), x_m, y_m, diameter_m
+  -- 护盾剩余 <= 1.0s 时进入加速闪烁预警，提醒玩家即将失去无敌；大于 1.0s 时保持 0.2 恒定透明度。
+  if ticks_left <= SHIELD_CRITICAL_TICKS then
+    local elapsed_crit = SHIELD_CRITICAL_TICKS - ticks_left
+    local wave = 0.5 + 0.5 * math.sin(elapsed_crit * (0.42 + elapsed_crit * 0.03))
+    b.warning_critical = true
+    b.alpha = 0.06 + 0.38 * wave
+  else
+    b.warning_critical = false
+    b.alpha = 0.2
+  end
   set_box_geom(b, r, r, diameter_m * 0.5, shield_d, shield_d, shield_d)
   state.seen_gen = gen
 end
@@ -582,6 +623,7 @@ function VisualModel.new(options)
     _appearance = opts.appearance, _tick = -1, _snapshot_gen = 0, _next_id = 0,
     _entries = {}, _view_backing = view_backing, _view = ro(view_backing),
     _pools = pools, _pending_attacks = {}, _transients = {},
+    _on_ink_explosion = opts.on_ink_explosion,
   }, VisualModel)
 end
 

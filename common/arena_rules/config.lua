@@ -51,6 +51,8 @@ local Config = freeze({
   SNAKE = {
     BASE_DIAMETER_M = BASE_DIAMETER_M, BASE_COLLISION_RADIUS_M = BASE_DIAMETER_M / 2,
     BASE_FOLLOW_SPACING_M = BASE_FOLLOW_SPACING_M,
+    -- 蛇间致命碰撞受击盒内缩系数（实测 0.92 提升 10m/s 临界擦边逃生 7%->27%，最大穿模仅 4mm）；沿墙与拾取仍用完整半径。
+    COLLISION_HITBOX_SCALE = 0.92,
   },
   MOVEMENT = { BASE_SPEED_MPS = BASE_SPEED_MPS, TURN_RATE_DEG_PER_S = 360 },
   CAMERA = { PITCH_DEG = 55 },

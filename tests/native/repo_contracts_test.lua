@@ -1782,7 +1782,7 @@ describe("repo mechanical contracts", function()
   it("目录即深模块边界契约：三端源码与 tests/support 零环、无跨端 require、无 init.lua、跨模块必经 api.lua", function()
     local prodFiles = collect_production_lua_files()
     local playtestFiles = collect_client_playtest_lua_files()
-    assert.are.equal(51, #prodFiles, "生产 Lua 文件数异常，请核对是否新增了未登记模块")
+    assert.are.equal(53, #prodFiles, "生产 Lua 文件数异常，请核对是否新增了未登记模块")
     assert.is_true(#playtestFiles > 0, "试玩脚本目录 client/test/ui 不应为空")
 
     local files = collect_runtime_lua_files()
@@ -2102,7 +2102,7 @@ describe("repo mechanical contracts", function()
     local internal_count, foreign_count = 0, 0
     for _ in pairs(graph.modules) do internal_count = internal_count + 1 end
     for _ in pairs(graph.foreign_nodes) do foreign_count = foreign_count + 1 end
-    assert.are.equal(51, internal_count)
+    assert.are.equal(53, internal_count)
     assert.are.equal(1, foreign_count)
     assert.is_true(graph.foreign_nodes["common.packages.spoke"] == true)
 
