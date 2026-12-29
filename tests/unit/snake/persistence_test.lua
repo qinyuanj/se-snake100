@@ -2,7 +2,6 @@ local Protocol = require("common.arena_messages.api").Protocol
 local Core = require("server.arena.api")
 local Host = require("server.gate.api").Host
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local FakeServices = require("tests.support.fake_services")
 local HH = require("tests.support.host_test_helpers")
 local ServerApp = require("tests.support.server_gate_harness")
@@ -281,7 +280,7 @@ describe("server.gate Persistence 持久化端口与重试", function()
   end)
 
   it("经 Host 门面读取旧档并保持 v3 复活商城条目顺序与购买落盘", function()
-    local fake = FakeHost.new()
+    local fake = HH.new_fake_host()
     fake:install()
     local ok, err = pcall(function()
       local acc = fake:account_store()

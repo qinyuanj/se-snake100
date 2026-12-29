@@ -1,5 +1,4 @@
 -- server.gate Host 会话与玩家归属单测：挂载回滚、重入顶号、异常隔离与千次零脏心跳分配。
-local FakeHost = require("tests.support.fake_host")
 local Helpers = require("tests.support.host_test_helpers")
 local H = require("tests.support.arena_test_helpers")
 local Kernel = require("common.arena_rules.api")
@@ -61,7 +60,7 @@ describe("server.gate Host 会话与玩家归属", function()
   local function reset_fake()
     assert.is_true(Host.dispose())
     fake:uninstall()
-    fake = FakeHost.new()
+    fake = Helpers.new_fake_host()
     fake:install()
   end
 
@@ -133,7 +132,7 @@ describe("server.gate Host 会话与玩家归属", function()
   end
 
   before_each(function()
-    fake, gm_enabled = FakeHost.new(), Kernel.DevConfig.GM_ENABLED
+    fake, gm_enabled = Helpers.new_fake_host(), Kernel.DevConfig.GM_ENABLED
     fake:install()
     Kernel.DevConfig.GM_ENABLED = false
   end)

@@ -11,7 +11,7 @@ M.HOOK_BODY = table.concat({
   M.MANAGED_HEADER .. "；不同内容的既有 hook 不会被覆盖。",
   "repo_root=$(git rev-parse --show-toplevel) || exit 1",
   'cd "$repo_root" || exit 1',
-  "lua tools/cli.lua test fast --compact || exit $?",
+  "lua tools/cli.lua test quick --compact || exit $?",
   "exec lua tools/cli.lua emmylua",
   "",
 }, "\n")
@@ -23,7 +23,7 @@ local USAGE_TEXT = {
   不为质量工具做准备；质量工具由 dsh-uml-viewer 插件自带。
 ]],
   ["git-hook-init"] = [[用法: lua tools/cli.lua git-hook-init [--root <检出根>]
-  安装本地 pre-commit，提交前依次运行 lua tools/cli.lua test fast --compact 与 lua tools/cli.lua emmylua。
+  安装本地 pre-commit，提交前依次运行 lua tools/cli.lua test quick --compact 与 lua tools/cli.lua emmylua。
   --root  目标检出根，默认当前仓库；重复执行幂等，自家旧版 hook 自动升级，不覆盖其他 hook。
 ]],
 }

@@ -8,52 +8,59 @@ local ci_scope = require("tools.ci_scope")
 
 local M = {
   LANES = {
-    { name = "quick", summary = "日常极速车道：fast 集，工具链未变时跳过已通过的原生子进程测试" },
-    { name = "fast", summary = "离线单元与 CLI 测试：tests/native 与 tests/unit/snake" },
-    { name = "full", summary = "完整车道：fast 加 tests/native/slow 的 transport 测试" },
+    { name = "quick", summary = "日常极速与 pre-commit 车道：L1–L3 轻量测试，工具链未变时跳过已通过的原生子进程测试" },
+    { name = "fast", summary = "离线单测与原生测试（不含 tests/integration 与 slow，不跳过工具子进程测试）" },
+    { name = "full", summary = "完整车道：native + unit（含 tests/integration 与 slow）" },
     { name = "native", summary = "原生门禁车道：tests/native 与 tests/native/slow" },
-    { name = "unit", summary = "玩法单元车道：仅 tests/unit/snake，供分片矩阵使用" },
+    { name = "unit", summary = "玩法与集成车道：tests/unit/snake 与 tests/integration，供 CI 分片矩阵使用" },
+    { name = "integration", summary = "跨模块宿主与整房集成车道：仅 tests/integration" },
   },
   DEFAULT_LANE = "fast", DEFAULT_JOBS = 1, DEFAULT_SHARD_TIMEOUT = 120, MAX_JOBS = 12,
   -- 共用固定临时路径的目录在 busted 多分片下必须单独串行执行。
   SERIAL_ROOTS = { ["tests/native/slow"] = "固定路径 tmp/sync-transport-test 与 deploy-transport-test" },
   -- 历史慢测试耗时基线（毫秒），仅用于分片 LPT 分桶均衡，绝不跳过测试。
   WEIGHTS = {
-    ["tests/native/cli_test.lua"] = 1018,
-    ["tests/native/lint_test.lua"] = 647,
-    ["tests/native/ci_scope_test.lua"] = 7177,
-    ["tests/native/repo_contracts_test.lua"] = 939,
-    ["tests/native/shard_runner_test.lua"] = 7994,
-    ["tests/native/slow/deploy_transport_test.lua"] = 1906,
-    ["tests/native/slow/sync_transport_test.lua"] = 3107,
-    ["tests/unit/snake/absorption_test.lua"] = 810,
-    ["tests/unit/snake/auto_turret_test.lua"] = 2232,
-    ["tests/unit/snake/collision_test.lua"] = 3054,
-    ["tests/unit/snake/disguise_mine_test.lua"] = 1442,
-    ["tests/unit/snake/drop_pool_test.lua"] = 9487,
-    ["tests/unit/snake/gm_panel_test.lua"] = 580,
-    ["tests/unit/snake/host_persistence_queue_test.lua"] = 12330,
-    ["tests/unit/snake/host_purchase_receipt_test.lua"] = 14910,
-    ["tests/unit/snake/host_purchase_timeout_test.lua"] = 15530,
-    ["tests/unit/snake/host_session_test.lua"] = 1621,
-    ["tests/unit/snake/movement_test.lua"] = 732,
-    ["tests/unit/snake/mud_swamp_test.lua"] = 1538,
-    ["tests/unit/snake/natural_spawn_test.lua"] = 1863,
-    ["tests/unit/snake/npc_ai_test.lua"] = 6713,
-    ["tests/unit/snake/npc_test.lua"] = 23935,
-    ["tests/unit/snake/performance_test.lua"] = 6876,
-    ["tests/unit/snake/purchase_interleaving_test.lua"] = 36005,
-    ["tests/unit/snake/purchase_test.lua"] = 4127,
-    ["tests/unit/snake/r5_phase_boundary_test.lua"] = 12879,
-    ["tests/unit/snake/r6_phase_boundary_test.lua"] = 1145,
-    ["tests/unit/snake/r7_phase_boundary_test.lua"] = 7478,
-    ["tests/unit/snake/real_engine_adapter_test.lua"] = 16788,
-    ["tests/unit/snake/revive_shop_test.lua"] = 6099,
-    ["tests/unit/snake/revive_test.lua"] = 2252,
-    ["tests/unit/snake/scalpel_test.lua"] = 963,
-    ["tests/unit/snake/server_core_test.lua"] = 1523,
-    ["tests/unit/snake/skills_test.lua"] = 3236,
-    ["tests/unit/snake/ui_contract_guard_test.lua"] = 743,
+    ["tests/native/ci_gate_contract_test.lua"] = 4704,
+    ["tests/native/ci_scope_test.lua"] = 47096,
+    ["tests/native/cli_test.lua"] = 9964,
+    ["tests/native/lint_test.lua"] = 4924,
+    ["tests/native/repo_contracts_test.lua"] = 4516,
+    ["tests/native/runner_assert_contract_test.lua"] = 2816,
+    ["tests/native/seam_test.lua"] = 8746,
+    ["tests/native/shard_runner_test.lua"] = 18600,
+    ["tests/native/slow/deploy_transport_test.lua"] = 14184,
+    ["tests/native/slow/sync_transport_test.lua"] = 10131,
+    ["tests/native/test_cache_test.lua"] = 4931,
+    ["tests/native/ui_contract_guard_test.lua"] = 815,
+    ["tests/integration/host_adapter_test.lua"] = 1057,
+    ["tests/integration/host_persistence_queue_test.lua"] = 20870,
+    ["tests/integration/host_purchase_receipt_test.lua"] = 19470,
+    ["tests/integration/host_purchase_timeout_test.lua"] = 5904,
+    ["tests/integration/movement_test.lua"] = 830,
+    ["tests/integration/npc_test.lua"] = 5802,
+    ["tests/integration/performance_test.lua"] = 9847,
+    ["tests/integration/purchase_interleaving_test.lua"] = 22007,
+    ["tests/integration/r5_phase_boundary_test.lua"] = 6110,
+    ["tests/integration/r7_phase_boundary_test.lua"] = 10127,
+    ["tests/integration/real_engine_adapter_test.lua"] = 17002,
+    ["tests/unit/snake/absorption_test.lua"] = 2080,
+    ["tests/unit/snake/auto_turret_test.lua"] = 1655,
+    ["tests/unit/snake/collision_test.lua"] = 4080,
+    ["tests/unit/snake/disguise_mine_test.lua"] = 955,
+    ["tests/unit/snake/drop_pool_test.lua"] = 3835,
+    ["tests/unit/snake/gm_panel_test.lua"] = 425,
+    ["tests/unit/snake/host_session_test.lua"] = 1245,
+    ["tests/unit/snake/mud_swamp_test.lua"] = 2721,
+    ["tests/unit/snake/natural_spawn_test.lua"] = 1801,
+    ["tests/unit/snake/npc_ai_test.lua"] = 8975,
+    ["tests/unit/snake/purchase_test.lua"] = 669,
+    ["tests/unit/snake/r6_phase_boundary_test.lua"] = 1667,
+    ["tests/unit/snake/revive_panel_test.lua"] = 1509,
+    ["tests/unit/snake/revive_shop_test.lua"] = 4927,
+    ["tests/unit/snake/revive_test.lua"] = 2289,
+    ["tests/unit/snake/scalpel_test.lua"] = 624,
+    ["tests/unit/snake/server_core_test.lua"] = 1896,
+    ["tests/unit/snake/skills_test.lua"] = 2119,
   },
   cache = { SCHEMA_VERSION = 2 },
 }
@@ -72,7 +79,8 @@ local ENV_KEYS = { "SNAKE_PERF_GATE", "EGGY_WORKSPACE", "EGGITOR_CLI", "LUA_PATH
 
 local function ensure_hash(root, st, rel)
   if st.hash == nil then
-    local body = seam.read_file(root .. "/" .. rel)
+    local abs = seam.is_absolute(rel) and rel or (root .. "/" .. rel)
+    local body = seam.read_file(abs)
     st.hash = body and sha256.hex(body) or false
   end
   return st.hash or nil
@@ -80,7 +88,8 @@ end
 
 local function memo_stat(root, m, rel)
   if m[rel] == nil then
-    local a = lfs.attributes(root .. "/" .. rel)
+    local abs = seam.is_absolute(rel) and rel or (root .. "/" .. rel)
+    local a = lfs.attributes(abs)
     m[rel] = (a and a.mode == "file") and { size = a.size or 0, mtime = a.modification or 0 } or false
   end
   return m[rel]
@@ -279,8 +288,8 @@ end
 
 function M.usage()
   local lanes = {}
-  for i, l in ipairs(M.LANES) do lanes[i] = string.format("  %-6s %s", l.name, l.summary) end
-  return "用法: lua tools/cli.lua test [quick|fast|full|native|unit] [--jobs N] [--shard k/N] [--scope "
+  for i, l in ipairs(M.LANES) do lanes[i] = string.format("  %-11s %s", l.name, l.summary) end
+  return "用法: lua tools/cli.lua test [quick|fast|full|native|unit|integration] [--jobs N] [--shard k/N] [--scope "
     .. ci_scope.scope_list_pattern() .. "] [--engine auto|fast|busted] [--no-cache|--fresh]"
     .. " [--shard-timeout SEC] [--compact] [-- <参数>...]\n" .. table.concat(lanes, "\n") .. "\n"
 end
@@ -636,15 +645,15 @@ function M.main(args, env)
         skipped_tooling = skipped_tooling + 1
       else to_run[#to_run + 1] = file end
     end
-    -- 待跑集全为 tests/native/ 时多含嵌套子进程，默认并发封顶 4 以减轻 Windows 进程创建争抢。
-    local all_native = #to_run > 0
+    -- 待跑集含墙钟/CPU 采样敏感元测试 shard_runner_test 时限流并发 <= 2 消除 Windows 超订假红；
+    -- 待跑集全为 tests/native/ 时多含嵌套子进程，默认并发封顶 4 以减轻进程创建争抢。
+    local all_native, has_timing_sensitive = #to_run > 0, false
     for _, file in ipairs(to_run) do
-      if not file:match("^tests/native/") then
-        all_native = false
-        break
-      end
+      if file == "tests/native/shard_runner_test.lua" then has_timing_sensitive = true end
+      if not file:match("^tests/native/") then all_native = false end
     end
-    if not opts.jobs and all_native and jobs > 4 then jobs = 4 end
+    if not opts.jobs and has_timing_sensitive and jobs > 2 then jobs = 2
+    elseif not opts.jobs and all_native and jobs > 4 then jobs = 4 end
     local failed = run_bucketed(ctx, to_run, {
       jobs = jobs, cache = cache, base = base, rest = opts.rest, reports = can_cache and reports or nil,
     })

@@ -3,7 +3,6 @@ local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local UiKit = require("client.arena_panels.api")
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local FakeUiFactory = require("tests.support.fake_ui_factory")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
@@ -29,7 +28,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
   local function reset()
     cleanup()
     orig_gm = DevConfig.GM_ENABLED
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     store, com = fake:account_store(), fake.commodity_service
   end

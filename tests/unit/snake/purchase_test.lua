@@ -2,7 +2,6 @@ local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
@@ -24,7 +23,7 @@ describe("ReviveShop 购买编排公开门面契约", function()
 
   local function reset()
     cleanup()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     store, com, seq = fake:account_store(), fake.commodity_service, 0
     HH.mount_with_gm()

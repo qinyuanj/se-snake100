@@ -1,5 +1,4 @@
 -- 真实引擎宿主适配测试：入口启动、Players 生命周期、GM 事件、Task 异步与 UI/摇杆挂载。
-local FakeHost = require("tests.support.fake_host")
 local FakeServices = require("tests.support.fake_services")
 local FakeWorld = require("tests.support.fake_world")
 local H = require("tests.support.arena_test_helpers")
@@ -153,7 +152,7 @@ describe("真实引擎宿主接入与入口启动", function()
   before_each(function()
     Host.dispose()
     Boot.dispose()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     ps, rs = fake.players_service, fake.run_service
   end)

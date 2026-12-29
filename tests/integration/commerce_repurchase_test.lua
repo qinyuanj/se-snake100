@@ -3,7 +3,6 @@ local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local UiKit = require("client.arena_panels.api")
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local FakeUiFactory = require("tests.support.fake_ui_factory")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
@@ -34,7 +33,7 @@ describe("复活商城复购与限购公开门面契约", function()
   local function reset()
     cleanup()
     math.randomseed(114, 88)
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     store, com, seq = fake:account_store(), fake.commodity_service, 0
     HH.mount_with_gm()

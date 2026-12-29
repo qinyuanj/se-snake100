@@ -1,5 +1,6 @@
--- fast 只跑离线单元与 CLI 测试；full 追加临时目录中的真实子进程/robocopy 测试。
--- recursive=false 防止 tests/native 吞掉 slow 车道；裸 busted 等同 full。
+-- quick/fast 仅跑 L1–L3 轻量测试（tests/native 与 tests/unit/snake）；
+-- integration 专跑跨模块宿主与整房集成；full 与裸 busted 覆盖全部离线车道。
+-- recursive=false 防止 tests/native 吞掉 slow 车道。
 return {
   _all = {
     pattern = "_test",
@@ -9,10 +10,11 @@ return {
     ["auto-insulate"] = true,
     output = "plainTerminal",
   },
-  default = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/snake" } },
+  default = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/snake", "tests/integration" } },
   fast = { ROOT = { "tests/native", "tests/unit/snake" } },
-  mutate = { ROOT = { "tests/native", "tests/unit/snake" } },
-  full = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/snake" } },
+  mutate = { ROOT = { "tests/native", "tests/unit/snake", "tests/integration" } },
+  full = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/snake", "tests/integration" } },
   native = { ROOT = { "tests/native", "tests/native/slow" } },
-  unit = { ROOT = { "tests/unit/snake" } },
+  unit = { ROOT = { "tests/unit/snake", "tests/integration" } },
+  integration = { ROOT = { "tests/integration" } },
 }

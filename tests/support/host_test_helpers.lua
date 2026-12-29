@@ -2,6 +2,7 @@
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local ServerApp = require("server.gate.api")
+local FakeHost = require("tests.support.fake_host")
 local GateHarness = require("tests.support.server_gate_harness")
 local ArenaHelpers = require("tests.support.arena_test_helpers")
 
@@ -10,6 +11,11 @@ local STEP_S = 1 / Config.TICK_RATE
 local SNAPSHOT_STEP_S = STEP_S * Protocol.SNAPSHOT.INTERVAL_TICKS
 
 local H = { with_gm_enabled = ArenaHelpers.with_gm_enabled }
+
+-- 创建带正式商品目录预注册的服务端离线宿主，供 server.gate 与跨端集成测试复用。
+function H.new_fake_host()
+  return FakeHost.new({ goods_catalog = GateHarness.GoodsCatalog })
+end
 
 function H.send_command_as(fake_host, player, message, opts)
   local wire, cmd = assert(Protocol.encode(message)), fake_host:remote(Protocol.CHANNELS.COMMAND)

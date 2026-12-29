@@ -4,7 +4,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local Core = require("server.arena.api")
 local ClientApp = require("client.gate.api")
 local ArenaViewApi = require("client.arena_view.api")
-local FakeHost = require("tests.support.fake_host")
+local HH = require("tests.support.host_test_helpers")
 local FullRoom = require("tests.support.full_room")
 local NoAllocVisualFactory = require("tests.support.no_alloc_visual_factory")
 local FakeRng = require("tests.support.fake_rng")
@@ -810,7 +810,7 @@ describe("宿主快照广播定标行为", function()
   local fake
 
   before_each(function()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
   end)
 

@@ -1,8 +1,8 @@
 -- 离线宿主替身：模拟 SE 的 RunService、RemoteEvent、DataStoreService、CommodityService 与全局注入。
+-- 严禁顶层依赖 server/ 或 client/ 业务模块，避免纯客户端测试被拉入服务端闭包；商品目录由调用方按需注入。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local FakeServices = require("tests.support.fake_services")
-local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
 local Config, Signal = Kernel.Config, FakeServices.Signal
 
@@ -12,8 +12,8 @@ local function record_sent(fake, event_name, entry)
   messages[#messages + 1] = entry
 end
 
-local function register_catalog_goods(commodity_service, currency_type)
-  for _, entry in ipairs(GoodsCatalog.list()) do
+local function register_catalog_goods(commodity_service, currency_type, goods_catalog)
+  for _, entry in ipairs(goods_catalog.list()) do
     local product, raw_id = entry.product, entry.raw_id
     local upgrade, currency = Config.PERMANENT_UPGRADES[product], currency_type.GOLD
     local price
@@ -32,12 +32,14 @@ end
 local Host = {}
 Host.__index = Host
 
-function Host.new()
+function Host.new(opts)
   local hb, fu, enums = Signal.new(), Signal.new(), FakeServices.new_enums()
   local task_svc, players_svc = FakeServices.TaskService.new(), FakeServices.PlayersService.new()
   local ds_svc, comm_svc = FakeServices.DataStoreService.new(), FakeServices.CommodityService.new()
   local run_svc = { Heartbeat = hb, FrameUpdate = fu }
-  register_catalog_goods(comm_svc, enums.CurrencyType)
+  if type(opts) == "table" and opts.goods_catalog ~= nil then
+    register_catalog_goods(comm_svc, enums.CurrencyType, opts.goods_catalog)
+  end
   local self = setmetatable({
     heartbeat = hb, frame_update = fu, run_service = run_svc, enums = enums, task_service = task_svc,
     players_service = players_svc, data_store_service = ds_svc, commodity_service = comm_svc,
@@ -134,6 +136,11 @@ function Host:outbound(event_name) return self.sent[event_name] or {} end
 function Host:account_store(n, s) return self.data_store_service:GetDataStore(n or "snake_accounts", s or "global") end
 
 function Host:ordered_store(n, s) return self.data_store_service:GetOrderedDataStore(n, s or "global") end
+
+function Host:register_catalog_goods(goods_catalog)
+  register_catalog_goods(self.commodity_service, self.enums.CurrencyType, goods_catalog)
+  return self
+end
 
 function Host:tag_engine_type(value, class_name)
   assert(value ~= nil, "tag_engine_type 需要非 nil 对象")
