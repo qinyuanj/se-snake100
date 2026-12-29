@@ -1,3 +1,4 @@
+local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local UiKit = require("client.arena_panels.api")
@@ -6,6 +7,7 @@ local FakeUI = require("tests.support.fake_ui_factory")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
+local Formulas = Kernel.Formulas
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
 local UP, MD, RS = Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS
 local raw_id, ACC, STEP_S, SNAP_S, TO_S, WRITES = GoodsCatalog.get_raw_id, "purchase-interleaving", 1 / 30, 0.2, 15.01, 4
@@ -609,5 +611,151 @@ describe("购买交错时序", function()
     local r2 = assert_r(CH.REVIVE, 2, { request_id = "second-death-paradise", ok = true })
     same({ 2, true }, { #fake:outbound(CH.REVIVE), eid2 ~= r2.entity_id })
     run(p2, { { "a", SNAP_S }, { "lp", { revive = H.NIL, entity_id = r2.entity_id, session_revive_count = 2 } } })
+  end)
+
+  it("减时卡跨复活状态入账：同次等待即时减时、自动复活、他法复活与超时补单均永久加级，满级转复核", function()
+    -- 仍处于同一次 ReviveWaiting 时到账：立即永久 +1 并实时重算扣减当前剩余等待
+    local p0 = join()
+    local wait0 = assert(HH.latest_snapshot_any(fake, p0).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 0), wait0.total_ticks)
+    run(p0, { { "b", "card-same-wait", UP.REVIVE_TIME_CARD }, { "p", UP.REVIVE_TIME_CARD } })
+    local same_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-same-wait", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    local reduced = Formulas.reviveWaitTicks(0, 0) - Formulas.reviveWaitTicks(0, 1)
+    eq(wait0.remaining_ticks - reduced, same_rcpt.revive_remaining_ticks)
+    same({ 1, {} }, { store.data[ACC].permanent_levels.REVIVE_TIME_CARD, Host.get_account_errors().purchase })
+    run(p0, { { "a", SNAP_S } })
+    local wait1 = assert(HH.latest_snapshot_any(fake, p0).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 1), wait1.total_ticks)
+    ok_t(wait1.remaining_ticks > 0 and wait1.remaining_ticks < wait0.remaining_ticks)
+
+    -- 15s 内到账：倒计时归零自动免费复活后仍永久 +1，重复通知不重复加级
+    reset()
+    local p = join()
+    local w0 = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 0), w0.total_ticks)
+    run(p, {
+      { "b", "card-after-free", UP.REVIVE_TIME_CARD },
+      { "a", w0.remaining_ticks * STEP_S + SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    local free_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-after-free", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(free_rcpt.revive_remaining_ticks)
+    same({ 1, 1, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #HH.collect_channel(fake, CH.SHOP),
+      Host.get_account_errors().purchase,
+    })
+    run(p, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p).local_player.revive).total_ticks)
+
+    -- 15s 内到账：通过 KeepRevive 复活后仍永久 +1，不触发二次复活
+    reset()
+    local p2 = join()
+    run(p2, {
+      { "b", "card-after-keep", UP.REVIVE_TIME_CARD },
+      { "v", "keep-now", MD.KEEP_REVIVE },
+      { "p", MD.KEEP_REVIVE },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    assert_r(CH.REVIVE, 1, { request_id = "keep-now", mode = MD.KEEP_REVIVE, ok = true })
+    local keep_card_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-after-keep", product = UP.REVIVE_TIME_CARD, ok = true, level = 1,
+    })
+    assert.is_nil(keep_card_rcpt.revive_remaining_ticks)
+    same({ 1, 1, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #fake:outbound(CH.REVIVE),
+      Host.get_account_errors().purchase,
+    })
+    run(p2, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p2).local_player.revive).total_ticks)
+
+    -- 超时释放后的迟到幂等补入账：自动免费复活并进入后续轮次后仍 +1
+    reset()
+    local p3 = join()
+    run(p3, {
+      { "b", "card-timeout-late", UP.REVIVE_TIME_CARD },
+      { "a", TO_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    assert_r(CH.SHOP, 1, {
+      request_id = "card-timeout-late", product = UP.REVIVE_TIME_CARD, ok = false, reason = RS.PURCHASE_TIMEOUT,
+    })
+    local late_rcpt = assert_r(CH.SHOP, 2, {
+      request_id = "card-timeout-late", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(late_rcpt.revive_remaining_ticks)
+    same({ 1, 2, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #HH.collect_channel(fake, CH.SHOP),
+      Host.get_account_errors().purchase,
+    })
+    run(p3, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p3).local_player.revive).total_ticks)
+
+    -- 满级终态保护：到账时账号已达 99/99 上限，仍转复核账本且绝不超上限加级
+    reset()
+    store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD] = 98
+    local p4 = join()
+    run(p4, { { "b", "card-maxed", UP.REVIVE_TIME_CARD } })
+    store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD] = 99
+    ok_t(Host.load_account(p4))
+    run(p4, {
+      { "p", UP.REVIVE_TIME_CARD },
+      { "er", "persist_rejected", "card-maxed", RS.MAX_LEVEL },
+      { "a", SNAP_S },
+      { "lp", { session_revive_count = 0,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 99 } } },
+    })
+    assert_r(CH.SHOP, 1, {
+      request_id = "card-maxed", product = UP.REVIVE_TIME_CARD, ok = false, reason = RS.MAX_LEVEL,
+      level = 99, max_level = 99,
+    })
+    eq(99, store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD])
+    local requests = store.data[ACC].processed_requests
+    assert.is_true(requests == nil or requests["card-maxed"] == nil)
+  end)
+
+  it("付费复活离开当次复活等待后的迟到付款仍入复核账本且不触发二次复活", function()
+    for _, mode in ipairs({ MD.KEEP_REVIVE, MD.PARADISE_COIN }) do
+      reset()
+      local p = join()
+      local w = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+      local rid = "late-" .. mode
+      run(p, {
+        { "v", rid, mode },
+        { "a", w.remaining_ticks * STEP_S + SNAP_S },
+        { "lp", { revive = H.NIL, session_revive_count = 1 } },
+        { "w" },
+        { "a", SNAP_S },
+      })
+      local eid = HH.latest_snapshot_any(fake, p).local_player.entity_id
+      local lifetime = store.data[ACC].lifetime_revive_count
+      run(p, {
+        { "p", mode },
+        { "er", PCI, rid, RS.INVALID_STATE },
+        { "r", CH.REVIVE, 1, { request_id = rid, mode = mode, ok = false, reason = RS.INVALID_STATE } },
+        { "a", SNAP_S },
+      })
+      local lp = assert(HH.latest_snapshot_any(fake, p)).local_player
+      same({ 1, lifetime, eid, 1 }, {
+        lp.session_revive_count, store.data[ACC].lifetime_revive_count, lp.entity_id,
+        #fake:outbound(CH.REVIVE),
+      })
+      assert.is_not_nil(lp.revive)
+    end
   end)
 end)
