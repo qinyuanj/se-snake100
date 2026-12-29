@@ -235,19 +235,15 @@ function ConvertTo-NormPoints {
 }
 
 function Resolve-TargetWindow {
-  if ($Hwnd -gt 0) {
-    $h = [IntPtr][long]$Hwnd
-    if (-not [SeSnakePointerNative]::IsWindow($h)) {
-      return [pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_INVALID"; diagnostic = "TARGET_WINDOW_INVALID"; reason = "目标窗口句柄已失效" }
-    }
-    if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($h) -ne $TargetPid) {
-      return [pscustomobject]@{ ok = $false; code = "TARGET_PROCESS_MISMATCH"; diagnostic = "TARGET_PROCESS_MISMATCH"; reason = "目标窗口不属于指定编辑器 PID" }
-    }
-    return [pscustomobject]@{ ok = $true; hwnd = $h }
+  if ($Hwnd -eq 0) { return Find-ClientWindow -TargetPid $TargetPid }
+  $h = [IntPtr]$Hwnd
+  if (-not [SeSnakePointerNative]::IsWindow($h)) {
+    return [pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_INVALID"; reason = "目标窗口句柄已失效" }
   }
-  $found = Find-ClientWindow -TargetPid $TargetPid
-  if (-not $found.ok) { return $found }
-  return [pscustomobject]@{ ok = $true; hwnd = [IntPtr]$found.hwnd }
+  if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($h) -ne $TargetPid) {
+    return [pscustomobject]@{ ok = $false; code = "TARGET_PROCESS_MISMATCH"; reason = "目标窗口不属于指定编辑器进程" }
+  }
+  return [pscustomobject]@{ ok = $true; hwnd = $h }
 }
 
 try {
@@ -269,9 +265,10 @@ try {
   $targetHwnd = [IntPtr]$target.hwnd
   [SeSnakePointerNative]::SetForegroundWindow($targetHwnd) | Out-Null
   Start-Sleep -Milliseconds 120
-  $foreground = [SeSnakePointerNative]::GetForegroundWindow()
-  if ($foreground.ToInt64() -ne $targetHwnd.ToInt64()) {
-    Finish-Json ([pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_NOT_FOREGROUND"; diagnostic = "TARGET_WINDOW_NOT_FOREGROUND"; action = $Action; reason = "目标窗口未切换到前台，停止注入" }) 1
+  if ([SeSnakePointerNative]::GetForegroundWindow() -ne $targetHwnd) {
+    Finish-Json ([pscustomobject]@{
+      ok = $false; code = "TARGET_WINDOW_NOT_FOREGROUND"; action = $Action; reason = "目标窗口未切换到前台"
+    }) 1
   }
 
   $norm = @(ConvertTo-NormPoints)

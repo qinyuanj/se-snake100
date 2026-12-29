@@ -673,31 +673,18 @@ function M.make(state)
         end
       end
       if has_arg(argv, "editor-instances") then
-        local body = state.editor_instances
-        if body == nil then
-          body = { ok = true, instances = {
-            { pid = 4242, http_port = 19858, map_id = "map-default", map_name = "百人贪吃蛇大战" },
-          } }
-        end
-        if state.editor_instances_exit and state.editor_instances_exit ~= 0 then
-          local text = type(body) == "string" and body or dkjson.encode(body)
-          return state.editor_instances_exit, text, state.editor_instances_stderr or "list failed"
-        end
-        if type(body) == "string" then return 0, body, "" end
-        return 0, dkjson.encode(body), ""
+        local instances = state.editor_instances or { { pid = 4242, http_port = 19858, map_id = "map-default" } }
+        return state.editor_instances_exit or 0, dkjson.encode({ ok = true, instances = instances }), ""
       end
       if has_arg(argv, "status") then
         calls.status = calls.status + 1
         if use_dynamic_play then
-          local status_value = {
+          local initial = state.initial_status or {}
+          return 0, dkjson.encode({
+            map_id = initial.map_id, map_name = initial.map_name,
             in_game_runtime = sim_in_game, editor_state = sim_editor_state,
             edit_mode = sim_editor_state == "idle" and not sim_in_game, play_session = sim_session,
-          }
-          if state.initial_status then
-            status_value.map_id = state.initial_status.map_id
-            status_value.map_name = state.initial_status.map_name
-          end
-          return 0, dkjson.encode(status_value), ""
+          }), ""
         end
         local value
         if calls.status == 1 and state.initial_status then
