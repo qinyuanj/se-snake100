@@ -40,9 +40,9 @@ local DEATH_CAUSE_TEXT = UiKit.RevivePanel.DEATH_CAUSE_TEXT
 local ArenaView = ArenaViewApi.ArenaView
 local DEV_GM_CHANNEL, LayoutUtil = Kernel.DevConfig.GM_CHANNEL, UiKit.LayoutUtil
 local valid_resolution = LayoutUtil.valid_resolution
--- 进入战斗时隐藏不需要的原生 CoreGui 操控控件，原生摇杆与原生技能动作按钮（JumpButton）由当前 UI 模式与持有态按需显隐。
+-- 进入战斗时隐藏不需要的原生 CoreGui 操控控件；仅原生摇杆由 HUD 模式按需显隐，JumpButton 连同其余动作/复位按钮全模式永久禁用。
 local DISABLED_CORE_GUI = {
-  "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
+  "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton",
 }
 local ALIGN_H, ALIGN_V = { center = "Center", right = "Right" }, { top = "Top", bottom = "Bottom" }
 local DEFAULT_MESH_SPEC = { size = { x = 1, y = 1, z = 1 }, pivot = "center", tint1 = { r = 255, g = 255, b = 255 } }
@@ -309,6 +309,10 @@ function UiNode:set_color(r, g, b)
 end
 
 function UiNode:on_click(cb) return self._factory:connect(self._node.OnClicked, cb) end
+
+function UiNode:on_touch_began(cb) return self._factory:connect(self._node.OnTouchBegan, cb) end
+
+function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTouchEnded, cb) end
 
 ---@class ClientEuiUiFactory
 ---@field _parent unknown
@@ -1193,8 +1197,6 @@ end
 ---@field buf_expires_s number -- 切态缓冲截止时钟（秒）
 
 ---@class ClientSkillInput
----@field visible boolean?         -- 当前期望投影到 CoreGuiType.JumpButton 的显隐状态
----@field synced boolean           -- StarterGui:SetCoreGuiEnabled(JumpButton, visible) 是否已成功同步
 ---@field last_cast_frame integer? -- 最近一次释放技能对应的更新帧序号（同帧防重）
 ---@field buf_active boolean?      -- 150ms 条件技能预缓冲是否活跃
 ---@field buf_expires_s number?    -- 技能预缓冲过期时钟（秒）
@@ -1207,6 +1209,24 @@ local function set_core_gui_enabled(gui_key, enabled)
   end
   local ok = pcall(sg.SetCoreGuiEnabled, sg, gui_type, enabled == true)
   return ok == true
+end
+
+-- 永久禁用的原生 CoreGui 控件以位掩码记录待同步项；每帧仅在仍有未成功项时重试，失败不静默丢失。
+local function sync_disabled_core_gui(s)
+  local mask = s.disabled_core_gui_mask
+  if mask == 0 then return true end
+  local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
+  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil then return false end
+  for i = 1, #DISABLED_CORE_GUI do
+    local bit = 1 << (i - 1)
+    if (mask & bit) ~= 0 then
+      local gui_type = cgt[DISABLED_CORE_GUI[i]]
+      local ok = gui_type == nil or pcall(sg.SetCoreGuiEnabled, sg, gui_type, false)
+      if ok then mask = mask & ~bit end
+    end
+  end
+  s.disabled_core_gui_mask = mask
+  return mask == 0
 end
 
 local function clear_move_input(s)
@@ -1407,13 +1427,6 @@ local function project_joystick(s, vis)
   if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", vis) end
 end
 
-local function project_skill_button(s, vis)
-  local si = s.skill_input
-  if si == nil then return end
-  if si.visible ~= vis then si.visible, si.synced = vis, false end
-  if not si.synced then si.synced = set_core_gui_enabled("JumpButton", vis) end
-end
-
 local function hide_combat_banner(s)
   local cb = s.combat_banner
   if cb == nil or not cb.visible then return end
@@ -1544,7 +1557,7 @@ local function trigger_skill_cast(s, si)
     return
   end
   if si.last_cast_frame == s.update_frame then return end
-  if s.active_ui_mode == M_HUD and not s.release_capture and si.visible == true and s.held_skill ~= nil then
+  if s.active_ui_mode == M_HUD and not s.release_capture and s.held_skill ~= nil then
     try_cast_held_skill(s, si)
     return
   end
@@ -1627,7 +1640,6 @@ local function sync_panel_mode(s, mode, full)
     end
     if mode ~= M_HUD then
       project_joystick(s, false)
-      project_skill_button(s, false)
     end
   end
   if active_session ~= s or not s.project_modal then return end
@@ -1636,8 +1648,7 @@ local function sync_panel_mode(s, mode, full)
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
     if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
   end
-  if mode ~= M_HUD and ((s.move_input ~= nil and not s.move_input.synced)
-    or (s.skill_input ~= nil and not s.skill_input.synced)) then
+  if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then
     return
   end
   s.project_modal = false
@@ -1645,7 +1656,6 @@ local function sync_panel_mode(s, mode, full)
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
     if s.gm_panel ~= nil then s.gm_panel:set_mode(true, false) end
     project_joystick(s, true)
-    project_skill_button(s, s.held_skill ~= nil and not s.release_capture)
   elseif mode == M_GM then
     if s.gm_panel ~= nil then s.gm_panel:set_mode(false, true) end
   else
@@ -1754,26 +1764,21 @@ local function mount_move_input(s, scope)
 end
 
 local function mount_skill_input(s, scope)
-  local synced = set_core_gui_enabled("JumpButton", false)
   local uis = get_service("UserInputService")
   assert(uis ~= nil, "skill_input_unavailable")
   ---@type ClientSkillInput
-  local si = { visible = false, synced = synced }
+  local si = {}
 
   local function connect_sig(sig, cb)
     local conn = assert(safe_connect(sig, cb), "skill_input_unavailable")
     scope:on_cleanup(function() pcall(safe_release, conn) end)
   end
 
-  connect_sig(uis.ClickEggyJump, function()
-    trigger_skill_cast(s, si)
-  end)
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
     if game_processed == true or not is_space_key_input(input_obj) then return end
     trigger_skill_cast(s, si)
   end)
   scope:on_cleanup(function()
-    set_core_gui_enabled("JumpButton", false)
     if s.skill_input == si then s.skill_input = nil end
   end)
   s.skill_input = si
@@ -1856,6 +1861,7 @@ end
 ---@field skill_input ClientSkillInput?
 ---@field update_frame integer
 ---@field pending_controls table<table, integer>
+---@field disabled_core_gui_mask integer
 ---@field control_pass integer
 ---@field clock_s number
 ---@field last_input_sample_s number?
@@ -1918,11 +1924,11 @@ local function drive_control(session)
       ch:drain(assert(session.consume))
     end
     if session.move_input ~= nil and not session.move_input.synced then mark_sync(session) end
-    if session.skill_input ~= nil and not session.skill_input.synced then mark_sync(session) end
     for i = 1, #PANEL_SPECS do
       local p = session[PANEL_SPECS[i][1]]
       if p ~= nil then p:_request_projection_retry() end
     end
+    if session.disabled_core_gui_mask ~= 0 then sync_disabled_core_gui(session) end
   end
   flush_ui(session)
   -- 先投影新状态，再补写上次失败的独立按钮。面板自身由 PanelBase 重试。
@@ -2183,9 +2189,8 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
           local ls = find_local_snake_in_view(v)
           if ls ~= nil and ls.held_skill ~= s.held_skill then
             s.held_skill = ls.held_skill
-            if s.active_ui_mode == M_HUD then
-              project_skill_button(s, s.held_skill ~= nil and not s.release_capture)
-            end
+            -- 30Hz 拾取事件即时投影到 HUD 右下技能按钮，避免苦等 10Hz 快照才显示图标。
+            if s.hud_panel ~= nil then s.hud_panel:Update(v) end
             if s.held_skill ~= nil then flush_skill_buffer(s) end
           end
         end
@@ -2225,7 +2230,7 @@ function Bootstrap.init(options)
   ---@type ClientBootstrapSession
   local s = {
     channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0,
-    pending_controls = {}, control_pass = 0,
+    pending_controls = {}, control_pass = 0, disabled_core_gui_mask = (1 << #DISABLED_CORE_GUI) - 1,
     clock_s = 0, last_input_throttle_ms = 0, last_input_seq = 0, last_snap_interval_ms = 0,
     snap_recv_count = 0, spawn_create_unit_base = 0, spawn_create_unit_count = 0,
     spawn_track_active = false, spawn_has_pos = false, spawn_prev_x = 0, spawn_prev_y = 0,
@@ -2380,7 +2385,15 @@ local function submit_revive(s, panel, send, begin, key)
 end
 
 local PANEL_CREATORS = {
-  create_hud = function(_, fac) return UiKit.HudPanel.new(fac) end,
+  create_hud = function(s, fac)
+    return UiKit.HudPanel.new(fac, {
+      on_cast_skill = function()
+        if s == nil or active_session ~= s then return end
+        local si = s.skill_input
+        if si ~= nil then trigger_skill_cast(s, si) end
+      end,
+    })
+  end,
   create_color_panel = function(s, fac)
     ---@type ClientColorPanel
     local p
@@ -2614,13 +2627,7 @@ install_auto_mount = function(builder, s)
     if remaining > 0 and elapsed >= ui_at then
       local parent = resolve_ui_root()
       if parent ~= nil then
-        local sg, cgt = remaining == #slots and get_service("StarterGui") or nil, Enums and Enums.CoreGuiType
-        if sg ~= nil and type(sg.SetCoreGuiEnabled) == "function" and cgt then
-          for i = 1, #DISABLED_CORE_GUI do
-            local val = cgt[DISABLED_CORE_GUI[i]]
-            if val ~= nil then pcall(sg.SetCoreGuiEnabled, sg, val, false) end
-          end
-        end
+        sync_disabled_core_gui(s)
         pcall(refresh_resolution, s)
         ui_at = elapsed + MOUNT_RETRY_S
         for _, slot in ipairs(slots) do

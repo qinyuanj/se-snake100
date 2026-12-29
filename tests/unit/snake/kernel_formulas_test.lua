@@ -29,10 +29,13 @@ local SUITES = {
   { "复活等待按 clamp(8 + 会话复活次数 * 2 - 减时卡 * 5, 1, 60) 计算", F.reviveWaitSeconds, {
     { 8, 0, 0 }, { 10, 1, 0 }, { 56, 24, 0 }, { 60, 26, 0 }, { 60, 27, 0 },
     { 3, 0, 1 }, { 1, 0, 2 }, { 1, 0, 12 }, { 13, 5, 1 }, { 18, 10, 2 },
+    -- 减时卡 99 级边界：244 次仍压在下限 1 秒，245 次 3 秒，274 次触顶 60 秒。
+    { 1, 0, 99 }, { 1, 244, 99 }, { 3, 245, 99 }, { 59, 273, 99 }, { 60, 274, 99 },
   } },
   { "复活等待 tick 换算为整数拍", F.reviveWaitTicks,
-    { { 240, 0, 0 }, { 300, 1, 0 }, { 30, 0, 12 }, { 1800, 30, 0 }, { 1800, 26, 0 }, { 1800, 27, 0 } },
-    function() assert.are.equal("integer", math.type(F.reviveWaitTicks(0, 12))) end },
+    { { 240, 0, 0 }, { 300, 1, 0 }, { 30, 0, 12 }, { 1800, 30, 0 }, { 1800, 26, 0 }, { 1800, 27, 0 },
+      { 30, 244, 99 }, { 90, 245, 99 }, { 1800, 274, 99 } },
+    function() assert.are.equal("integer", math.type(F.reviveWaitTicks(0, 99))) end },
   { "移动速度按永久与局内共用 30 档上限换算，并支持 SpeedBoots 突破", {
     { F.effectiveSpeedPercent, {
       { 100, -3, 0, false }, { 100, 0, 0, false }, { 170, 3, 4, false }, { 400, 10, 20, false },
@@ -88,4 +91,13 @@ describe("common.arena_rules 公开门面：Formulas 共享纯公式", function(
       end
     end)
   end
+
+  it("减时卡任意等级复活等待都不低于 1 秒、不高于 60 秒", function()
+    for _, cards in ipairs({ 0, 1, 2, 12, 98, 99 }) do
+      for _, revives in ipairs({ 0, 1, 26, 244, 245, 274, 500 }) do
+        local wait = F.reviveWaitSeconds(revives, cards)
+        assert.is_true(wait >= 1 and wait <= 60, tostring(revives) .. "/" .. tostring(cards))
+      end
+    end
+  end)
 end)

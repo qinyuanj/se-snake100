@@ -289,7 +289,7 @@ describe("双端协议与安全编解码", function()
           heading_rad = 1.0, protection_ticks = 90, score = 40, session_revive_count = 3,
           lifetime_revive_count = 8 }),
         mk_ev("purchase_result", 108, { entity_id = 50, account_id = "acc-50", request_id = "buy-1",
-          product = "REVIVE_TIME_CARD", ok = true, level = 2, max_level = 12 }),
+          product = "REVIVE_TIME_CARD", ok = true, level = 2, max_level = 99 }),
         mk_ev("leaderboard_delta", 109, { board = "revives", account_id = "acc-50", delta = 1 }),
         mk_ev("gm_inject", 110, { action = "set_score", entity_id = 1, x_m = 0, y_m = 0, value = 100, text = "GM" }),
       } }),
@@ -308,7 +308,7 @@ describe("双端协议与安全编解码", function()
     { "商城购买结果回执保留扣费、等级、限购与减时卡倒计时刷新字段", {
       new_msg(T.PURCHASE_RESULT, 22, {
         request_id = "buy-1", entity_id = 50, account_id = "acc-50", product = "REVIVE_TIME_CARD", ok = true,
-        level = 2, max_level = 12, cost = 5, currency = "gold_beans", balance = 115, revive_remaining_ticks = 120,
+        level = 2, max_level = 99, cost = 5, currency = "gold_beans", balance = 115, revive_remaining_ticks = 120,
       }),
       new_msg(T.PURCHASE_RESULT, 23, {
         request_id = "buy-2", entity_id = 50, product = "SNAKE_BODY", ok = false, reason = "max_level",

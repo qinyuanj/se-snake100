@@ -26,6 +26,7 @@ local STATUS_MAX_LEVEL, STATUS_PURCHASE_OK, STATUS_REVIVE_OK =
 local STATUS_PURCHASE_FAILED, STATUS_REVIVE_FAILED = ReviveConfig.STATUS_PURCHASE_FAILED, ReviveConfig.STATUS_REVIVE_FAILED
 local PURCHASE_FAIL_TEXT, REVIVE_FAIL_TEXT = ReviveConfig.PURCHASE_FAIL_TEXT, ReviveConfig.REVIVE_FAIL_TEXT
 local DEATH_CAUSE_TEXT = ReviveConfig.DEATH_CAUSE_TEXT
+local PENDING_HINT_TEXT = ReviveConfig.PENDING_HINT_TEXT
 
 local function price_text(price)
   return PanelBase.number_text(assert(math.tointeger(price)))
@@ -81,12 +82,12 @@ local function refresh_shop_one(m, id)
 end
 
 local function refresh_modes(m)
-  local vis, pm = m.backing.visible, m.pending_revive and m.pending_revive.key
+  local vis, pending_revive = m.backing.visible, m.pending_revive ~= nil
   for i = 1, #MODE_ROWS do
     local id = MODE_ROWS[i].id
-    local e, allowed, pending = m.modes[id], vis and m.allowed[id] == true, pm == id
-    e.available, e.pending, e.enabled = allowed, pending, allowed and pm == nil
-    e.status_text = pending and STATUS_PENDING or (allowed and EMPTY_TEXT or STATUS_UNAVAILABLE)
+    local e, allowed = m.modes[id], vis and m.allowed[id] == true
+    e.available, e.pending, e.enabled = allowed, pending_revive, allowed and not pending_revive
+    e.status_text = pending_revive and STATUS_PENDING or (allowed and EMPTY_TEXT or STATUS_UNAVAILABLE)
   end
 end
 
@@ -105,21 +106,23 @@ local function defer_req(m, req)
   if #m.deferred > MAX_TRACKED_REQUESTS then table.remove(m.deferred, 1) end
 end
 
-local function clear_pending(m, include_revive)
+local function has_pending(m)
+  if m.pending_revive ~= nil then return true end
   for i = 1, #SHOP_ROWS do
-    local id = SHOP_ROWS[i].id
-    if m.pending_purchases[id] ~= nil then
-      defer_req(m, m.pending_purchases[id])
-      m.pending_purchases[id] = nil
-    end
+    if m.pending_purchases[SHOP_ROWS[i].id] ~= nil then return true end
   end
-  if include_revive then
-    m.waiting, m.remaining_tick = false, nil
-    if m.pending_revive ~= nil then
-      defer_req(m, m.pending_revive)
-      m.pending_revive = nil
-    end
-  end
+  return false
+end
+
+local function refresh_feedback(m)
+  m.backing.feedback_text = has_pending(m) and PENDING_HINT_TEXT or m.terminal_text
+end
+
+-- 同一会话的待确认状态跨面板与等待轮次保留；只有会话结束或切换账号才清理。
+local function clear_session_pending(m)
+  for i = 1, #SHOP_ROWS do m.pending_purchases[SHOP_ROWS[i].id] = nil end
+  m.pending_revive = nil
+  for i = 1, #m.deferred do m.deferred[i] = nil end
 end
 
 ---@param factory ClientPanelFactory
@@ -158,6 +161,7 @@ function RevivePanel.new(factory, options)
     _m = {
       backing = backing, modes = modes, allowed = allowed, shops = shops,
       pending_purchases = {}, deferred = {}, episode = 0, waiting = false, req_order = 0, fb_order = 0,
+      terminal_text = EMPTY_TEXT, session_account = nil,
       shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, mode_rows = {}, shop_rows = {},
       on_revive = o and o.on_revive or nil, on_purchase = o and o.on_purchase or nil,
     },
@@ -192,7 +196,7 @@ function RevivePanel:Init()
   local function mk_btn(name, parent, color, tc, init_t, opt_t, map_key, id, cb_key)
     local btn = PanelBase.create_button(self, name, {
       parent = parent, image = Tokens.ASSET.ROUND_RECT, color = color, disable_color = C.BTN_DISABLED,
-      text_color = tc, text = opt_t, font_size = F.BUTTON, stretch = Tokens.STRETCH.BUTTON,
+      text_color = tc, text = opt_t, font_size = F.SUBTITLE, stretch = Tokens.STRETCH.BUTTON,
       z_order = Z.MODAL_CONTENT, disabled = true,
     }, init_t, "slot", true, vis)
     if btn.on_click ~= nil then
@@ -209,11 +213,11 @@ function RevivePanel:Init()
   m.mask, m.bg = PanelBase.modal_shell(self, "revive", m.root, "slot", vis)
   local bg = m.bg
   m.cd_card = card("revive_countdown_card", bg)
-  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.HEADING, "left", ReviveConfig.COUNTDOWN_CAPTION)
-  m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.HEADING, "left", nil, true)
+  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.COUNTDOWN_CAPTION)
+  m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.TITLE, "left", nil, true)
   m.cd_cause = PanelBase.create_label(self, "revive_death_cause", m.cd_card, C.TEXT_DANGER, true, F.CAPTION, "right",
     Z.MODAL_LABEL, EMPTY_TEXT, "slot")
-  m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.CAPTION, "left", COUNTDOWN_EFFECT_TEXT)
+  m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.BODY, "left", COUNTDOWN_EFFECT_TEXT)
   for i, row in ipairs(MODE_ROWS) do
     local id = row.id
     local p = "revive_mode_" .. id
@@ -223,13 +227,13 @@ function RevivePanel:Init()
       price_icon = price_icon(p .. "_price_icon", mcard, row.price_icon),
       button = mk_btn(p .. "_button", mcard, C.BTN_GOLD, C.BTN_GOLD_TEXT, row.label, nil,
         "modes_by_id", id, "on_revive"),
-      label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.HEADING, "center", row.label),
-      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.CAPTION, "left", row.price_text),
-      effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.CAPTION, "center", row.effect_text),
+      label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.SUBTITLE, "center", row.label),
+      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.SUBTITLE, "left", row.price_text),
+      effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.BODY, "center", row.effect_text),
       status = lbl(p .. "_status", mcard, C.TEXT_SUB, false, F.CAPTION, "center", nil, true),
     }
   end
-  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.HEADING, "left", ReviveConfig.SHOP_TITLE)
+  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.SHOP_TITLE)
   m.shop_card = card("revive_shop_card", bg)
   for i, row in ipairs(SHOP_ROWS) do
     local id = row.id
@@ -237,10 +241,10 @@ function RevivePanel:Init()
     m.shop_rows[i] = {
       button = mk_btn(p .. "_button", m.shop_card, C.BTN_BLUE, C.BTN_BLUE_TEXT, nil, STATUS_BUY,
         "shop_by_id", id, "on_purchase"),
-      name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.BODY, "left", row.label),
+      name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.SUBTITLE, "left", row.label),
       price_icon = price_icon(p .. "_price_icon", m.shop_card, row.price_icon),
-      price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.BODY, "left", nil, true),
-      level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.BODY, "left", nil, true),
+      price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.SUBTITLE, "left", nil, true),
+      level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.SUBTITLE, "left", nil, true),
       status = lbl(p .. "_status", m.shop_card, C.TEXT_SUB, false, F.BODY, "left", row.effect_text),
     }
   end
@@ -264,27 +268,27 @@ local function layout_nodes(self, sw, sh)
   place_rect(self, m.shop_card, frame.shop_card)
   for i, row in ipairs(m.shop_rows) do
     local rects = frame.shop_rows[i]
-    place_rect(self, row.name, rects.name, frame.body_font)
+    place_rect(self, row.name, rects.name, frame.subtitle_font)
     place_rect(self, row.price_icon, rects.price_icon)
-    place_rect(self, row.price, rects.price, frame.body_font)
-    place_rect(self, row.level, rects.level, frame.body_font)
+    place_rect(self, row.price, rects.price, frame.subtitle_font)
+    place_rect(self, row.level, rects.level, frame.subtitle_font)
     place_rect(self, row.status, rects.status, frame.body_font)
-    place_rect(self, row.button, rects.button, frame.body_font)
+    place_rect(self, row.button, rects.button, frame.subtitle_font)
   end
   place_rect(self, m.cd_card, frame.countdown_card)
   place_rect(self, m.cd_cap, frame.countdown_caption, frame.title_font)
   place_rect(self, m.cd_val, frame.countdown_value, frame.title_font)
   place_rect(self, m.cd_cause, frame.countdown_cause, frame.caption_font)
-  place_rect(self, m.cd_eff, frame.countdown_effect, frame.caption_font)
+  place_rect(self, m.cd_eff, frame.countdown_effect, frame.body_font)
   for i, row in ipairs(m.mode_rows) do
     local rects = frame.mode_rows[i]
     place_rect(self, row.card, rects.card)
-    place_rect(self, row.label, rects.label, frame.title_font)
+    place_rect(self, row.label, rects.label, frame.subtitle_font)
     place_rect(self, row.price_icon, rects.price_icon)
-    place_rect(self, row.price, rects.price, frame.caption_font)
-    place_rect(self, row.effect, rects.effect, frame.caption_font)
+    place_rect(self, row.price, rects.price, frame.subtitle_font)
+    place_rect(self, row.effect, rects.effect, frame.body_font)
     place_rect(self, row.status, rects.status, frame.caption_font)
-    place_rect(self, row.button, rects.button, frame.body_font)
+    place_rect(self, row.button, rects.button, frame.subtitle_font)
   end
   place_rect(self, m.fb_text, frame.feedback_text, frame.body_font)
 end
@@ -335,12 +339,24 @@ function RevivePanel:Update(source)
     if not revive_prot then
       m.revive_tick, b.session_revive_count = nil, 0
       b.death_cause, b.death_cause_text = nil, EMPTY_TEXT
-      if was_vis then b.feedback_text = EMPTY_TEXT end
+      clear_session_pending(m)
+      m.session_account, m.terminal_text, m.fb_order = nil, EMPTY_TEXT, 0
       reset_waiting(m, true)
+      refresh_feedback(m)
       sync_summary(self, true)
     end
     PanelBase.sync(self, project)
     return self._view
+  end
+  local lp_account = lp.account_id
+  if lp_account ~= nil then
+    if m.session_account ~= nil and m.session_account ~= lp_account then
+      clear_session_pending(m)
+      m.terminal_text, m.fb_order = EMPTY_TEXT, 0
+      m.waiting, m.session_rc, m.remaining_tick = false, nil, nil
+      reset_waiting(m, true)
+    end
+    m.session_account = lp_account
   end
   local ld = has_src and source.local_death or nil
   local dc = (type(ld) == "table" and ld.active == true) and ld.cause or nil
@@ -351,8 +367,7 @@ function RevivePanel:Update(source)
     if type(revive) == "table" then
       b.death_cause, b.death_cause_text = dc, dc_text or EMPTY_TEXT
       if not m.waiting or (rc ~= nil and m.session_rc ~= nil and rc ~= m.session_rc) then
-        clear_pending(m, true)
-        m.episode, m.waiting, b.feedback_text = m.episode + 1, true, EMPTY_TEXT
+        m.episode, m.waiting, m.terminal_text = m.episode + 1, true, EMPTY_TEXT
       end
       b.visible, b.total_ticks = true, revive.total_ticks or 0
       if m.remaining_tick == nil or (tick ~= nil and tick > m.remaining_tick) then
@@ -373,7 +388,7 @@ function RevivePanel:Update(source)
         m.allowed[id] = found
       end
     else
-      clear_pending(m, true)
+      m.waiting, m.remaining_tick = false, nil
       reset_waiting(m, false)
     end
     m.session_rc, b.session_revive_count = rc, rc or 0
@@ -398,7 +413,8 @@ function RevivePanel:Update(source)
     refresh_shop_one(m, id)
   end
   refresh_modes(m)
-  if was_vis and not b.visible then b.feedback_text = EMPTY_TEXT end
+  if was_vis and not b.visible then m.terminal_text = EMPTY_TEXT end
+  refresh_feedback(m)
   sync_summary(self, true)
   PanelBase.sync(self, project)
   return self._view
@@ -408,6 +424,10 @@ local function commit(panel)
   PanelBase.bump(panel._revision)
   PanelBase.sync(panel, project)
   return true
+end
+
+local function set_terminal_fb(m, req, text)
+  if req.order >= m.fb_order then m.fb_order, m.terminal_text = req.order, text end
 end
 
 local function begin_action(panel, is_revive, key, rid)
@@ -426,6 +446,8 @@ local function begin_action(panel, is_revive, key, rid)
     m.pending_purchases[key] = req
     refresh_shop_one(m, key)
   end
+  m.fb_order = req.order
+  refresh_feedback(m)
   return commit(panel)
 end
 
@@ -438,10 +460,6 @@ function RevivePanel:begin_purchase(product, request_id) return begin_action(sel
 ---@param request_id string
 ---@return boolean
 function RevivePanel:begin_revive(mode, request_id) return begin_action(self, true, mode, request_id) end
-
-local function set_fb(m, req, text)
-  if req.order >= m.fb_order then m.fb_order, m.backing.feedback_text = req.order, text end
-end
 
 local function take_receipt(panel, receipt, is_revive, key_field)
   PanelBase.assert_init(panel, "RevivePanel")
@@ -480,17 +498,23 @@ local function take_receipt(panel, receipt, is_revive, key_field)
   return nil, nil
 end
 
+local function failure_text(is_revive, reason)
+  return (is_revive and REVIVE_FAIL_TEXT or PURCHASE_FAIL_TEXT)[reason]
+    or (is_revive and STATUS_REVIVE_FAILED or STATUS_PURCHASE_FAILED)
+end
+
 local function apply_result(panel, receipt, is_revive)
   local req, key = take_receipt(panel, receipt, is_revive, is_revive and "mode" or "product")
   if req == nil or receipt == nil then return false end
   local m = panel._m
   local b, cur_ep, tick = m.backing, m.waiting and req.episode == m.episode, m.last_tick or -1
-  if is_revive and not cur_ep then return commit(panel) end
+  if is_revive and not cur_ep then
+    if receipt.ok ~= true then set_terminal_fb(m, req, failure_text(true, receipt.reason)) end
+    refresh_feedback(m)
+    return commit(panel)
+  end
   if receipt.ok ~= true then
-    if cur_ep then
-      set_fb(m, req, (is_revive and REVIVE_FAIL_TEXT or PURCHASE_FAIL_TEXT)[receipt.reason]
-        or (is_revive and STATUS_REVIVE_FAILED or STATUS_PURCHASE_FAILED))
-    end
+    set_terminal_fb(m, req, failure_text(is_revive, receipt.reason))
     if is_revive then
       refresh_modes(m)
     else
@@ -498,8 +522,7 @@ local function apply_result(panel, receipt, is_revive)
     end
   elseif is_revive then
     m.revive_tick, m.waiting, m.remaining_tick = tick, false, nil
-    set_fb(m, req, STATUS_REVIVE_OK)
-    clear_pending(m, false)
+    set_terminal_fb(m, req, STATUS_REVIVE_OK)
     reset_waiting(m, true)
   else
     local e = m.shops[key]
@@ -514,9 +537,10 @@ local function apply_result(panel, receipt, is_revive)
       m.remaining_tick = tick
       refresh_modes(m)
     end
-    if cur_ep then set_fb(m, req, STATUS_PURCHASE_OK) end
+    set_terminal_fb(m, req, STATUS_PURCHASE_OK)
     refresh_shop_one(m, key)
   end
+  refresh_feedback(m)
   return commit(panel)
 end
 

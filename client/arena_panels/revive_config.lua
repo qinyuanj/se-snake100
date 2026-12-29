@@ -43,6 +43,7 @@ ReviveConfig.STATUS_REVIVE_OK = "复活成功"
 ReviveConfig.STATUS_REVIVE_FAILED = "复活失败"
 ReviveConfig.COUNTDOWN_CAPTION = "复活倒计时"
 ReviveConfig.SHOP_TITLE = "复活商城"
+ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
 -- 快照 price_gold_beans 由 count_spec 限定在 0 到 MAX_SCORE 之间。
 ReviveConfig.SHOP_PRICE_DIGITS = #tostring(Protocol.LIMITS.MAX_SCORE)
 
@@ -108,6 +109,13 @@ ReviveConfig.SHOP_ROWS = {
     default_max_level = UPGRADES.REVIVE_TIME_CARD.MAX_LEVELS,
   },
 }
+
+-- 等级文案 “当前/上限” 的最宽字符数，供布局在最窄画幅保证零截断。
+ReviveConfig.SHOP_LEVEL_CHARS = 0
+for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
+  local chars = #tostring(row.default_max_level) * 2 + 1
+  if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
+end
 
 local REASON_LABELS = {
   [REASONS.INVALID_STATE] = "当前状态不可操作",

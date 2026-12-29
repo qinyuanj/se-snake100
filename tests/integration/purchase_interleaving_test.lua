@@ -1,3 +1,4 @@
+local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local UiKit = require("client.arena_panels.api")
@@ -6,6 +7,7 @@ local FakeUI = require("tests.support.fake_ui_factory")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
+local Formulas = Kernel.Formulas
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
 local UP, MD, RS = Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS
 local raw_id, ACC, STEP_S, SNAP_S, TO_S, WRITES = GoodsCatalog.get_raw_id, "purchase-interleaving", 1 / 30, 0.2, 15.01, 4
@@ -424,12 +426,23 @@ describe("购买交错时序", function()
     local nw = assert(HH.latest_snapshot_any(fake, p))
     eq(live.local_player.entity_id, nw.local_player.entity_id)
     panel:Update(nw)
-    local began, rem = panel:begin_revive(MD.PARADISE_COIN, "new-revive"), nw.local_player.revive.remaining_ticks
-    if began then send(p, MT.CHOOSE_REVIVE, "new-revive", { mode = MD.PARADISE_COIN }) end
+    local rem = nw.local_player.revive.remaining_ticks
     ok_t(rem > 0)
+    -- 上一轮待确认复活未收到回执前跨轮保留，按钮保持待确认且不可发起新一轮复活。
+    same({ false, true, true }, {
+      panel:begin_revive(MD.PARADISE_COIN, "new-revive"),
+      panel:view().modes_by_id[MD.PARADISE_COIN].pending, panel:view().visible,
+    })
+    eq("已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品", panel:view().feedback_text)
     fake:advance_time(1.05)
+    -- 旧世代回执到达后仅清除旧待确认，不隐藏已开始的下一轮等待与倒计时。
+    same({ { true }, true, false }, {
+      applied, panel:view().visible, panel:view().modes_by_id[MD.PARADISE_COIN].pending,
+    })
     fields(panel:view(), { visible = true, remaining_ticks = rem })
-    same({ { true }, true, true }, { applied, began, panel:view().modes_by_id[MD.PARADISE_COIN].pending })
+    local began = panel:begin_revive(MD.PARADISE_COIN, "new-revive")
+    if began then send(p, MT.CHOOSE_REVIVE, "new-revive", { mode = MD.PARADISE_COIN }) end
+    same({ true, true }, { began, panel:view().modes_by_id[MD.PARADISE_COIN].pending })
 
     reset()
     local p2 = join()
@@ -457,19 +470,78 @@ describe("购买交错时序", function()
 
     reset()
     local prod, k = UP.REVIVE_TIME_CARD, "revive_shop_REVIVE_TIME_CARD_"
-    store.data[ACC].permanent_levels[prod] = 11
+    store.data[ACC].permanent_levels[prod] = 98
     local p4 = join()
     local pn4, nd4, ap4 = panel_for(p4, CH.SHOP)
     ok_t(HH.latest_snapshot_any(fake, p4).local_player.revive.remaining_ticks > 0)
     run(p4, { { "bp", prod, "last-card" }, { "b", "last-card", prod } }, pn4)
     assert.is_nil(nd4.revive_mode_free_button)
-    run(p4, { { "p", prod }, { "r", CH.SHOP, 1, { ok = true, level = 12 } } })
-    same({ { true }, "12/12", false, true }, {
+    run(p4, { { "p", prod }, { "r", CH.SHOP, 1, { ok = true, level = 99 } } })
+    same({ { true }, "99/99", false, true }, {
       ap4, nd4[k .. "level"].Text, nd4[k .. "button"].TouchEnabled, pn4:view().visible,
     })
     run(p4, { { "a", 1.05 }, { "lp", { revive = H.NIL } } })
     pn4:Update(assert(HH.latest_snapshot_any(fake, p4)))
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
+  end)
+
+  it("单品与复活组独立槽位：跨商品立即开窗、双复活互锁、各自超时释放并按 goodsId 路由迟到完成", function()
+    local p = join()
+    run(p, {
+      { "b", "size-a", UP.SIZE }, { "c", 1, 0 },
+      { "b", "size-dup", UP.SIZE },
+      { "r", CH.SHOP, 1, { request_id = "size-dup", product = UP.SIZE, reason = RS.CONFLICT } },
+      { "b", "speed-a", UP.SPEED }, { "v", "keep-a", MD.KEEP_REVIVE }, { "b", "magnet-a", UP.MAGNET },
+      { "v", "coin-a", MD.PARADISE_COIN }, { "c", 4 },
+      { "r", CH.REVIVE, 1, { request_id = "coin-a", mode = MD.PARADISE_COIN, reason = RS.CONFLICT } },
+      { "p", UP.SIZE }, { "p", UP.SPEED }, { "p", UP.MAGNET },
+      { "r", CH.SHOP, 2, { request_id = "size-a", product = UP.SIZE, ok = true, level = 1 } },
+      { "r", CH.SHOP, 3, { request_id = "speed-a", product = UP.SPEED, ok = true, level = 1 } },
+      { "r", CH.SHOP, 4, { request_id = "magnet-a", product = UP.MAGNET, ok = true, level = 1 } },
+      { "c", nil, 4 },
+      { "p", MD.KEEP_REVIVE },
+      { "r", CH.REVIVE, 2, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a" }, { SIZE = 1, SPEED = 1, MAGNET = 1 } },
+    })
+
+    -- 新一轮复活等待中并行开三个槽位（两款升级 + 一张付费复活），15s 后各自独立超时释放
+    run(p, { { "w" } })
+    run(p, {
+      { "b", "timeout-size", UP.SIZE }, { "b", "timeout-speed", UP.SPEED },
+      { "v", "timeout-keep", MD.KEEP_REVIVE }, { "c", 7 },
+      { "a", TO_S }, { "w" },
+    })
+    local function receipts_for(ch, rid)
+      local out = {}
+      for _, r in ipairs(HH.collect_channel(fake, ch)) do
+        if r.request_id == rid then out[#out + 1] = r end
+      end
+      return out
+    end
+    local ts, tsp = receipts_for(CH.SHOP, "timeout-size"), receipts_for(CH.SHOP, "timeout-speed")
+    local tk = receipts_for(CH.REVIVE, "timeout-keep")
+    fields(ts[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, product = UP.SIZE })
+    fields(tsp[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, product = UP.SPEED })
+    fields(tk[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, mode = MD.KEEP_REVIVE })
+
+    -- 槽位释放后：未重开同商品时迟到完成按 goodsId 回到原商品槽位；新单可立即再开，复活组可切换另一方式
+    run(p, {
+      { "p", UP.SIZE }, { "p", UP.SPEED },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a", "timeout-size", "timeout-speed" },
+        { SIZE = 2, SPEED = 2, MAGNET = 1 } },
+      { "b", "size-after", UP.SIZE }, { "v", "coin-after", MD.PARADISE_COIN }, { "c", 9 },
+      { "p", UP.SIZE }, { "p", MD.PARADISE_COIN },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a", "timeout-size", "timeout-speed", "size-after" },
+        { SIZE = 3, SPEED = 2, MAGNET = 1 } },
+    })
+    local ts_late, tsp_late = receipts_for(CH.SHOP, "timeout-size"), receipts_for(CH.SHOP, "timeout-speed")
+    fields(ts_late[2], { ok = true, product = UP.SIZE, level = 2 })
+    fields(tsp_late[2], { ok = true, product = UP.SPEED, level = 2 })
+    fields(receipts_for(CH.SHOP, "size-after")[1], { ok = true, product = UP.SIZE, level = 3 })
+    local ca = receipts_for(CH.REVIVE, "coin-after")
+    fields(ca[1], { ok = true, mode = MD.PARADISE_COIN })
+    local lp = HH.latest_snapshot_any(fake, p).local_player
+    fields(lp, { session_revive_count = 2 })
   end)
 
   it("前序落盘让出跨窗口互斥与先付款保护，及同次阵亡与跨世代付费复活边界", function()
@@ -489,7 +561,7 @@ describe("购买交错时序", function()
         run(p, {
           { "r", CH.SHOP, 1, { request_id = "late-1", reason = RS.PURCHASE_TIMEOUT } },
           { "b", "active-2", UP.SPEED }, { "c", 2 }, { "p", UP.SPEED }, { "a", TO_S }, { "c", nil, 1 },
-          { "b", "third-3", UP.MAGNET }, { "c", 2 },
+          { "b", "third-3", UP.SPEED }, { "c", 2 },
           { "r", CH.SHOP, 2, { request_id = "third-3", ok = false, reason = RS.CONFLICT } },
         })
       else
@@ -550,5 +622,263 @@ describe("购买交错时序", function()
     local r2 = assert_r(CH.REVIVE, 2, { request_id = "second-death-paradise", ok = true })
     same({ 2, true }, { #fake:outbound(CH.REVIVE), eid2 ~= r2.entity_id })
     run(p2, { { "a", SNAP_S }, { "lp", { revive = H.NIL, entity_id = r2.entity_id, session_revive_count = 2 } } })
+  end)
+
+  it("减时卡跨复活状态入账：同次等待即时减时、自动复活、他法复活与超时补单均永久加级，满级转复核", function()
+    -- 仍处于同一次 ReviveWaiting 时到账：立即永久 +1 并实时重算扣减当前剩余等待
+    local p0 = join()
+    local wait0 = assert(HH.latest_snapshot_any(fake, p0).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 0), wait0.total_ticks)
+    run(p0, { { "b", "card-same-wait", UP.REVIVE_TIME_CARD }, { "p", UP.REVIVE_TIME_CARD } })
+    local same_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-same-wait", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    local reduced = Formulas.reviveWaitTicks(0, 0) - Formulas.reviveWaitTicks(0, 1)
+    eq(wait0.remaining_ticks - reduced, same_rcpt.revive_remaining_ticks)
+    same({ 1, {} }, { store.data[ACC].permanent_levels.REVIVE_TIME_CARD, Host.get_account_errors().purchase })
+    run(p0, { { "a", SNAP_S } })
+    local wait1 = assert(HH.latest_snapshot_any(fake, p0).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 1), wait1.total_ticks)
+    ok_t(wait1.remaining_ticks > 0 and wait1.remaining_ticks < wait0.remaining_ticks)
+
+    -- 15s 内到账：倒计时归零自动免费复活后仍永久 +1，重复通知不重复加级
+    reset()
+    local p = join()
+    local w0 = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 0), w0.total_ticks)
+    run(p, {
+      { "b", "card-after-free", UP.REVIVE_TIME_CARD },
+      { "a", w0.remaining_ticks * STEP_S + SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    local free_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-after-free", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(free_rcpt.revive_remaining_ticks)
+    same({ 1, 1, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #HH.collect_channel(fake, CH.SHOP),
+      Host.get_account_errors().purchase,
+    })
+    run(p, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p).local_player.revive).total_ticks)
+
+    -- 15s 内到账：通过 KeepRevive 复活后仍永久 +1，不触发二次复活
+    reset()
+    local p2 = join()
+    run(p2, {
+      { "b", "card-after-keep", UP.REVIVE_TIME_CARD },
+      { "v", "keep-now", MD.KEEP_REVIVE },
+      { "p", MD.KEEP_REVIVE },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    assert_r(CH.REVIVE, 1, { request_id = "keep-now", mode = MD.KEEP_REVIVE, ok = true })
+    local keep_card_rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-after-keep", product = UP.REVIVE_TIME_CARD, ok = true, level = 1,
+    })
+    assert.is_nil(keep_card_rcpt.revive_remaining_ticks)
+    same({ 1, 1, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #fake:outbound(CH.REVIVE),
+      Host.get_account_errors().purchase,
+    })
+    run(p2, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p2).local_player.revive).total_ticks)
+
+    -- 超时释放后的迟到幂等补入账：自动免费复活并进入后续轮次后仍 +1
+    reset()
+    local p3 = join()
+    run(p3, {
+      { "b", "card-timeout-late", UP.REVIVE_TIME_CARD },
+      { "a", TO_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } },
+      { "p", UP.REVIVE_TIME_CARD, 2 },
+      { "a", SNAP_S },
+      { "lp", { revive = H.NIL,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+    })
+    assert_r(CH.SHOP, 1, {
+      request_id = "card-timeout-late", product = UP.REVIVE_TIME_CARD, ok = false, reason = RS.PURCHASE_TIMEOUT,
+    })
+    local late_rcpt = assert_r(CH.SHOP, 2, {
+      request_id = "card-timeout-late", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(late_rcpt.revive_remaining_ticks)
+    same({ 1, 2, {} }, {
+      store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #HH.collect_channel(fake, CH.SHOP),
+      Host.get_account_errors().purchase,
+    })
+    run(p3, { { "w" }, { "a", SNAP_S } })
+    eq(Formulas.reviveWaitTicks(1, 1), assert(HH.latest_snapshot_any(fake, p3).local_player.revive).total_ticks)
+
+    -- 满级终态保护：到账时账号已达 99/99 上限，仍转复核账本且绝不超上限加级
+    reset()
+    store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD] = 98
+    local p4 = join()
+    run(p4, { { "b", "card-maxed", UP.REVIVE_TIME_CARD } })
+    store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD] = 99
+    ok_t(Host.load_account(p4))
+    run(p4, {
+      { "p", UP.REVIVE_TIME_CARD },
+      { "er", "persist_rejected", "card-maxed", RS.MAX_LEVEL },
+      { "a", SNAP_S },
+      { "lp", { session_revive_count = 0,
+        upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 99 } } },
+    })
+    assert_r(CH.SHOP, 1, {
+      request_id = "card-maxed", product = UP.REVIVE_TIME_CARD, ok = false, reason = RS.MAX_LEVEL,
+      level = 99, max_level = 99,
+    })
+    eq(99, store.data[ACC].permanent_levels[UP.REVIVE_TIME_CARD])
+    local requests = store.data[ACC].processed_requests
+    assert.is_true(requests == nil or requests["card-maxed"] == nil)
+  end)
+
+  it("减时卡上一轮订单在已开始的下一轮等待中到账不改当前等待，持久化同步与备份重入后同死按新等级计算", function()
+    -- 15s 内到账：第 A 次阵亡发起，免费复活并进入第 B 次等待后再收到 A 的付款
+    local p = join()
+    local wA = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(0, 0), wA.total_ticks)
+    run(p, { { "b", "card-round-a", UP.REVIVE_TIME_CARD },
+      { "a", wA.remaining_ticks * STEP_S + SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } } })
+    HH.wait_until_revive_waiting(fake, p)
+    local wB = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), wB.total_ticks)
+    run(p, { { "p", UP.REVIVE_TIME_CARD }, { "a", SNAP_S } })
+    local rcpt = assert_r(CH.SHOP, 1, {
+      request_id = "card-round-a", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(rcpt.revive_remaining_ticks)
+    local afterB = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), afterB.total_ticks)
+    ok_t(afterB.remaining_ticks > 0 and afterB.remaining_ticks < wB.remaining_ticks)
+    run(p, { { "a", SNAP_S },
+      { "lp", { upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 } } },
+      { "c", 1, 1, nil, { REVIVE_TIME_CARD = 1 } } })
+    local beforeReload = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), beforeReload.total_ticks)
+    local remainBeforeReload = beforeReload.remaining_ticks
+    ok_t(Host.load_account(p))
+    run(p, { { "a", SNAP_S } })
+    local reloadedB = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), reloadedB.total_ticks)
+    ok_t(reloadedB.remaining_ticks > 0 and reloadedB.remaining_ticks >= remainBeforeReload - 8)
+    same({ 1 }, { store.data[ACC].permanent_levels.REVIVE_TIME_CARD })
+    -- 第 B 次等待结束再次阵亡进入第 C 次等待起，按新等级 1 计算等待时间
+    run(p, { { "a", reloadedB.remaining_ticks * STEP_S + SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 2 } } })
+    HH.wait_until_revive_waiting(fake, p)
+    local wC = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    eq(Formulas.reviveWaitTicks(2, 1), wC.total_ticks)
+
+    -- 超时释放后的迟到补入账：超时与迟到成功都发生在已开始的第 B 次等待期间
+    reset()
+    local p2 = join()
+    local wA2 = assert(HH.latest_snapshot_any(fake, p2).local_player.revive)
+    run(p2, { { "b", "card-round-a-timeout", UP.REVIVE_TIME_CARD },
+      { "a", wA2.remaining_ticks * STEP_S + SNAP_S },
+      { "lp", { revive = H.NIL, session_revive_count = 1 } } })
+    HH.wait_until_revive_waiting(fake, p2)
+    local wB2 = assert(HH.latest_snapshot_any(fake, p2).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), wB2.total_ticks)
+    run(p2, { { "a", TO_S - 8.3 } })
+    assert_r(CH.SHOP, 1, {
+      request_id = "card-round-a-timeout", product = UP.REVIVE_TIME_CARD, ok = false, reason = RS.PURCHASE_TIMEOUT,
+    })
+    run(p2, { { "p", UP.REVIVE_TIME_CARD } })
+    local lateB = assert_r(CH.SHOP, 2, {
+      request_id = "card-round-a-timeout", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    })
+    assert.is_nil(lateB.revive_remaining_ticks)
+    local afterB2 = assert(HH.latest_snapshot_any(fake, p2).local_player.revive)
+    eq(Formulas.reviveWaitTicks(1, 0), afterB2.total_ticks)
+    ok_t(afterB2.remaining_ticks > 0)
+    same({ 1, 2 }, { store.data[ACC].permanent_levels.REVIVE_TIME_CARD, #HH.collect_channel(fake, CH.SHOP) })
+  end)
+
+  it("同会话跨等待轮次面板保留待确认与服务端槽位一致：旧商城单仍锁原商品并可并行新单，旧复活单终态回执释放双卡", function()
+    local HINT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
+    local p = join()
+    local pn, nd = panel_for(p, CH.SHOP)
+    local wA = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+    run(p, { { "bp", UP.SIZE, "size-cross-round" }, { "b", "size-cross-round", UP.SIZE },
+      { "a", wA.remaining_ticks * STEP_S + SNAP_S }, { "lp", { revive = H.NIL, session_revive_count = 1 } } }, pn)
+    HH.wait_until_revive_waiting(fake, p)
+    pn:Update(assert(HH.latest_snapshot_any(fake, p)))
+    local pv = pn:view()
+    ok_t(pv.visible and pv.shop_by_id[UP.SIZE].pending and not nd.revive_shop_SIZE_button.TouchEnabled)
+    ok_t(pv.shop_by_id[UP.SPEED].enabled and nd.revive_shop_SPEED_button.TouchEnabled)
+    eq(HINT, nd.revive_feedback_text.Text)
+    -- 服务端旧 SIZE 槽仍占用但不同商品可并行受理；面板跨轮保持 SIZE 待确认并允许发起 SPEED。
+    run(p, { { "bp", UP.SPEED, "speed-cross-round" }, { "b", "speed-cross-round", UP.SPEED } }, pn)
+    ok_t(pn:view().shop_by_id[UP.SIZE].pending and pn:view().shop_by_id[UP.SPEED].pending)
+    run(p, { { "p", UP.SIZE } }, pn)
+    ok_t(not pn:view().shop_by_id[UP.SIZE].pending and nd.revive_shop_SIZE_button.TouchEnabled)
+    ok_t(pn:view().shop_by_id[UP.SPEED].pending and not nd.revive_shop_SPEED_button.TouchEnabled)
+    eq(HINT, nd.revive_feedback_text.Text)
+    run(p, { { "p", UP.SPEED } }, pn)
+    ok_t(not pn:view().shop_by_id[UP.SPEED].pending and nd.revive_shop_SPEED_button.TouchEnabled)
+    eq("购买成功", nd.revive_feedback_text.Text)
+    same({ 2, {} }, { #fake:outbound(CH.SHOP), Host.get_account_errors().purchase })
+
+    reset()
+    local p2 = join()
+    local pn2, nd2 = panel_for(p2, CH.REVIVE)
+    local wA2 = assert(HH.latest_snapshot_any(fake, p2).local_player.revive)
+    run(p2, { { "br", MD.KEEP_REVIVE, "keep-cross-round" }, { "v", "keep-cross-round", MD.KEEP_REVIVE },
+      { "a", wA2.remaining_ticks * STEP_S + SNAP_S }, { "lp", { revive = H.NIL, session_revive_count = 1 } } }, pn2)
+    HH.wait_until_revive_waiting(fake, p2)
+    pn2:Update(assert(HH.latest_snapshot_any(fake, p2)))
+    local pv2 = pn2:view()
+    ok_t(pv2.visible and pv2.modes_by_id[MD.KEEP_REVIVE].pending and pv2.modes_by_id[MD.PARADISE_COIN].pending)
+    ok_t(not nd2.revive_mode_keep_revive_button.TouchEnabled and not nd2.revive_mode_paradise_coin_button.TouchEnabled)
+    ok_t(pv2.shop_by_id[UP.SIZE].enabled and nd2.revive_shop_SIZE_button.TouchEnabled)
+    eq(HINT, nd2.revive_feedback_text.Text)
+    run(p2, { { "p", MD.KEEP_REVIVE },
+      { "r", CH.REVIVE, 1, { request_id = "keep-cross-round", mode = MD.KEEP_REVIVE, ok = false, reason = RS.INVALID_STATE } },
+      { "a", SNAP_S } }, pn2)
+    local pv2_after = pn2:view()
+    ok_t(pv2_after.visible and pv2_after.modes_by_id[MD.KEEP_REVIVE].enabled
+      and not pv2_after.modes_by_id[MD.KEEP_REVIVE].pending and not pv2_after.modes_by_id[MD.PARADISE_COIN].pending)
+    ok_t(nd2.revive_mode_keep_revive_button.TouchEnabled)
+    eq("复活失败: 当前状态不可操作", nd2.revive_feedback_text.Text)
+    eq(1, #fake:outbound(CH.REVIVE))
+  end)
+
+  it("付费复活离开当次复活等待后的迟到付款仍入复核账本且不触发二次复活", function()
+    for _, mode in ipairs({ MD.KEEP_REVIVE, MD.PARADISE_COIN }) do
+      reset()
+      local p = join()
+      local w = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
+      local rid = "late-" .. mode
+      run(p, {
+        { "v", rid, mode },
+        { "a", w.remaining_ticks * STEP_S + SNAP_S },
+        { "lp", { revive = H.NIL, session_revive_count = 1 } },
+        { "w" },
+        { "a", SNAP_S },
+      })
+      local eid = HH.latest_snapshot_any(fake, p).local_player.entity_id
+      local lifetime = store.data[ACC].lifetime_revive_count
+      run(p, {
+        { "p", mode },
+        { "er", PCI, rid, RS.INVALID_STATE },
+        { "r", CH.REVIVE, 1, { request_id = rid, mode = mode, ok = false, reason = RS.INVALID_STATE } },
+        { "a", SNAP_S },
+      })
+      local lp = assert(HH.latest_snapshot_any(fake, p)).local_player
+      same({ 1, lifetime, eid, 1 }, {
+        lp.session_revive_count, store.data[ACC].lifetime_revive_count, lp.entity_id,
+        #fake:outbound(CH.REVIVE),
+      })
+      assert.is_not_nil(lp.revive)
+    end
   end)
 end)

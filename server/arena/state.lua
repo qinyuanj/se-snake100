@@ -364,9 +364,21 @@ function Revive.begin_waiting(state, snake)
   return true
 end
 
-function Revive.refresh_waiting(state, account_id)
+-- 同一次复活等待身份：等待中的阵亡实体与死亡拍在该次等待内保持不变。
+function Revive.is_same_waiting(session, entity_id, death_tick)
+  if not Revive.is_waiting(session) then return false end
+  local waiting = session.revive_waiting
+  return session.entity_id == entity_id and waiting.death_tick == death_tick
+end
+
+function Revive.refresh_waiting(state, account_id, waiting_entity_id, waiting_death_tick)
   local session = state.sessions[account_id]
   if not Revive.is_waiting(session) or state:find_snake_by_account(account_id) ~= nil then return nil end
+  if waiting_entity_id ~= nil
+    and not Revive.is_same_waiting(session, waiting_entity_id, waiting_death_tick)
+  then
+    return nil
+  end
   session.revive_waiting.total_ticks = compute_wait_ticks(state, account_id, session)
   return Revive.remaining_ticks(state, session)
 end
@@ -548,6 +560,8 @@ local function reset_snake_runtime(s)
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0
   s.pending_death_cause, s.pending_killer_id, s.pending_killer_kind, s.pending_killer_account_id = nil, 0, nil, nil
   s.ai_target_id, s.ai_target_slot, s.ai_target_is_placed, s.ai_next_decision_tick, s.ai_decision_phase = 0, 0, false, 0, 0
+  s.ai_self_turn_active, s.ai_self_turn_armed = false, true
+  s.ai_self_turn_target_rad, s.ai_self_turn_cooldown_ticks = 0, 0
 end
 
 local function new_snake_slot()

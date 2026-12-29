@@ -11,7 +11,8 @@ local T, BS, fields = UiKit.Tokens, ClientApp.Bootstrap, ArenaHelpers.assert_fie
 local C = {
   lbl = { r = 168, g = 184, b = 212, a = 255 }, surf = { r = 20, g = 30, b = 48, a = 255 },
   norm = { r = 240, g = 245, b = 255, a = 255 }, acc = { r = 255, g = 214, b = 86, a = 255 },
-  slot = { r = 34, g = 48, b = 72, a = 255 }, dis = { r = 216, g = 211, b = 200, a = 255 },
+  ring = { r = 34, g = 48, b = 72, a = 255 }, white = { r = 255, g = 255, b = 255, a = 255 },
+  dis = { r = 216, g = 211, b = 200, a = 255 },
   gold = { r = 58, g = 42, b = 0, a = 255 }, btn_gold = { r = 255, g = 200, b = 80, a = 255 },
 }
 local Z0, CARD, SCORE, MASK = { x = 0, y = 0 }, "hud_card_bg", "stat_score_value", "color_modal_mask"
@@ -23,7 +24,6 @@ local HUD_SPECS = {
   { CARD, { 100, 424 }, { 232, 160 },
     { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 632 }, { 348, 244 } },
   { "hud_status_bg", { 100, 228 }, { 232, 188 }, { Color = C.surf }, { 144, 352 }, { 348, 268 } },
-  { "hud_skill_bg", { 1108, 444 }, { 140, 124 }, { Color = C.surf }, { 1664, 672 }, { 208, 184 } },
   { "stat_score_caption", { 12, 124 }, { 68, 24 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
     { 16, 192 }, { 104, 36 }, { FontSize = 24 } },
   { SCORE, { 84, 124 }, { 136, 24 }, { FontSize = 19, TextColor = C.norm },
@@ -31,10 +31,12 @@ local HUD_SPECS = {
   { "stat_segments_value", nil, nil, { TextColor = C.norm } }, { "stat_speed_value", nil, nil, { TextColor = C.acc } },
   { "stat_size_value", nil, nil, { TextColor = C.acc } },
   { "stat_magnet_value", { 84, 12 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 12, 12 } },
-  { "skill_caption", { 12, 92 }, { 116, 20 }, { Text = "头顶技能", TextColor = C.acc }, { 16, 136 }, { 176, 32 } },
-  { "skill_slot_bg", { 44, 36 }, { 52, 52 }, { Image = T.ASSET.SKILL_SLOT, Color = C.slot }, { 68, 56 }, { 72, 72 } },
-  { "skill_icon", { 48, 40 }, { 44, 44 }, nil, { 72, 60 }, { 64, 64 } },
-  { "skill_name", { 12, 12 }, { 116, 20 }, { TextColor = C.norm }, { 16, 16 }, { 176, 32 } },
+  { "skill_cast_button", { 1168, 16 }, { 80, 80 },
+    { unit_type = "EUIImage", Image = T.ASSET.CIRCLE, Color = C.ring, TouchEnabled = false },
+    { 1764, 24 }, { 108, 108 }, { TouchEnabled = false } },
+  { "skill_cast_icon", { 16, 28 }, { 48, 48 }, { Color = C.white }, { 22, 40 }, { 64, 64 } },
+  { "skill_cast_caption", { 4, 4 }, { 72, 20 }, { TextColor = C.norm, FontSize = 16 },
+    { 8, 4 }, { 92, 32 }, { FontSize = 24 } },
   { "status_speed_boots_icon", { 12, 154 }, { 20, 20 }, { Image = "official://image/14050" }, { 16, 218 }, { 32, 32 } },
   { "status_speed_boots_name", { 36, 152 }, { 80, 24 }, { Text = "飞毛腿", TextColor = C.lbl },
     { 56, 216 }, { 120, 36 } },
@@ -186,7 +188,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
   it("create_hud 组装 5 行 HUD 并按引擎左下原点换算双分辨率坐标", function()
     local panel = mount_hud()
-    assert.is_true(BS.view() == nil and #ui.created == 35 and ui.created[1].Name == CARD)
+    assert.is_true(BS.view() == nil and #ui.created == 33 and ui.created[1].Name == CARD)
     for _, n in ipairs(ui.created) do assert.are.same(Z0, n.Anchor, n.Name) end
     assert_nodes(HUD_SPECS, 0)
     local before, ok = #ui.created, panel:Relayout(1920, 1080)
@@ -208,7 +210,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       if panel ~= nil then own(panel) end
       if persistent then
         assert.is_true(panel == nil and attempts > 0 and type(err) == "string"
-          and #ui.created == 35 and ui.removed == 35)
+          and #ui.created == 33 and ui.removed == 33)
         for _, n in ipairs(ui.created) do assert.is_nil(n.Parent) end
       else
         assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 232)
@@ -257,7 +259,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
     for _, case in ipairs({
       { BS.create_hud, CARD, { x = 144, y = 632 }, { hud_card_bg = { { x = 144, y = 633 } },
-        hud_status_bg = { { x = 144, y = 353 } }, hud_skill_bg = { { x = 1664, y = 673 } } } },
+        hud_status_bg = { { x = 144, y = 353 } } } },
       { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 213 } } } },
     }) do
       local prev, writes = {}, {}
@@ -286,7 +288,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     local extra = { held_skill = Protocol.SKILLS.INK_BOMB, buffs = { speed_boots_ticks = 30 } }
     local hud = mount_hud(10, extra)
     local names, obs = {
-      CARD, "stat_score_caption", SCORE, "hud_skill_bg", "skill_caption", "skill_slot_bg", "skill_name", "skill_icon",
+      CARD, "stat_score_caption", SCORE, "skill_cast_button", "skill_cast_icon", "skill_cast_caption",
       "hud_status_bg", "status_speed_boots_name", "status_speed_boots_time", "status_speed_boots_icon",
     }, {}
     for _, n in ipairs(names) do assert.is_true(N(n).Visible, n) end

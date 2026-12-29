@@ -15,7 +15,7 @@ local C = Tokens.COLOR
 local raw_id, eq, same, ok_t = GoodsCatalog.get_raw_id, assert.are.equal, assert.are.same, assert.is_true
 local SHOW_TIME_S = 10
 local UPGRADE_LIMITS = {
-  [UP.SNAKE_BODY] = 99, [UP.SIZE] = 30, [UP.SPEED] = 30, [UP.MAGNET] = 30, [UP.REVIVE_TIME_CARD] = 12,
+  [UP.SNAKE_BODY] = 99, [UP.SIZE] = 30, [UP.SPEED] = 30, [UP.MAGNET] = 30, [UP.REVIVE_TIME_CARD] = 99,
 }
 
 local function rgba(node) return { node.Color.r, node.Color.g, node.Color.b, node.Color.a } end

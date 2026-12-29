@@ -300,11 +300,17 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
       ev_re.OnClientEvent:Fire(assert(Protocol.encode_envelope(msg)))
     end
 
+    local function press_space()
+      state.user_input_service.InputBegan:Fire({
+        UserInputType = _G.Enums.UserInputType.Keyboard, KeyCode = _G.Enums.KeyCode.Space,
+      }, false)
+    end
+
     -- 1. 远离技能空手按键不缓冲（防误触）
     fire_snap(1, 10, { make_snake(1, 0, 0, { account_id = "acc-hero" }) },
       { make_pickup(500, PICKUPS.FIRE_RING, 20, 0) })
     step_frame(1 / 60)
-    state.user_input_service.ClickEggyJump:Fire()
+    press_space()
     fire_ev(2, 11, { {
       event_type = ET.PICKUP, entity_id = 1, pickup_id = 500,
       pickup_kind = PICKUPS.FIRE_RING, x_m = 0, y_m = 0, score_delta = 0,
@@ -318,7 +324,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     fire_snap(3, 12, { make_snake(1, 0, 0, { account_id = "acc-hero" }) },
       { make_pickup(501, PICKUPS.FIRE_RING, 2.0, 0) })
     step_frame(0.1)
-    state.user_input_service.ClickEggyJump:Fire()
+    press_space()
     local audio_before = #state.audio_calls
     fire_ev(4, 13, { {
       event_type = ET.PICKUP, entity_id = 1, pickup_id = 501,
@@ -356,7 +362,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     assert.is_false(revive_root.Visible, "短定格期不应立即弹出复活面板")
     assert.is_true(state.by_name.combat_banner_bg.Visible)
     -- 按键跳过短定格，下一帧立即打开复活面板并展示死因
-    state.user_input_service.ClickEggyJump:Fire()
+    press_space()
     step_frame(1 / 60)
     assert.is_true(revive_root.Visible, "跳过短定格后应立即展示复活面板")
     assert.are.equal(UiKit.RevivePanel.DEATH_CAUSE_TEXT[CAUSES.WALL], state.by_name.revive_death_cause.Text)
@@ -372,7 +378,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     local f = FakeUiFactory.new()
     local hud = UiKit.HudPanel.new(f)
     hud:Init()
-    assert.are.equal(35, f.create_count)
+    assert.are.equal(33, f.create_count)
     hud:Relayout(1920, 1080)
     hud:Update(make_live_snap(1, 10, { make_snake(1, 0, 0, { account_id = "acc-hero" }) }))
     local score_node = assert(f.nodes.stat_score_value)
@@ -383,7 +389,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     local settled_writes = score_node.set_color_calls
     hud:advance_pulse(0.05)
     assert.are.equal(settled_writes, score_node.set_color_calls)
-    assert.are.equal(35, f.create_count)
+    assert.are.equal(33, f.create_count)
     hud:dispose()
   end)
 end)

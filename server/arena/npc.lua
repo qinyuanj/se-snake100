@@ -2,16 +2,18 @@
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local SpatialGrid = require("server.arena.spatial_grid")
+local State = require("server.arena.state")
 local Pickups = require("server.arena.pickups")
 local Movement = require("server.arena.movement")
 local Skills = require("server.arena.skills")
 local Commands = require("server.arena.commands")
 
 local Config = Kernel.Config
+local Attributes, MovementStep = State.Attributes, Kernel.MovementStep
 local AI_CFG = Config.NPC.AI
 local SKILLS = Protocol.SKILLS
 local FOOD_CFG, STAT_CFG, SKILL_CFG = Config.FOOD, Config.STAT_PICKUPS, Config.SKILLS
-local floor, max, huge = math.floor, math.max, math.huge
+local floor, max, huge, cos, sin = math.floor, math.max, math.huge, math.cos, math.sin
 -- 0.25 s 在 30 Hz 下为 7.5 tick，用 8/7 tick 交替整数调度等价逼近，避免浮点累加。
 local DECISION_HALF_TICKS = assert(math.tointeger(AI_CFG.DECISION_INTERVAL_S * Config.TICK_RATE * 2))
 local DECISION_SHORT_TICKS = DECISION_HALF_TICKS // 2
@@ -23,8 +25,15 @@ local GEOMETRY_EPSILON_M = 1e-9
 local BOUNDARY_AVOID_M = AI_CFG.BOUNDARY_AVOID_DISTANCE_M
 local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
 local GRID_COLS, GRID_ROWS = SpatialGrid.GRID_COLS, SpatialGrid.GRID_ROWS
-local CELL_SIZE_M, SEGMENT_STRIDE = SpatialGrid.CELL_SIZE_M, SpatialGrid.SEGMENT_STRIDE
+local CELL_SIZE_M = SpatialGrid.CELL_SIZE_M
 local SCALPEL_LEN_M, SCALPEL_HALF_W_M = AI_CFG.SCALPEL_DETECT_LENGTH_M, AI_CFG.SCALPEL_DETECT_WIDTH_M / 2
+-- 自身蛇身接触右转的服务器专属决策参数：头颈忽略前 3 节自身蛇身；离线确定性仿真定标 240° 以内最小转弯圆急转零误触。
+local SELF_CONTACT_IGNORED_SEGMENTS = 3
+local SELF_CONTACT_FIRST_SEGMENT = SELF_CONTACT_IGNORED_SEGMENTS + 1
+local SELF_CONTACT_HITBOX_SCALE = Config.SNAKE.COLLISION_HITBOX_SCALE
+local SELF_TURN_ANGLE_RAD = math.rad(90)
+local SELF_TURN_COOLDOWN_TICKS = assert(math.tointeger(0.5 * Config.TICK_RATE))
+local SELF_TURN_ARRIVAL_EPSILON_RAD = 1e-9
 
 local IMMEDIATE_SKILLS = {
   [SKILLS.GOLDEN_BELL] = true, [SKILLS.VACUUM] = true, [SKILLS.SPEED_BOOTS] = true,
@@ -36,12 +45,12 @@ local SKILL_DETECTORS = {
   [SKILLS.INK_BOMB] = {
     mode = "sector", query_radius_m = AI_CFG.INK_BOMB_MAX_RANGE_M,
     min_r = AI_CFG.INK_BOMB_MIN_RANGE_M, max_r = AI_CFG.INK_BOMB_MAX_RANGE_M,
-    half_cos = math.cos(math.rad(AI_CFG.INK_BOMB_HALF_ANGLE_DEG)),
+    half_cos = cos(math.rad(AI_CFG.INK_BOMB_HALF_ANGLE_DEG)),
   },
   [SKILLS.MUD_SWAMP] = {
     mode = "sector", query_radius_m = AI_CFG.MUD_SWAMP_MAX_RANGE_M,
     min_r = AI_CFG.MUD_SWAMP_MIN_RANGE_M, max_r = AI_CFG.MUD_SWAMP_MAX_RANGE_M,
-    half_cos = math.cos(math.rad(AI_CFG.MUD_SWAMP_HALF_ANGLE_DEG)),
+    half_cos = cos(math.rad(AI_CFG.MUD_SWAMP_HALF_ANGLE_DEG)),
   },
   [SKILLS.FIRE_RING] = { mode = "radius", query_radius_m = AI_CFG.FIRE_RING_DETECT_RADIUS_M },
   [SKILLS.SCALPEL] = {
@@ -56,6 +65,38 @@ local function is_near_boundary(x_m, y_m)
   if x_m == nil or y_m == nil then return false end
   return x_m + HALF_WIDTH_M < BOUNDARY_AVOID_M or HALF_WIDTH_M - x_m < BOUNDARY_AVOID_M
     or y_m + HALF_HEIGHT_M < BOUNDARY_AVOID_M or HALF_HEIGHT_M - y_m < BOUNDARY_AVOID_M
+end
+
+-- 仅检测存活 NPC 蛇头与自身第 4 节及以后蛇身的几何接触，复用网格链表原地查询（零分配）。
+local function has_self_body_contact(state, snake, slot, tick, grid)
+  local segment_count = math.tointeger(snake.segment_count) or 0
+  if segment_count < SELF_CONTACT_FIRST_SEGMENT then return false end
+  local head_radius_m = Attributes.head_collision_radius_m(snake, tick)
+  local threshold_m = head_radius_m * 2 * SELF_CONTACT_HITBOX_SCALE
+  local threshold_sq = threshold_m * threshold_m
+  local hx, hy = snake.x_m, snake.y_m
+  local min_col, max_col, min_row, max_row = SpatialGrid.cell_range(hx, hy, threshold_m)
+  local segment_head, snakes = grid.segment_head, state.snakes
+  for row = min_row, max_row do
+    local row_offset = (row - 1) * GRID_COLS
+    for col = min_col, max_col do
+      local entry = segment_head[row_offset + col] or 0
+      while entry ~= 0 do
+        local owner_slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
+        local owner = snakes[owner_slot]
+        if owner_slot == slot and seg_idx >= SELF_CONTACT_FIRST_SEGMENT and seg_idx <= segment_count then
+          local seg_x, seg_y = owner.segment_x_m, owner.segment_y_m
+          local sx, sy = seg_x and seg_x[seg_idx] or nil, seg_y and seg_y[seg_idx] or nil
+          if sx ~= nil and sy ~= nil then
+            local dx, dy = sx - hx, sy - hy
+            if dx * dx + dy * dy <= threshold_sq then return true end
+          end
+        end
+        entry = next_entry
+      end
+    end
+  end
+  return false
 end
 
 -- 返回目标对 NPC 呈现的拾取物类型；非法目标返回 nil，敌方 DisguiseMine 呈现为 Food5。
@@ -81,7 +122,7 @@ local function matches_detector(detector, ox, oy, heading, tx, ty)
   if detector.mode == "radius" then
     return math.sqrt(dx * dx + dy * dy) <= detector.query_radius_m + GEOMETRY_EPSILON_M
   end
-  local cx, sy = math.cos(heading), math.sin(heading)
+  local cx, sy = cos(heading), sin(heading)
   local forward = dx * cx + dy * sy
   if detector.mode == "sector" then
     local dist = math.sqrt(dx * dx + dy * dy)
@@ -127,11 +168,8 @@ local function grid_should_cast(state, snake, skill, grid)
     for col = min_col, max_col do
       local entry = segment_head[row_offset + col] or 0
       while entry ~= 0 do
-        local slot = assert(math.tointeger((entry - 1) // SEGMENT_STRIDE + 1))
-        local seg_idx = assert(math.tointeger((entry - 1) % SEGMENT_STRIDE + 1))
+        local slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
         local enemy = snakes[slot]
-        local seg_next = enemy ~= nil and enemy.segment_grid_next or nil
-        local next_entry = seg_next ~= nil and (seg_next[seg_idx] or 0) or 0
         if enemy ~= nil and is_valid_enemy(enemy, self_id) and seg_idx <= (math.tointeger(enemy.segment_count) or 0) then
           local seg_x, seg_y = enemy.segment_x_m, enemy.segment_y_m
           local sx, sy = seg_x and seg_x[seg_idx] or nil, seg_y and seg_y[seg_idx] or nil
@@ -320,7 +358,7 @@ local function select_target(state, snake, grid)
   return best_target
 end
 
-local function step_snake(state, snake, events, tick, grid, placed_dirty)
+local function step_snake(state, snake, slot, events, tick, grid, placed_dirty)
   local held_skill = snake.held_skill
   if held_skill ~= nil and IMMEDIATE_SKILLS[held_skill] then
     if Skills.cast(state, snake, held_skill, events, tick + 1) and held_skill == SKILLS.DISGUISE_MINE then
@@ -338,23 +376,72 @@ local function step_snake(state, snake, events, tick, grid, placed_dirty)
       Skills.cast(state, snake, attack, events, tick + 1)
     end
   end
-  local target = resolve_target(state, snake)
-  local target_lost = target == nil and (snake.ai_target_id or 0) ~= 0
-  if decision_due or target_lost then
-    if placed_dirty then
-      SpatialGrid.rebuild_placed(grid, state)
-      placed_dirty = false
-    end
-    target = select_target(state, snake, grid)
+
+  local near_boundary = is_near_boundary(snake.x_m, snake.y_m)
+  local cooldown = snake.ai_self_turn_cooldown_ticks or 0
+  local cooldown_expired = false
+  if cooldown > 0 then
+    cooldown = cooldown - 1
+    snake.ai_self_turn_cooldown_ticks = cooldown
+    cooldown_expired = cooldown == 0
   end
-  if is_near_boundary(snake.x_m, snake.y_m) then
+  local active_turn = snake.ai_self_turn_active == true
+  if active_turn and near_boundary then
+    active_turn = false
+    snake.ai_self_turn_active = false
+  elseif active_turn then
+    local delta = MovementStep.normalize_angle(snake.ai_self_turn_target_rad - snake.heading_rad)
+    if math.abs(delta) <= SELF_TURN_ARRIVAL_EPSILON_RAD then
+      active_turn = false
+      snake.ai_self_turn_active = false
+    end
+  end
+  local armed = snake.ai_self_turn_armed ~= false
+  -- 回场与触边转向优先于右转，但仍需检测脱离接触以在满冷却时重装；其余热路径不额外查询。
+  local self_contact = false
+  if (not armed and cooldown == 0) or (armed and not near_boundary) then
+    self_contact = has_self_body_contact(state, snake, slot, tick, grid)
+  end
+  if not armed then
+    if not self_contact and cooldown == 0 then
+      snake.ai_self_turn_armed = true
+    end
+  elseif not near_boundary and self_contact and cooldown == 0 and not active_turn then
+    snake.ai_self_turn_armed = false
+    snake.ai_self_turn_cooldown_ticks = SELF_TURN_COOLDOWN_TICKS
+    cooldown, cooldown_expired = SELF_TURN_COOLDOWN_TICKS, false
+    snake.ai_self_turn_target_rad = MovementStep.normalize_angle(snake.heading_rad - SELF_TURN_ANGLE_RAD)
+    snake.ai_self_turn_active = true
+    active_turn = true
+    snake.ai_target_id, snake.ai_target_slot, snake.ai_target_is_placed = 0, 0, false
+  end
+  local target_frozen = active_turn or cooldown > 0
+
+  local target, target_lost = nil, false
+  if not target_frozen then
+    target = resolve_target(state, snake)
+    target_lost = target == nil and (snake.ai_target_id or 0) ~= 0
+    if decision_due or target_lost or cooldown_expired then
+      if placed_dirty then
+        SpatialGrid.rebuild_placed(grid, state)
+        placed_dirty = false
+      end
+      target = select_target(state, snake, grid)
+    end
+  end
+  if near_boundary then
     Movement.set_direction_input(snake, -snake.x_m, -snake.y_m)
+  elseif target_frozen then
+    if active_turn then
+      local target_rad = snake.ai_self_turn_target_rad
+      Movement.set_direction_input(snake, cos(target_rad), sin(target_rad))
+    end
   elseif target ~= nil then
     local dx, dy = target.x_m - snake.x_m, target.y_m - snake.y_m
     if dx ~= 0 or dy ~= 0 then Movement.set_direction_input(snake, dx, dy) end
   elseif decision_due or target_lost then
     local wander = state.npc_rng:range_float(-math.pi, math.pi)
-    Movement.set_direction_input(snake, math.cos(wander), math.sin(wander))
+    Movement.set_direction_input(snake, cos(wander), sin(wander))
   end
   return placed_dirty
 end
@@ -375,7 +462,7 @@ local function run_npcs(state, events, only_pending)
         SpatialGrid.rebuild_placed(grid, state)
         placed_dirty = false
       end
-      placed_dirty = step_snake(state, snake, events, tick, grid, placed_dirty)
+      placed_dirty = step_snake(state, snake, i, events, tick, grid, placed_dirty)
     end
   end
 end

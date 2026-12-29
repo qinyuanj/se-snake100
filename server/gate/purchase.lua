@@ -10,6 +10,7 @@ local PAID_REVIVES = {
     currency = Protocol.CURRENCIES.PARADISE_COINS, price = Config.REVIVE.PARADISE_COIN_REVIVE_PRICE,
   },
 }
+local PAID_REVIVE_SLOT = "paid_revive_group"
 local DEFAULT_SHOW_TIME_S, PAYMENT_GRACE_S, RECEIPT_RETRY_INITIAL_S, RECEIPT_RETRY_MAX_S = 10, 5, 1, 5
 local DEFAULT_MAX_ERRORS, DEFAULT_MAX_TRACKED = 100, Protocol.LIMITS.MAX_TRACKED_REQUESTS
 local PHASE = {
@@ -23,10 +24,10 @@ for _, reason in pairs(RR) do VALID_REASONS[reason] = true end
 
 ---@class SnakePurchaseArena
 ---@field validate_purchase fun(self: SnakePurchaseArena, account_id: string, product: string): table?
----@field apply_purchase fun(self: SnakePurchaseArena, account_id: string, product: string, request_id: string): table?
+---@field apply_purchase fun(self: SnakePurchaseArena, account_id: string, product: string, request_id: string, waiting_entity_id: integer?, waiting_death_tick: integer?): table?
 ---@field validate_revive fun(self: SnakePurchaseArena, account_id: string): integer?
 ---@field apply_paid_revive fun(self: SnakePurchaseArena, account_id: string, mode: string, request_id: string): table?
----@field sync_account_context fun(self: SnakePurchaseArena, id: string, ctx: SnakeAccountContext): boolean, string?
+---@field sync_account_context fun(self: SnakePurchaseArena, id: string, ctx: SnakeAccountContext, waiting_entity_id: integer?, waiting_death_tick: integer?): boolean, string?
 
 ---@class SnakeReceiptOutboxItem
 ---@field account_id string
@@ -48,7 +49,14 @@ for _, reason in pairs(RR) do VALID_REASONS[reason] = true end
 ---@field seen_prompted { ids: table<string, boolean>, order: string[] }
 ---@field sent_receipts { ids: table<string, boolean>, order: string[] }
 
-local function is_state_free(p) return VALID_PRODUCTS[p] and p ~= Protocol.UPGRADES.REVIVE_TIME_CARD end
+-- 五项永久强化为账号级持久化升级：到账时不要求仍处当次复活等待，但开窗阶段仍须满足等待态或升级约束。
+local function arrival_ignores_waiting(p) return VALID_PRODUCTS[p] == true end
+
+-- 待支付槽位：5 项永久强化各自独立；两张付费复活共享当次复活互斥组。
+local function slot_key_for(product)
+  if product ~= nil and PAID_REVIVES[product] ~= nil then return PAID_REVIVE_SLOT end
+  return product ~= nil and product or "invalid"
+end
 
 local function deep_copy(v)
   if type(v) ~= "table" then return v end
@@ -114,7 +122,7 @@ end
 ---@field _max_errors integer
 ---@field _max_tracked_receipts integer
 ---@field _time_s number
----@field _active table<string, table>
+---@field _active table<string, table<string, table>>
 ---@field _outbox table<string, SnakeReceiptOutboxItem>
 ---@field _accounts table<string, SnakeAccountPurchase>
 ---@field _errors table[]
@@ -206,8 +214,16 @@ function Purchase:_inactive()
   return self._disposed or (self._is_session_alive ~= nil and not self._is_session_alive())
 end
 
+function Purchase:_is_active(order)
+  local slots = self._active[order.account_id]
+  return slots ~= nil and slots[order.slot_key] == order
+end
+
 function Purchase:_release(order)
-  if self._active[order.account_id] == order then self._active[order.account_id] = nil end
+  local aid, slots = order.account_id, self._active[order.account_id]
+  if not slots or slots[order.slot_key] ~= order then return end
+  slots[order.slot_key] = nil
+  if next(slots) == nil then self._active[aid] = nil end
 end
 
 -- 8 源去重判定，防重复开窗与跨状态并发冲突。
@@ -222,14 +238,24 @@ function Purchase:_claim_request_slot(aid, rid, product)
   for _, hist in pairs(acct and acct.history or {}) do
     for _, cands in pairs(hist) do if has_request(cands, rid) then return "duplicate", nil end end
   end
-  local ex = self._active[aid]
-  if ex then return ex.request_id ~= rid and "conflict" or "duplicate", nil end
+  local slots = self._active[aid]
+  if slots then
+    for _, active in pairs(slots) do
+      if active.request_id == rid then return "duplicate", nil end
+    end
+    if slots[slot_key_for(product)] ~= nil then return "conflict", nil end
+  end
   acct = self:_account(aid)
   acct.session_token = acct.session_token or {}
   local order = {
-    account_id = aid, request_id = rid, product = product, phase = PHASE.VALIDATING, session_token = acct.session_token,
+    account_id = aid, request_id = rid, product = product, slot_key = slot_key_for(product),
+    phase = PHASE.VALIDATING, session_token = acct.session_token,
   }
-  self._active[aid] = order
+  if slots == nil then
+    slots = {}
+    self._active[aid] = slots
+  end
+  slots[order.slot_key] = order
   return "start", order
 end
 
@@ -299,8 +325,10 @@ function Purchase:_emit_receipt(fields, is_timeout)
   end
   local ex = self._outbox[key]
   if ex and not ex.is_timeout then return self:_send_outbox_item(key, ex) end
-  local slot = is_timeout and (fields.product or fields.mode) or nil
-  if slot and acct.timeout_slots[slot] then self:_remove_outbox_item(acct.timeout_slots[slot]) end
+  -- 超时回执退避按原商品或付费复活 mode 各自保留；互斥组只约束待支付槽位，不合并两种复活的补发记录。
+  local slot = nil
+  if is_timeout then slot = fields.mode or fields.product end
+  if slot ~= nil and acct.timeout_slots[slot] then self:_remove_outbox_item(acct.timeout_slots[slot]) end
   self:_remove_outbox_item(key)
   local item = {
     account_id = aid, request_id = rid, receipt = deep_copy(fields), is_timeout = is_timeout == true,
@@ -318,12 +346,14 @@ function Purchase:advance(delta_seconds)
   self._time_s = now
   if next(self._active) == nil and next(self._outbox) == nil then return end
   local expired, due = {}, {}
-  for _, o in pairs(self._active) do
-    if o.phase == PHASE.AWAITING_CHARGE and now >= o.deadline_s then
-      o.phase, expired[#expired + 1] = PHASE.EXPIRED, o
-      self:_release(o)
+  for _, slots in pairs(self._active) do
+    for _, o in pairs(slots) do
+      if o.phase == PHASE.AWAITING_CHARGE and now >= o.deadline_s then
+        o.phase, expired[#expired + 1] = PHASE.EXPIRED, o
+      end
     end
   end
+  for i = 1, #expired do self:_release(expired[i]) end
   for _, o in ipairs(expired) do
     local acct = self._accounts[o.account_id]
     if o.phase == PHASE.EXPIRED and acct and acct.session_token == o.session_token then
@@ -343,7 +373,7 @@ function Purchase:_validate_goods(product, expected_price, currency, validating)
     self:_record_error("get_goods_info", nil, nil, msg)
     return nil, reason, raw_err
   end
-  local function gone() return validating and self._active[validating.account_id] ~= validating end
+  local function gone() return validating ~= nil and not self:_is_active(validating) end
   local raw_id = self._commerce.get_goods_id(product)
   if gone() then return nil end
   if not valid_string(raw_id) then return bad("missing goods mapping: " .. tostring(product), RR.NOT_FOUND) end
@@ -386,6 +416,7 @@ function Purchase:_prepare_prompt(order, player)
   order.quote = deep_copy(quote)
   if self._persistence:get_status(aid) ~= Persistence.STATUS.LOADED then return false, "account_not_loaded" end
   if not quote or not quote.ok then return false, quote and quote.reason or RR.INVALID_STATE end
+  order.waiting_entity_id, order.waiting_death_tick = quote.entity_id, quote.revive_death_tick
   local raw_id, g_reason, g_err = self:_validate_goods(order.product, quote.cost, quote.currency, order)
   if raw_id == nil then return false, g_reason, g_err end
   local acct = self:_account(aid)
@@ -405,10 +436,14 @@ function Purchase:request_purchase(player, aid, msg)
   end
   if self._disposed then return false, "not_mounted" end
   assert(self._mounted, "Purchase 尚未挂载")
-  local rid, prod, prev = msg.request_id, msg.product or msg.mode, self._active[aid]
+  local rid, prod = msg.request_id, msg.product or msg.mode
+  local slot_key = slot_key_for(prod)
+  local active_slots = self._active[aid]
+  local prev = active_slots and active_slots[slot_key] or nil
   local claimed, action, order = pcall(self._claim_request_slot, self, aid, rid, prod)
   if not claimed then
-    local leaked = self._active[aid]
+    local slots = self._active[aid]
+    local leaked = slots and slots[slot_key] or nil
     if leaked and leaked ~= prev and leaked.request_id == rid then self:_release(leaked) end
     self:_record_error("precheck_purchase", aid, rid, action, leaked)
     return false, RR.INVALID_STATE
@@ -423,7 +458,7 @@ function Purchase:request_purchase(player, aid, msg)
   local token, called, prepared, reason, detail = order.session_token, pcall(self._prepare_prompt, self, order, player)
   local acct = self._accounts[aid]
   -- 同世代超时仍须处理开窗结果与迟到付款；仅离场或释放撤销开窗协程归属。
-  if not acct or acct.session_token ~= token or (not order.prompt_started and self._active[aid] ~= order) then
+  if not acct or acct.session_token ~= token or (not order.prompt_started and not self:_is_active(order)) then
     return false
   end
   if not called or not prepared then
@@ -452,10 +487,12 @@ function Purchase:_persist_and_commit(order)
   order.last_error = nil
   local aid, rid, prod = order.account_id, order.request_id, order.product
   local spec = Config.PERMANENT_UPGRADES[prod]
+  local request_waiting_entity = order.waiting_entity_id or order.quote.entity_id
+  local request_waiting_tick = order.waiting_death_tick or order.quote.revive_death_tick
   local function sync_ctx()
     local ctx = self._persistence:get_account_context(aid)
     if not ctx then return false, "account_context_unavailable" end
-    return self._arena:sync_account_context(aid, ctx)
+    return self._arena:sync_account_context(aid, ctx, request_waiting_entity, request_waiting_tick)
   end
   ---@type table?
   local outcome = nil
@@ -492,11 +529,12 @@ function Purchase:_persist_and_commit(order)
   if outcome.reason then return self:_fail_review(order, "persist_rejected", outcome.reason, outcome.detail) end
   local receipt = outcome.receipt
   if not receipt then return self:_fail_review(order, "persist", "missing_persist_receipt") end
-  local cq, free = self._arena:validate_purchase(aid, prod), is_state_free(prod)
+  local cq, ignores_waiting = self._arena:validate_purchase(aid, prod), arrival_ignores_waiting(prod)
   local in_core = cq and cq.level and receipt.level and cq.level >= receipt.level
-  if not in_core and (not free or (cq and cq.ok)) then
-    local valid_target = free or (cq and cq.ok and cq.entity_id == order.quote.entity_id)
-    local applied = valid_target and self._arena:apply_purchase(aid, prod, rid) or nil
+  if not in_core and (not ignores_waiting or (cq and cq.ok)) then
+    local valid_target = ignores_waiting or (cq and cq.ok and cq.entity_id == order.quote.entity_id)
+    local applied = valid_target
+      and self._arena:apply_purchase(aid, prod, rid, request_waiting_entity, request_waiting_tick) or nil
     if not applied or applied.ok ~= true then
       local reason = valid_target and (applied and applied.reason or "apply_failed") or RR.INVALID_STATE
       self:_fail_review(order, "apply_core", reason)
@@ -534,7 +572,7 @@ function Purchase:_complete(order)
   if self:_inactive() then return false, "not_mounted" end
   local quote = self:_quote(aid, prod)
   if goods_id ~= order.raw_goods_id or not quote
-    or (not is_state_free(prod) and (not quote.ok or quote.entity_id ~= order.quote.entity_id))
+    or (not arrival_ignores_waiting(prod) and (not quote.ok or quote.entity_id ~= order.quote.entity_id))
   then
     return self:_fail_review(order, "post_charge_invalid", g_reason or (quote and quote.reason) or RR.INVALID_STATE)
   end
@@ -632,11 +670,19 @@ function Purchase:cancel_pending(aid)
   local acct = self._accounts[aid]
   if acct then acct.session_token = nil end
   for key, item in pairs(self._outbox) do if item.account_id == aid then self:_remove_outbox_item(key) end end
-  local order = self._active[aid]
-  if not order or (order.phase ~= PHASE.AWAITING_CHARGE and order.phase ~= PHASE.VALIDATING) then return false end
-  order.phase = PHASE.EXPIRED
-  self:_release(order)
-  return true
+  local slots = self._active[aid]
+  if not slots then return false end
+  local pending = {}
+  for _, order in pairs(slots) do
+    if order.phase == PHASE.AWAITING_CHARGE or order.phase == PHASE.VALIDATING then
+      pending[#pending + 1] = order
+    end
+  end
+  for i = 1, #pending do
+    pending[i].phase = PHASE.EXPIRED
+    self:_release(pending[i])
+  end
+  return #pending > 0
 end
 
 function Purchase:dispose()

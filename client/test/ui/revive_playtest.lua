@@ -10,7 +10,7 @@ local Bootstrap = require("client.gate.api").Bootstrap
 local TF = require("client.test.ui.ui_playtest_framework")
 local PH = require("client.test.ui.playtest_helpers")
 
-local Config, COLOR = Kernel.Config, UiKit.Tokens.COLOR
+local Config, COLOR, GRID = Kernel.Config, UiKit.Tokens.COLOR, UiKit.Tokens.GRID
 local WAIT_TICKS = 120 -- 30Hz 下精确对应 4.0s
 local WAIT_TEXT = string.format("%.1fs", WAIT_TICKS / Config.TICK_RATE)
 local COIN_MODE, KEEP_MODE = Protocol.REVIVE_MODES.PARADISE_COIN, Protocol.REVIVE_MODES.KEEP_REVIVE
@@ -25,13 +25,16 @@ local SHOP_SPECS = {
   { key = "SIZE", effect = "体型间距 +10%", label = "购买", touch = true },
   { key = "SPEED", effect = "出生速度 +10%", label = "不可用", touch = false },
   { key = "MAGNET", effect = "吸收半径 +0.5m", label = "待确认", touch = false },
-  { key = "REVIVE_TIME_CARD", effect = "复活等待 -5s", label = "购买", touch = true },
+  { key = "REVIVE_TIME_CARD", effect = "复活等待 -5s", label = "已满级", touch = false },
 }
 local CD_EFFECT = "倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化"
 local SHOP_OK = { ["购买"] = true, ["已满级"] = true, ["待确认"] = true, ["不可用"] = true }
 local SAFE_CHILDREN = {
   "revive_countdown_card", "revive_shop_title", "revive_shop_card",
   "revive_mode_paradise_coin_card", "revive_mode_keep_revive_card", "revive_feedback_text",
+}
+local FULL_WIDTH_CHILDREN = {
+  "revive_countdown_card", "revive_shop_title", "revive_shop_card", "revive_feedback_text",
 }
 local REMOVED_NAMES = {
   "revive_mode_free_card", "revive_mode_free_button", "revive_penalty_card", "revive_penalty_text",
@@ -47,9 +50,10 @@ local function make_fixture(tick, rem, modes)
   local shop = {}
   for _, it in ipairs(SHOP_SPECS) do
     local s = Config.PERMANENT_UPGRADES[it.key]
+    local at_max = it.key == "SNAKE_BODY" or it.key == "REVIVE_TIME_CARD"
     shop[it.key] = {
-      level = it.key == "SNAKE_BODY" and s.MAX_LEVELS or 0, max_level = s.MAX_LEVELS,
-      price_gold_beans = s.PRICE_GOLD_BEANS, at_max_level = it.key == "SNAKE_BODY", unavailable = it.key == "SPEED",
+      level = at_max and s.MAX_LEVELS or 0, max_level = s.MAX_LEVELS,
+      price_gold_beans = s.PRICE_GOLD_BEANS, at_max_level = at_max, unavailable = it.key == "SPEED",
     }
   end
   return { tick = tick, local_player = {
@@ -58,7 +62,35 @@ local function make_fixture(tick, rem, modes)
   } }
 end
 
--- 底板铺满全屏；安全区约束落在内容区各直接子卡与底部反馈上。
+local function assert_revive_fonts(r, lk, tag, f)
+  local cases = {
+    { "revive_countdown_caption", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_countdown_value", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_shop_title", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_shop_SNAKE_BODY_name", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_shop_SNAKE_BODY_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_shop_SNAKE_BODY_level", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_paradise_coin_label", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_paradise_coin_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_countdown_effect", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_shop_SNAKE_BODY_status", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_mode_keep_revive_effect", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_feedback_text", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_shop_SNAKE_BODY_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_keep_revive_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_death_cause", UiKit.Tokens.FONT_SIZE.CAPTION },
+    { "revive_mode_paradise_coin_status", UiKit.Tokens.FONT_SIZE.CAPTION },
+  }
+  for _, case in ipairs(cases) do
+    local name, base = case[1], case[2]
+    local expected = UiKit.LayoutUtil.scaled_font(base, f.scale, UiKit.Layout.MIN_FONT_SIZE)
+    local n = node(lk, name)
+    r:assert(tag .. "_" .. name .. "_font", n ~= nil and n.FontSize == expected,
+      "expected=" .. tostring(expected) .. " actual=" .. tostring(n and n.FontSize))
+  end
+end
+
+-- 底板铺满全屏；安全区约束落在内容区各直接子卡与底部反馈上，复活内容左右边距对称并自 modal_top 顶对齐。
 local function assert_fullscreen_safe(r, lk, tag)
   local rs, bg = assert(TF.rootNode, "no rootNode").Size, node(lk, "revive_modal_bg")
   r:assertVisible(tag .. "_bg_visible", bg)
@@ -71,6 +103,41 @@ local function assert_fullscreen_safe(r, lk, tag)
     r:assertVisible(tag .. "_" .. name .. "_visible", n)
     if n ~= nil then PH.assert_modal_safe_area(r, n, tag .. "_" .. name) end
   end
+  local f = UiKit.Layout.new_frame()
+  r:assert(tag .. "_layout_computed", UiKit.Layout.compute_into(rs.x, rs.y, f) == true)
+  for _, name in ipairs(FULL_WIDTH_CHILDREN) do
+    local n = node(lk, name)
+    if n ~= nil then
+      local left, right = n.Position.x, rs.x - (n.Position.x + n.Size.x)
+      r:assert(tag .. "_" .. name .. "_symmetric_margin", math.abs(left - right) <= 1,
+        "left=" .. tostring(left) .. " right=" .. tostring(right))
+    end
+  end
+  local countdown = node(lk, "revive_countdown_card")
+  if countdown ~= nil then
+    local top = rs.y - (countdown.Position.y + countdown.Size.y)
+    r:assert(tag .. "_countdown_top_aligned", math.abs(top - f.modal_top) <= 1,
+      "top=" .. tostring(top) .. " modal_top=" .. tostring(f.modal_top))
+  end
+  local left_card = node(lk, "revive_mode_" .. MODE_DEFS[1].id .. "_card")
+  local right_card = node(lk, "revive_mode_" .. MODE_DEFS[2].id .. "_card")
+  if left_card ~= nil and right_card ~= nil and countdown ~= nil then
+    -- 对齐 ui_contract_guard：两张方式卡贴内容左右缘，卡片宽与间距受 4px 栅格约束，右侧仅保留栅格余量。
+    local content_left, content_right = countdown.Position.x, countdown.Position.x + countdown.Size.x
+    local left_gap = left_card.Position.x - content_left
+    local right_gap = content_right - (right_card.Position.x + right_card.Size.x)
+    local gap = right_card.Position.x - (left_card.Position.x + left_card.Size.x)
+    r:assert(tag .. "_mode_cards_left_aligned", math.abs(left_gap) <= 1,
+      "left_gap=" .. tostring(left_gap))
+    r:assert(tag .. "_mode_cards_right_grid_residue", right_gap >= -1 and right_gap < GRID,
+      "right_gap=" .. tostring(right_gap))
+    r:assert(tag .. "_mode_cards_grid_aligned",
+      left_card.Position.x % GRID == 0 and left_card.Size.x % GRID == 0
+        and right_card.Position.x % GRID == 0 and right_card.Size.x % GRID == 0 and gap % GRID == 0,
+      "left=" .. tostring(left_card.Position.x) .. " w=" .. tostring(left_card.Size.x)
+        .. " right=" .. tostring(right_card.Position.x) .. " gap=" .. tostring(gap))
+  end
+  assert_revive_fonts(r, lk, tag, f)
   local function assert_above(upper_name, lower_name)
     local upper, lower = node(lk, upper_name), node(lk, lower_name)
     r:assert(tag .. "_" .. upper_name .. "_above_" .. lower_name,
@@ -151,10 +218,44 @@ local function assert_shop(r, lk, it, is_m)
   if lv == nil or st == nil or btn == nil or lbl == nil then return end
   local touch = lbl.Text == "购买"
   if is_m then touch = it.touch end
-  local live_ok = type(lv.Text) == "string" and lv.Text:match("^%d+/%d+$") ~= nil
-    and (it.key ~= "SNAKE_BODY" or lv.Text:match("/99$") ~= nil) and SHOP_OK[lbl.Text] == true
-  r:assert(p .. "_state", st.Text == it.effect and ((is_m and lbl.Text == it.label) or (not is_m and live_ok)))
+  local max_99 = it.key == "SNAKE_BODY" or it.key == "REVIVE_TIME_CARD"
+  local lv_ok = type(lv.Text) == "string" and lv.Text:match("^%d+/%d+$") ~= nil
+    and (not max_99 or lv.Text:match("/99$") ~= nil)
+  r:assert(p .. "_level_text", lv_ok, tostring(lv.Text))
+  r:assert(p .. "_state", st.Text == it.effect and ((is_m and lbl.Text == it.label) or (not is_m and SHOP_OK[lbl.Text] == true)))
   assert_btn(r, p, btn, touch, touch and COLOR.BTN_BLUE or COLOR.BTN_DISABLED)
+end
+
+local function live_revive_waiting_ready(shared)
+  local view = Bootstrap.view()
+  local player = type(view) == "table" and view.local_player or nil
+  local rev = type(player) == "table" and player.revive or nil
+  local val = TF.findNode("revive_countdown_value")
+  local sec = val ~= nil and PH.parse_seconds(val.Text) or nil
+  if type(rev) ~= "table" or sec == nil or sec <= 0
+    or not PH.node_visible("revive_root") or not PH.node_visible("revive_shop_title") then
+    return false, "waiting revive not ready"
+  end
+  shared.cd1, shared.rem1 = sec, tonumber(rev.remaining_ticks)
+  return true
+end
+
+-- 轮询到仍处于复活等待且倒计时与快照剩余 tick 同时下降，确保 1s 最短等待也能真实采样到递减。
+local function live_revive_countdown_decreasing(shared)
+  local view = Bootstrap.view()
+  local player = type(view) == "table" and view.local_player or nil
+  local rev = type(player) == "table" and player.revive or nil
+  local val = TF.findNode("revive_countdown_value")
+  local sec = val ~= nil and PH.parse_seconds(val.Text) or nil
+  local rem = type(rev) == "table" and tonumber(rev.remaining_ticks) or nil
+  if type(rev) ~= "table" or not PH.node_visible("revive_root") or sec == nil or rem == nil
+    or type(shared.cd1) ~= "number" or type(shared.rem1) ~= "number"
+    or sec >= shared.cd1 or rem >= shared.rem1 then
+    return false, "first=" .. tostring(shared.cd1) .. " current=" .. tostring(sec)
+      .. " rem=" .. tostring(shared.rem1) .. "->" .. tostring(rem)
+  end
+  shared.cd2, shared.rem2 = sec, rem
+  return true
 end
 
 local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }, {
@@ -163,7 +264,10 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
   PH.click_step("open_quick_tab", "gm_tab_quick", 0.3),
   PH.click_step("click_kill", "gm_quick_kill", 0.2),
 
-  { name = "check_revive_panel_and_items", delay = 1.0, fn = function(r)
+  { kind = "wait", name = "wait_live_revive_waiting", pred = live_revive_waiting_ready,
+    timeout_s = 5, interval_s = 0.05 },
+
+  { name = "check_revive_panel_and_items", delay = 0, fn = function(r)
     PH.assert_visible_all(r, "live", nil, {
       "revive_root", "revive_modal_bg", "revive_shop_title", "revive_shop_card",
       "revive_countdown_caption", "revive_countdown_value", "revive_countdown_effect",
@@ -180,21 +284,25 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
     r:assert("live_snapshot_remaining_ticks_positive",
       type(rev) == "table" and type(rev.remaining_ticks) == "number" and rev.remaining_ticks > 0,
       "remaining_ticks=" .. tostring(rev and rev.remaining_ticks))
+    r:assert("live_snapshot_remaining_within_total",
+      type(rev) == "table" and type(rev.total_ticks) == "number" and rev.total_ticks > 0
+        and rev.remaining_ticks <= rev.total_ticks,
+      "remaining_ticks=" .. tostring(rev and rev.remaining_ticks)
+        .. " total_ticks=" .. tostring(rev and rev.total_ticks))
     local sec = val ~= nil and PH.parse_seconds(val.Text) or nil
     r:assertNotNil("live_countdown_seconds_parsed", sec)
-    r:assert("live_countdown_first_positive", sec ~= nil and sec > 0,
-      "first=" .. tostring(sec) .. " text=" .. tostring(val and val.Text))
-    r.shared.cd1 = sec
+    r:assert("live_countdown_first_positive", type(r.shared.cd1) == "number" and r.shared.cd1 > 0,
+      "first=" .. tostring(r.shared.cd1) .. " text=" .. tostring(val and val.Text))
   end },
 
-  { name = "check_live_revive_modes", delay = 0.3, fn = function(r)
+  { name = "check_live_revive_modes", delay = 0, fn = function(r)
     local view = Bootstrap.view()
     local player = type(view) == "table" and view.local_player or nil
     local modes = type(player) == "table" and type(player.revive) == "table"
       and player.revive.available_modes or nil
     r:assert("live_available_modes_present", type(modes) == "table")
     if type(modes) ~= "table" then return end
-    -- 本轮真实阵亡后未发起付费请求，待确认及其对另一按钮的互斥由手动实例覆盖。
+    -- 本轮真实阵亡后未发起付费请求，付费复活组待确认及双卡禁用由手动实例覆盖。
     for _, def in ipairs(MODE_DEFS) do
       local is_ready = false
       for _, mode in ipairs(modes) do
@@ -207,19 +315,24 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
     end
   end },
 
-  { name = "check_live_revive_shop", delay = 0.4, fn = function(r)
+  { name = "check_live_revive_shop", delay = 0, fn = function(r)
     r:assertVisible("revive_shop_title_visible", TF.findNode("revive_shop_title"))
     r:assertVisible("revive_shop_card_visible", TF.findNode("revive_shop_card"))
     for _, it in ipairs(SHOP_SPECS) do assert_shop(r, nil, it, false) end
   end },
 
-  { name = "check_live_countdown_decreased", delay = 1.2, fn = function(r)
-    local value = TF.findNodeOrFail(r, "revive_countdown_value", "revive_countdown_value")
-    local sec = value ~= nil and PH.parse_seconds(value.Text) or nil
-    r:assertNotNil("live_countdown_second_sample", sec)
+  { kind = "wait", name = "wait_live_countdown_decreased", pred = live_revive_countdown_decreasing,
+    timeout_s = 2, interval_s = 0.05 },
+
+  { name = "check_live_countdown_decreased", delay = 0, fn = function(r)
+    r:assertNotNil("live_countdown_second_sample", r.shared.cd2)
     r:assert("live_countdown_strictly_decreased",
-      r.shared.cd1 ~= nil and r.shared.cd1 > 0 and sec ~= nil and sec < r.shared.cd1,
-      "first=" .. tostring(r.shared.cd1) .. " second=" .. tostring(sec))
+      type(r.shared.cd1) == "number" and r.shared.cd1 > 0
+        and type(r.shared.cd2) == "number" and r.shared.cd2 < r.shared.cd1,
+      "first=" .. tostring(r.shared.cd1) .. " second=" .. tostring(r.shared.cd2))
+    r:assert("live_snapshot_remaining_strictly_decreased",
+      type(r.shared.rem1) == "number" and type(r.shared.rem2) == "number" and r.shared.rem2 < r.shared.rem1,
+      "rem1=" .. tostring(r.shared.rem1) .. " rem2=" .. tostring(r.shared.rem2))
   end },
 
   TF.scene("手动实例覆盖付费卡、商城组合态、按钮配色与全屏安全区"),
@@ -254,7 +367,9 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
     local request_id = "revive-playtest-keep"
     r:assert("manual_keep_started", manual_panel:begin_revive(KEEP_MODE, request_id), "保级复活请求被拒绝")
     assert_mode(r, manual_nodes, MODE_DEFS[2], "待确认", false)
-    assert_mode(r, manual_nodes, MODE_DEFS[1], "", false)
+    assert_mode(r, manual_nodes, MODE_DEFS[1], "待确认", false)
+    r:assertText("manual_pending_feedback", node(manual_nodes, "revive_feedback_text"),
+      "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品")
     r:assert("manual_keep_rejected", manual_panel:apply_revive_result({
       mode = KEEP_MODE, request_id = request_id, ok = false, reason = Protocol.REJECTION_REASONS.INSUFFICIENT_FUNDS,
     }), "保级复活失败回执未生效")
@@ -315,4 +430,4 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
   TF.screenshotStep("revive_waiting_shop_states"),
 })
 
-TF.runSteps(TF.createRunner("revive_panel"), steps)
+TF.runAsync(TF.createRunner("revive_panel"), steps, { default_delay = 0, safety_timeout_s = 60 })
