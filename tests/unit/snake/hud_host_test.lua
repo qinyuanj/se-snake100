@@ -20,9 +20,9 @@ local ATT2 = { stat_score_caption = 2, color_title = 2 }
 
 -- 双分辨率 HUD 节点矩阵：{ name, pos_720, size_720, props_720, pos_1080, size_1080, props_1080 }
 local HUD_SPECS = {
-  { CARD, { 32, 452 }, { 176, 132 },
-    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 48, 680 }, { 264, 196 } },
-  { "hud_status_bg", { 32, 288 }, { 176, 156 }, { Color = C.surf }, { 48, 456 }, { 264, 212 } },
+  { CARD, { 100, 452 }, { 176, 132 },
+    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 680 }, { 264, 196 } },
+  { "hud_status_bg", { 100, 288 }, { 176, 156 }, { Color = C.surf }, { 144, 456 }, { 264, 212 } },
   { "hud_skill_bg", { 1136, 464 }, { 112, 108 }, { Color = C.surf }, { 1704, 712 }, { 168, 152 } },
   { "stat_score_caption", { 8, 104 }, { 48, 20 }, { Text = "积分", FontSize = 12, TextColor = C.lbl },
     { 12, 156 }, { 72, 28 }, { FontSize = 16 } },
@@ -256,8 +256,8 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     end
 
     for _, case in ipairs({
-      { BS.create_hud, CARD, { x = 48, y = 680 }, { hud_card_bg = { { x = 48, y = 681 } },
-        hud_status_bg = { { x = 48, y = 457 } }, hud_skill_bg = { { x = 1704, y = 713 } } } },
+      { BS.create_hud, CARD, { x = 144, y = 680 }, { hud_card_bg = { { x = 144, y = 681 } },
+        hud_status_bg = { { x = 144, y = 457 } }, hud_skill_bg = { { x = 1704, y = 713 } } } },
       { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 237 } } } },
     }) do
       local prev, writes = {}, {}

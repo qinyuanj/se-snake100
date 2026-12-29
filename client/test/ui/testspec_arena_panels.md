@@ -94,6 +94,7 @@
 ## 3. 交互逻辑
 
 - **选色**：单击 `color_N_swatch` 或 `color_N_button` 即刻发送选色指令，无二次确认；服务端确认后面板隐藏，战斗 HUD 出现。
+- **HUD 布局**：统计卡与状态卡左对齐。购物车进入左栏时，两张卡一起避开原生购物车，GM 入口和抽屉跟随统计卡右缘。竖屏下统计卡已低于购物车时，左栏沿用屏幕边距。
 - **HUD**：数值与状态行随快照刷新；持有头顶技能且处于战斗 HUD 时，右上技能卡（`hud_skill_bg`）显示技能名与图标，右下蛋仔原生动作按钮（`CoreGuiType.JumpButton`）启用显示，支持触控点击 `ClickEggyJump` 或 PC 端按 `Space` 释放（同帧防重、纯边沿触发、不做本地乐观消费）；无技能时右上技能卡整卡隐藏且 `JumpButton` 禁用隐藏；进入选色、复活、榜单、GM 抽屉或销毁时 `JumpButton` 一律禁用。SE 实机（`editor-cli 0.23.4 / sdk 10.0.404`）已核验 `CoreGuiType.JumpButton = 2`、`KeyCode.Space = 32`、`UserInputService.ClickEggyJump` 信号存在、`JumpButton` 在选色/无技能/持技能/榜单/GM/释放/阵亡间的实时显隐切换，以及 `hud_playtest`（52 项）与 `core_live_playtest`（94 项含 10 技能经 `Bootstrap.input():cast_skill` 全闭环）零错误通过；因自动化后台会话无法向游戏视口注入真实物理键盘按键，PC 物理按 `Space` 是否同时连带触发 `ClickEggyJump` 尚待人工聚焦视口实测（客户端已启用单更新帧防重兜底）。
 - **榜单**：`btn_toggle_leaderboard` 点击切换榜单模态；榜单展开时收起 GM 抽屉并隐藏 GM 入口。4 个榜签互斥切换：同一时刻只显示一个人屠/复活子卡或一张平台展示卡；满 10 条数据时按模态安全高度计算可见行数（横屏目标画幅 10 行全显），所有行与子卡不得越出底板安全区。
 - **榜单满数据自测**：`leaderboard_playtest` 在真实 4 Tab 联动断言后关闭自动榜单，用公开 `Bootstrap.create_leaderboard_panel` 创建手动实例并注入两榜各 10 条合法榜单消息；脚本通过按节点稳定 `UnitId` 对 `GetRootNode():GetDescendants()` 做的创建前后差集收集本实例节点，避免与自动实例同名节点混淆，脚本结束后随下一轮试玩重启回收。

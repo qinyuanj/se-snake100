@@ -486,12 +486,18 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("布局计算覆盖七档视口，各热区零越界且互不重叠", function()
+  it("布局计算覆盖八档视口，各热区零越界且互不重叠", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
-      ["1920x1080"] = { 1, 204, { x = 48, y = 204, w = 264, h = 196 }, { x = 48, y = 896, w = 160, h = 160 } },
-      ["2402x1080"] = { 1, 204, { x = 108, y = 204, w = 264, h = 196 }, { x = 108, y = 884, w = 160, h = 160 } },
-      ["720x1280"] = { 0.55, 236, { x = 20, y = 236, w = 144, h = 112 }, { x = 20, y = 1148, w = 120, h = 120 } },
+      ["1920x1080"] = {
+        1, 204, { x = 144, y = 204, w = 264, h = 196 }, { x = 48, y = 896, w = 160, h = 160 }, 420,
+      },
+      ["2402x1080"] = {
+        1, 204, { x = 180, y = 204, w = 264, h = 196 }, { x = 108, y = 884, w = 160, h = 160 }, 456,
+      },
+      ["720x1280"] = {
+        0.55, 236, { x = 20, y = 236, w = 144, h = 112 }, { x = 20, y = 1148, w = 120, h = 120 }, 172,
+      },
     }
     local zones = {
       "hud_card", "hud_status", "hud_skill", "leaderboard_toggle",
@@ -504,6 +510,8 @@ describe("全态 UI 几何与 Token 守卫", function()
         H.assert_fields(frame, { scale = exp[1], modal_top = exp[2] })
         H.assert_fields(frame.hud_card, exp[3])
         H.assert_fields(frame.joystick, exp[4])
+        assert.are.equal(exp[5], frame.gm_drawer.x, "GM 抽屉锚定 HUD 右侧")
+        assert.are.equal(exp[5], frame.gm_toggle.x, "GM 入口锚定 HUD 右侧")
       end
       for _, key in ipairs(zones) do
         local r = frame[key]
