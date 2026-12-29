@@ -190,7 +190,7 @@ function RevivePanel:Init()
   local function mk_btn(name, parent, color, tc, init_t, opt_t, map_key, id, cb_key)
     local btn = PanelBase.create_button(self, name, {
       parent = parent, image = Tokens.ASSET.ROUND_RECT, color = color, disable_color = C.BTN_DISABLED,
-      text_color = tc, text = opt_t, font_size = F.HEADING, stretch = Tokens.STRETCH.BUTTON,
+      text_color = tc, text = opt_t, font_size = F.BUTTON, stretch = Tokens.STRETCH.BUTTON,
       z_order = Z.MODAL_CONTENT, disabled = true,
     }, init_t, "slot", true, vis)
     if btn.on_click ~= nil then
@@ -207,9 +207,9 @@ function RevivePanel:Init()
   m.mask, m.bg = PanelBase.modal_shell(self, "revive", m.root, "slot", vis)
   local bg = m.bg
   m.cd_card = card("revive_countdown_card", bg)
-  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.COUNTDOWN_CAPTION)
-  m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.TITLE, "left", nil, true)
-  m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.SUBTITLE, "left", COUNTDOWN_EFFECT_TEXT)
+  m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.HEADING, "left", ReviveConfig.COUNTDOWN_CAPTION)
+  m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.HEADING, "left", nil, true)
+  m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.CAPTION, "left", COUNTDOWN_EFFECT_TEXT)
   for i, row in ipairs(MODE_ROWS) do
     local id = row.id
     local p = "revive_mode_" .. id
@@ -219,13 +219,13 @@ function RevivePanel:Init()
       price_icon = price_icon(p .. "_price_icon", mcard, row.price_icon),
       button = mk_btn(p .. "_button", mcard, C.BTN_GOLD, C.BTN_GOLD_TEXT, row.label, nil,
         "modes_by_id", id, "on_revive"),
-      label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.TITLE, "center", row.label),
-      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.SUBTITLE, "left", row.price_text),
-      effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.SUBTITLE, "center", row.effect_text),
-      status = lbl(p .. "_status", mcard, C.TEXT_SUB, false, F.SUBTITLE, "center", nil, true),
+      label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.HEADING, "center", row.label),
+      price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.CAPTION, "left", row.price_text),
+      effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.CAPTION, "center", row.effect_text),
+      status = lbl(p .. "_status", mcard, C.TEXT_SUB, false, F.CAPTION, "center", nil, true),
     }
   end
-  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.TITLE, "left", ReviveConfig.SHOP_TITLE)
+  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.HEADING, "left", ReviveConfig.SHOP_TITLE)
   m.shop_card = card("revive_shop_card", bg)
   for i, row in ipairs(SHOP_ROWS) do
     local id = row.id
@@ -233,14 +233,14 @@ function RevivePanel:Init()
     m.shop_rows[i] = {
       button = mk_btn(p .. "_button", m.shop_card, C.BTN_BLUE, C.BTN_BLUE_TEXT, nil, STATUS_BUY,
         "shop_by_id", id, "on_purchase"),
-      name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.HEADING, "left", row.label),
+      name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.BODY, "left", row.label),
       price_icon = price_icon(p .. "_price_icon", m.shop_card, row.price_icon),
-      price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.HEADING, "left", nil, true),
-      level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.HEADING, "left", nil, true),
-      status = lbl(p .. "_status", m.shop_card, C.TEXT_SUB, false, F.HEADING, "left", row.effect_text),
+      price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.BODY, "left", nil, true),
+      level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.BODY, "left", nil, true),
+      status = lbl(p .. "_status", m.shop_card, C.TEXT_SUB, false, F.BODY, "left", row.effect_text),
     }
   end
-  m.fb_text = lbl("revive_feedback_text", bg, C.TEXT_DARK, false, F.HEADING, "center", nil, true)
+  m.fb_text = lbl("revive_feedback_text", bg, C.TEXT_DARK, false, F.BODY, "center", nil, true)
   self._initialized = true
   return self
 end

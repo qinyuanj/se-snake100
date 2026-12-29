@@ -523,7 +523,7 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
     end
     local donut = assert(find_near(4, 0, "official://mesh/58178"))
     assert.are.same({ r = 229, g = 119, b = 169 }, donut.rendered_color1)
-    assert.is_true(donut.Scale.x > 0.095 and donut.Scale.x < 0.11, "甜甜圈按 55° 投影包络 0.90m 档归一化")
+    assert.is_true(donut.Scale.x > 0.12 and donut.Scale.x < 0.14, "甜甜圈按 55° 投影包络 1.15m 档归一化")
 
     local food5 = assert(find_near(6, 0, "official://mesh/58149"))
     local placed, pickup_mine = assert(find_near(6, 7, "official://mesh/58149")),
@@ -572,14 +572,18 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
       end
       recv(view, make_snap(1, 10, { pickups = pickups }))
       local exp_w = fail_all and 1 or 0
+      local skill_units = {}
       for i, item in ipairs(SKILL_COLORS) do
-        local u = world.created[i]
+        local u = assert(find_u(world, function(cand)
+          return cand.mesh_id ~= CFG.PICKUP_HALO.mesh_id and math.abs(cand.Position.x - i * 10) < 0.5
+        end), item[1])
+        skill_units[i] = u
         local exp_mesh, exp_col = CFG.MODELS[item[1]], CFG.MESH_SPECS[u.mesh_id].tint1
         if fail_all then exp_mesh, exp_col = CFG.SHAPES.sphere.mesh, item[2] end
         fields(u, { mesh_id = exp_mesh, rendered_color1 = exp_col, model_color1_writes = exp_w }, item[1])
       end
       recv(view, make_snap(2, 13, { pickups = pickups }))
-      for i, item in ipairs(SKILL_COLORS) do assert.are.equal(exp_w, world.created[i].model_color1_writes, item[1]) end
+      for i, item in ipairs(SKILL_COLORS) do assert.are.equal(exp_w, skill_units[i].model_color1_writes, item[1]) end
       view:dispose()
     end
 

@@ -46,12 +46,27 @@ describe("client 拾取物校准、姿态矩阵合成与 60Hz 悬空自转", fun
     end
     assert.are.equal(17, count)
     assert.are.same(cal_map.Food5, cal_map.DisguiseMine, "DisguiseMine 必须与 Food5 保持完全同源校准参数")
-    assert.are.equal(0.90, cal_map.Food1.target_diameter_m)
-    assert.are.equal(0.90, cal_map.Food5.target_diameter_m)
-    assert.are.equal(1.00, cal_map.SpeedPickup.target_diameter_m)
-    assert.are.equal(1.10, cal_map.Vacuum.target_diameter_m)
+    assert.are.equal(1.15, cal_map.Food1.target_diameter_m)
+    assert.are.equal(1.15, cal_map.Food5.target_diameter_m)
+    assert.are.equal(1.35, cal_map.SpeedPickup.target_diameter_m)
+    assert.are.equal(1.55, cal_map.Vacuum.target_diameter_m)
     -- 球体在 55° 投影包络下严格保持 scale = target_d / diameter。
     assert.is_near(1.0 / 3.0, PickupPose.compute_proj55_scale(3, 3, 3, 1.0, 1.35), 1e-12)
+    -- 轻量地面辨识光环边界：属性球三色 + 技能金色；食物、伪装地雷、已部署炮台与头顶技能均返回 nil。
+    local sm, sd, sc, sh, st, sa = PickupPose.resolve_halo("Pickup", PK.SPEED_PICKUP)
+    assert.are.equal("official://mesh/59269", sm)
+    assert.is_near(1.35 * 1.18, sd, 1e-9)
+    assert.are.same(Config.PICKUP_HALO.colors.SpeedPickup, sc)
+    assert.is_true(sh > 0 and st > 0 and sa > 0 and sa < 1)
+    local km, kd, kc = PickupPose.resolve_halo("Pickup", PK.VACUUM)
+    assert.are.equal("official://mesh/59269", km)
+    assert.is_near(1.55 * 1.18, kd, 1e-9)
+    assert.are.same(Config.PICKUP_HALO.colors.skill, kc)
+    assert.is_nil(PickupPose.resolve_halo("Pickup", PK.FOOD1))
+    assert.is_nil(PickupPose.resolve_halo("Pickup", PK.FOOD5))
+    assert.is_nil(PickupPose.resolve_halo("DisguiseMine", "Food5"))
+    assert.is_nil(PickupPose.resolve_halo("AutoTurret", "AutoTurret"))
+    assert.is_nil(PickupPose.resolve_halo("HeldSkill", "Vacuum"))
   end)
 
   it("姿态矩阵合成与独立 Ry*Rx*Rz*T(-pivot) 逐分量一致，且枢轴随 scale 联动绕几何中心零甩圈", function()
@@ -182,6 +197,8 @@ describe("client 拾取物校准、姿态矩阵合成与 60Hz 悬空自转", fun
         held_skill = PSK.AUTO_TURRET,
       })
       local food5 = { entity_id = 101, pickup_kind = PK.FOOD5, x_m = 6, y_m = 0, pool = Protocol.PICKUP_POOLS.NATURAL }
+      local speed = { entity_id = 102, pickup_kind = PK.SPEED_PICKUP, x_m = -12, y_m = 0, pool = Protocol.PICKUP_POOLS.NATURAL }
+      local vacuum = { entity_id = 103, pickup_kind = PK.VACUUM, x_m = 14, y_m = 0, pool = Protocol.PICKUP_POOLS.NATURAL }
       local mine = {
         entity_id = 101, kind = PLK.DISGUISE_MINE, owner_id = 7, color_index = 3,
         x_m = 10, y_m = 0, radius_m = 1, remaining_ticks = 900, activation_ticks = 0, disguise_as = "Food5",
@@ -191,7 +208,7 @@ describe("client 拾取物校准、姿态矩阵合成与 60Hz 悬空自转", fun
         x_m = -6, y_m = 0, radius_m = 10, remaining_ticks = 900, activation_ticks = 0, cooldown_ticks = 0,
       }
       local snap = ArenaHelpers.make_snapshot({
-        seq = 1, tick = 30, snakes = { snake }, pickups = { food5 }, placed = { mine, turret },
+        seq = 1, tick = 30, snakes = { snake }, pickups = { food5, speed, vacuum }, placed = { mine, turret },
       })
       fake:remote(CH.SNAPSHOT):FireAllClients(assert(Protocol.encode(snap)))
 
@@ -206,6 +223,17 @@ describe("client 拾取物校准、姿态矩阵合成与 60Hz 悬空自转", fun
       local u_mine = assert(find_at(10, "official://mesh/58149"))
       local u_turret = assert(find_at(-6, "official://mesh/57287"))
       local u_held = assert(find_at(0, "official://mesh/57287"))
+      -- 属性球与技能道具拥有贴地辨识光环；Food5、DisguiseMine、已部署 AutoTurret 与头顶 HeldSkill 均无光环。
+      local u_speed_halo = assert(find_at(-12, "official://mesh/59269"))
+      local u_skill_halo = assert(find_at(14, "official://mesh/59269"))
+      assert.is_near(Config.PICKUP_HALO.height_m, u_speed_halo.Position.y, 1e-6)
+      assert.is_near(Config.PICKUP_HALO.height_m, u_skill_halo.Position.y, 1e-6)
+      assert.are.equal(0, u_speed_halo.secondary_slot_writes)
+      assert.are.equal(0, u_skill_halo.secondary_slot_writes)
+      assert.is_nil(find_at(6, "official://mesh/59269"))
+      assert.is_nil(find_at(10, "official://mesh/59269"))
+      assert.is_nil(find_at(-6, "official://mesh/59269"))
+      assert.is_nil(find_at(0, "official://mesh/59269"))
 
       local turret_pos0 = { u_turret.Position.x, u_turret.Position.y, u_turret.Position.z }
       local turret_sc0 = { u_turret.Scale.x, u_turret.Scale.y, u_turret.Scale.z }

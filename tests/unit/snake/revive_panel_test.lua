@@ -586,8 +586,8 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.has_error(function() UiKit.RevivePanel.new(FakeUiFactory.new()):Relayout(1920, 1080) end)
     local measured, frame = {}, UiKit.Layout.new_frame()
     for _, sp in ipairs({
-      { 1920, 1080, 1, 32, 28, 28, 24 }, { 720, 1280, 0.55, 18, 15, 15, 13 },
-      { 2402, 1080, 1, 32, 28, 28, 24 }, { 1920, 1440 },
+      { 1920, 1080, 1, 36, 28, 28, 24 }, { 720, 1280, 0.55, 20, 16, 16, 16 },
+      { 2402, 1080, 1, 36, 28, 28, 24 }, { 1920, 1440 },
     }) do
       local sw, sh = sp[1], sp[2]
       local f, p, g = open_panel()
@@ -623,14 +623,16 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
         assert.is_true(g("countdown_caption").FontSize == tf and g("shop_title").FontSize == tf
           and g("countdown_effect").FontSize == cf and g("mode_paradise_coin_effect").FontSize == cf
           and g("mode_keep_revive_effect").FontSize == cf and g("shop_SNAKE_BODY_name").FontSize == bf
-          and g("shop_SNAKE_BODY_button")._label.FontSize == btf and tf >= 12 and bf >= 12 and btf >= 12 and cf >= 12)
+          and g("shop_SNAKE_BODY_button")._label.FontSize == btf
+          and tf >= UiKit.Layout.MIN_FONT_SIZE and bf >= UiKit.Layout.MIN_FONT_SIZE
+          and btf >= UiKit.Layout.MIN_FONT_SIZE and cf >= UiKit.Layout.MIN_FONT_SIZE)
         for _, nd in ipairs(f.order) do
           if nd.kind == "EUITextLabel" or nd.name:match("_price_icon$") then
             local r = chk_rect(nd, sh, bg_r, texts)
             assert.is_true(r.x >= 0 and r.y >= 0 and r.x + r.w <= sw and r.y + r.h <= sh
               and not nd.TouchEnabled, nd.name)
             if nd.kind == "EUITextLabel" then
-              assert.is_true(nd.FontSize >= 12, nd.name)
+              assert.is_true(nd.FontSize >= UiKit.Layout.MIN_FONT_SIZE, nd.name)
             else
               assert.are.equal(r.w, r.h, nd.name)
             end

@@ -243,9 +243,9 @@ local function layout_nodes(self, sw, sh)
   place(self, n.toggle, tr.x, tr.y, tr.w, tr.h, font(Tokens.FONT_SIZE.BUTTON, scale), sh)
   place(self, n.drawer, dr.x, dr.y, dr.w, dr.h, nil, sh)
   place(self, n.drawer_bg, 0, 0, dr.w, dr.h)
-  local pad, gap, h32, sth = s4(12, scale, 4), s4(8, scale, 4), s4(32, scale, 16), s4(24, scale, 12)
-  local iw, col_w = max1(dr.w - pad * 2), s4(88, scale, 24)
   local cf, sf = font(Tokens.FONT_SIZE.CAPTION, scale), font(Tokens.FONT_SIZE.SUBTITLE, scale)
+  local pad, gap, h32, sth = s4(12, scale, 4), s4(8, scale, 4), s4(40, scale, cf + 8), s4(32, scale, cf + 4)
+  local iw, col_w = max1(dr.w - pad * 2), s4(96, scale, 48)
   place(self, n.title, pad, pad, max1(iw - col_w - gap), h32, sf)
   place(self, n.collapse, dr.w - pad - col_w, pad, col_w, h32, cf)
   place(self, n.status, pad, pad + h32 + gap, iw, sth, cf)
@@ -257,8 +257,8 @@ local function layout_nodes(self, sw, sh)
     place(self, views[i].page, pad, body_y, iw, page_h)
   end
 
-  local step, lw, vw = h32 + gap, s4(44, scale, 1), s4(40, scale, 1)
-  local bw = math.min(round4(56 * scale), max1(math.floor((iw - lw - vw - gap * 3) / 2)))
+  local step, lw, vw = h32 + gap, s4(64, scale, 36), s4(56, scale, 32)
+  local bw = math.min(round4(68 * scale), max1(math.floor((iw - lw - vw - gap * 3) / 2)))
   for i = 1, #n.attr_rows do
     local row, ry, mx = n.attr_rows[i], (i - 1) * step, lw + vw + gap * 2
     place(self, row.label, 0, ry, lw, h32, cf)

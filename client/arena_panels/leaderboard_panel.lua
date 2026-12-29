@@ -231,19 +231,19 @@ local function compute_metrics(frame, m)
   m.inset_x, m.inset_top = math.max(pad, st.left), math.max(pad, st.top)
   m.tf, m.sf = font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
   m.btf, m.ptf = font(Tokens.FONT_SIZE.SUBTITLE, scale), font(Tokens.FONT_SIZE.BODY, scale)
-  m.th, m.h24, m.g12 = s4(40, scale, m.tf + 4), s4(24, scale, m.sf + 4), s4(12, scale, 8)
-  m.bth, m.bgap = s4(32, scale, m.btf + 4), s4(16, scale, 8)
-  m.pth, m.pcgap, m.pch = s4(24, scale, m.ptf + 4), s4(6, scale, 4), s4(44, scale, m.sf + 8)
+  m.th, m.h24, m.g12 = s4(48, scale, m.tf + 2), s4(32, scale, m.sf + 2), s4(12, scale, 4)
+  m.bth, m.bgap = s4(40, scale, m.btf + 2), s4(16, scale, 8)
+  m.pth, m.pcgap, m.pch = s4(36, scale, m.ptf + 2), s4(6, scale, 4), s4(52, scale, m.sf + 4)
   local pcards_h = portrait and (m.pch * 2 + m.g12) or m.pch
   -- 按模态可用安全高度反算可见行数与行高，保证满数据时面板与平台卡都不越出安全区。
   local non_bh = m.inset_top + math.max(pad, st.bottom) + m.th + m.h24 + m.g12 * 2 + m.pth + m.pcgap + pcards_h
   local avail_h = math.max(0.0, frame.modal_avail_height - non_bh)
   local max_bh = portrait and math.floor((avail_h - m.bgap) * 0.5) or avail_h
-  local rgap, chrome, min_rh = s4(2, scale, 2), m.g12 * 2 + m.bth + m.h24, m.sf + 2
+  local rgap, chrome, min_rh = s4(2, scale, 2), m.g12 * 2 + m.bth + m.h24, m.sf
   local block_h = max_bh - chrome
   local fitting = math.max(1, math.min(MAX_VISIBLE_ENTRIES, math.floor((block_h + rgap) / (min_rh + rgap))))
   m.rgap, m.chrome, m.non_bh = rgap, chrome, non_bh
-  m.rh = math.min(s4(26, scale, m.sf + 4), math.max(min_rh, math.floor((block_h - (fitting - 1) * rgap) / fitting)))
+  m.rh = math.min(s4(32, scale, m.sf + 4), math.max(min_rh, math.floor((block_h - (fitting - 1) * rgap) / fitting)))
   return fitting
 end
 
@@ -263,7 +263,7 @@ local function layout_nodes(self, sw, sh, fitting_rows)
   compute_metrics(frame, m)
   local modal = Layout.modal_frame(frame, portrait and 680 or 1360, 700, self._modal_rect)
   local panel_w, iw = max1(modal.w), max1(max1(modal.w) - m.inset_x * 2)
-  local rw, vw, cgap = s4(52, scale, 36), s4(88, scale, 56), s4(8, scale, 4)
+  local rw, vw, cgap = s4(68, scale, 40), s4(104, scale, 64), s4(8, scale, 4)
   local bh = m.chrome + fitting_rows * m.rh + (fitting_rows - 1) * m.rgap
   local bsh = portrait and (bh * 2 + m.bgap) or bh
   local panel_h, panel_y = m.non_bh + bsh, frame.modal_top

@@ -793,7 +793,7 @@ describe("真实引擎宿主接入与入口启动", function()
     assert.is_not_nil(Boot.create_hud())
     local first, frame = engine.nodes[1], UiLayout.new_frame()
     ok_t(UiLayout.compute_into(1280, 720, frame))
-    assert_fields(frame.hud_card, { x = 100, y = 136, w = 176, h = 132 })
+    assert_fields(frame.hud_card, { x = 100, y = 136, w = 232, h = 160 })
     assert_fields(first, { unit_type = "EUIImage", Anchor = { x = 0, y = 0 } })
     rect(first, frame.hud_card, 720, "HUD 底板")
     assert.is_not_nil(Boot.create_color_panel())
@@ -824,7 +824,7 @@ describe("真实引擎宿主接入与入口启动", function()
       "leaderboard_kills_title", "leaderboard_modal_bg", "leaderboard_revives_title", "leaderboard_modal_bg",
     }
     for _, vp in ipairs({
-      { 1280, 720, false, 12 }, { 1920, 1080, false, 16 }, { 720, 1280, true, 12 }, { 960, 540, false, 12 },
+      { 1280, 720, false, 16 }, { 1920, 1080, false, 24 }, { 720, 1280, true, 16 }, { 960, 540, false, 16 },
     }) do
       local sw, sh, portrait, font = vp[1], vp[2], vp[3], vp[4]
       engine.resolution.x, engine.resolution.y = sw, sh
@@ -834,7 +834,7 @@ describe("真实引擎宿主接入与入口启动", function()
       ok_t(vf.scale >= UiLayout.MIN_SCALE and vf.scale <= UiLayout.MAX_SCALE and vf.is_portrait == portrait)
       for i = 1, #rects, 2 do rect(engine:find(rects[i]), vf[rects[i + 1]], sh, rects[i]) end
       local cap = req("stat_score_caption")
-      ok_t(cap.FontSize == font and req("revive_countdown_caption").FontSize >= 12)
+      ok_t(cap.FontSize == font and req("revive_countdown_caption").FontSize >= UiKit.Layout.MIN_FONT_SIZE)
       ok_t(math.abs(rect(cap).x - (vf.hud_card.x + vf.hud_pad)) <= 0.51)
       for i = 1, #inside, 2 do
         local a, b = rect(req(inside[i])), rect(req(inside[i + 1]))

@@ -20,26 +20,26 @@ local ATT2 = { stat_score_caption = 2, color_title = 2 }
 
 -- 双分辨率 HUD 节点矩阵：{ name, pos_720, size_720, props_720, pos_1080, size_1080, props_1080 }
 local HUD_SPECS = {
-  { CARD, { 100, 452 }, { 176, 132 },
-    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 680 }, { 264, 196 } },
-  { "hud_status_bg", { 100, 288 }, { 176, 156 }, { Color = C.surf }, { 144, 456 }, { 264, 212 } },
-  { "hud_skill_bg", { 1136, 464 }, { 112, 108 }, { Color = C.surf }, { 1704, 712 }, { 168, 152 } },
-  { "stat_score_caption", { 8, 104 }, { 48, 20 }, { Text = "积分", FontSize = 12, TextColor = C.lbl },
-    { 12, 156 }, { 72, 28 }, { FontSize = 16 } },
-  { SCORE, { 60, 104 }, { 108, 20 }, { FontSize = 13, TextColor = C.norm },
-    { 92, 156 }, { 160, 28 }, { FontSize = 20 } },
+  { CARD, { 100, 424 }, { 232, 160 },
+    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 632 }, { 348, 244 } },
+  { "hud_status_bg", { 100, 228 }, { 232, 188 }, { Color = C.surf }, { 144, 352 }, { 348, 268 } },
+  { "hud_skill_bg", { 1108, 444 }, { 140, 124 }, { Color = C.surf }, { 1664, 672 }, { 208, 184 } },
+  { "stat_score_caption", { 12, 124 }, { 68, 24 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
+    { 16, 192 }, { 104, 36 }, { FontSize = 24 } },
+  { SCORE, { 84, 124 }, { 136, 24 }, { FontSize = 19, TextColor = C.norm },
+    { 128, 192 }, { 204, 36 }, { FontSize = 28 } },
   { "stat_segments_value", nil, nil, { TextColor = C.norm } }, { "stat_speed_value", nil, nil, { TextColor = C.acc } },
   { "stat_size_value", nil, nil, { TextColor = C.acc } },
-  { "stat_magnet_value", { 60, 8 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 8, 8 } },
-  { "skill_caption", { 8, 84 }, { 96, 16 }, { Text = "头顶技能", TextColor = C.acc }, { 12, 116 }, { 144, 24 } },
-  { "skill_slot_bg", { 34, 36 }, { 44, 44 }, { Image = T.ASSET.SKILL_SLOT, Color = C.slot }, { 52, 44 }, { 64, 64 } },
-  { "skill_icon", { 38, 40 }, { 36, 36 }, nil, { 56, 48 }, { 56, 56 } },
-  { "skill_name", { 8, 16 }, { 96, 16 }, { TextColor = C.norm }, { 12, 12 }, { 144, 24 } },
-  { "status_speed_boots_icon", { 8, 130 }, { 16, 16 }, { Image = "official://image/14050" }, { 12, 174 }, { 24, 24 } },
-  { "status_speed_boots_name", { 28, 128 }, { 60, 20 }, { Text = "飞毛腿", TextColor = C.lbl },
-    { 44, 172 }, { 88, 28 } },
-  { "status_speed_boots_time", { 92, 128 }, { 76, 20 }, { TextColor = C.norm }, { 140, 172 }, { 112, 28 } },
-  { "status_protection_time", { 92, 8 }, { 76, 20 }, nil, { 140, 12 } },
+  { "stat_magnet_value", { 84, 12 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 12, 12 } },
+  { "skill_caption", { 12, 92 }, { 116, 20 }, { Text = "头顶技能", TextColor = C.acc }, { 16, 136 }, { 176, 32 } },
+  { "skill_slot_bg", { 44, 36 }, { 52, 52 }, { Image = T.ASSET.SKILL_SLOT, Color = C.slot }, { 68, 56 }, { 72, 72 } },
+  { "skill_icon", { 48, 40 }, { 44, 44 }, nil, { 72, 60 }, { 64, 64 } },
+  { "skill_name", { 12, 12 }, { 116, 20 }, { TextColor = C.norm }, { 16, 16 }, { 176, 32 } },
+  { "status_speed_boots_icon", { 12, 154 }, { 20, 20 }, { Image = "official://image/14050" }, { 16, 218 }, { 32, 32 } },
+  { "status_speed_boots_name", { 36, 152 }, { 80, 24 }, { Text = "飞毛腿", TextColor = C.lbl },
+    { 56, 216 }, { 120, 36 } },
+  { "status_speed_boots_time", { 120, 152 }, { 100, 24 }, { TextColor = C.norm }, { 184, 216 }, { 148, 36 } },
+  { "status_protection_time", { 120, 12 }, { 100, 24 }, nil, { 184, 16 } },
 }
 
 local function src(score, extra)
@@ -153,7 +153,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       { "btn_action", nil, nil, { unit_type = "EUIImage", Anchor = Z0, Image = T.ASSET.ROUND_RECT,
         Color = C.dis, TouchEnabled = false } },
       { "btn_action_text", nil, nil, { unit_type = "EUITextLabel", Parent = bn, TextColor = C.gold,
-        Text = "确认操作", FontSize = 20 } },
+        Text = "确认操作", FontSize = 28 } },
       { "btn_enabled", nil, nil, { TouchEnabled = true, Image = T.ASSET.ROUND_RECT } },
     })
     btn:set_disabled(false)
@@ -211,7 +211,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
           and #ui.created == 35 and ui.removed == 35)
         for _, n in ipairs(ui.created) do assert.is_nil(n.Parent) end
       else
-        assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 176)
+        assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 232)
       end
     end
 
@@ -256,9 +256,9 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     end
 
     for _, case in ipairs({
-      { BS.create_hud, CARD, { x = 144, y = 680 }, { hud_card_bg = { { x = 144, y = 681 } },
-        hud_status_bg = { { x = 144, y = 457 } }, hud_skill_bg = { { x = 1704, y = 713 } } } },
-      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 237 } } } },
+      { BS.create_hud, CARD, { x = 144, y = 632 }, { hud_card_bg = { { x = 144, y = 633 } },
+        hud_status_bg = { { x = 144, y = 353 } }, hud_skill_bg = { { x = 1664, y = 673 } } } },
+      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 213 } } } },
     }) do
       local prev, writes = {}, {}
       mount(1920, 1080)
@@ -322,24 +322,24 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
     for _, c in ipairs({ { false, 1 }, { true, 2 } }) do
       local rhud, robs = mount_hud(1), nil
-      assert.are.equal(176, N(CARD).Size.x)
+      assert.are.equal(232, N(CARD).Size.x)
       local st = on_score2(function(n)
         if c[1] and n == 1 then error("宿主暂时拒绝积分") end
         robs = { rhud:Relayout(1920, 1080), N(CARD).Size.x }
       end)
       rhud:Update(src(2))
       if c[1] and st.n == 1 then rhud:Update(src(2)) end
-      assert.is_true(st.n == c[2] and N(CARD).Size.x == 264 and N(SCORE).Text == "2" and robs[1] and robs[2] == 264)
+      assert.is_true(st.n == c[2] and N(CARD).Size.x == 348 and N(SCORE).Text == "2" and robs[1] and robs[2] == 348)
     end
 
     local shud, sobs = mount_hud(), nil
     on_write(CARD, "Size", function(_, val)
-      if val.x == 264 then sobs = { shud:Relayout(720, 1280), N(CARD).Size.x } end
+      if val.x == 348 then sobs = { shud:Relayout(720, 1280), N(CARD).Size.x } end
     end)
     local ok1 = shud:Relayout(1920, 1080)
-    assert.is_true(ok1 and sobs[1] and sobs[2] == 144 and N(CARD).Size.x == 144)
+    assert.is_true(ok1 and sobs[1] and sobs[2] == 192 and N(CARD).Size.x == 192)
     local ok2 = shud:Relayout(720, 1280)
-    assert.is_true(ok2 and N(CARD).Size.x == 144)
+    assert.is_true(ok2 and N(CARD).Size.x == 192)
 
     local xhud = mount_hud()
     local xcol, calls = own(assert(BS.create_color_panel())), 0

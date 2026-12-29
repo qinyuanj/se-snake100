@@ -71,18 +71,19 @@ local round4, valid_resolution = LayoutUtil.round4, LayoutUtil.valid_resolution
 local Layout = {
   Util = LayoutUtil,
   REFERENCE_WIDTH = 1920, REFERENCE_HEIGHT = 1080, MIN_SCALE = 0.55, MAX_SCALE = 1.35,
+  MIN_FONT_SIZE = 16,
   WIDE_ASPECT = 1.95, WIDE_SIDE_RATIO = 0.045, NARROW_SIDE_RATIO = 0.025,
   -- CoreGui 顶部实机校准包络：左上 196px、右上 148px，并按屏高比例兜底。
   CORE_LEFT_TOP_INSET = 196, CORE_RIGHT_TOP_INSET = 148,
   CORE_LEFT_TOP_RATIO = 0.18, CORE_RIGHT_TOP_RATIO = 0.135,
-  -- 战斗区设计尺寸（基准 1920x1080）。
-  HUD_WIDTH = 264, HUD_STAT_ROWS = 5, HUD_PAD = 12, HUD_ROW_HEIGHT = 28, HUD_ROW_GAP = 8,
-  HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 28, HUD_STATUS_GAP = 4,
-  SKILL_CARD_WIDTH = 168, SKILL_CARD_HEIGHT = 152, SKILL_CARD_MIN_WIDTH = 104, SKILL_CARD_MIN_HEIGHT = 108,
-  TOGGLE_WIDTH = 128, TOGGLE_HEIGHT = 48, TOGGLE_MIN_WIDTH = 80, TOGGLE_MIN_HEIGHT = 36,
+  -- 战斗区设计尺寸（基准 1920x1080，适配统一高档受控字阶 24/28）。
+  HUD_WIDTH = 348, HUD_STAT_ROWS = 5, HUD_PAD = 16, HUD_ROW_HEIGHT = 36, HUD_ROW_GAP = 8,
+  HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 36, HUD_STATUS_GAP = 4,
+  SKILL_CARD_WIDTH = 208, SKILL_CARD_HEIGHT = 184, SKILL_CARD_MIN_WIDTH = 120, SKILL_CARD_MIN_HEIGHT = 124,
+  TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
   JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
-  GM_WIDTH = 380, GM_PORTRAIT_MIN_WIDTH = 280, GM_HEIGHT = 520,
-  GM_TOGGLE_WIDTH = 112, GM_TOGGLE_HEIGHT = 44, GM_TOGGLE_MIN_HEIGHT = 32, GAP = 12,
+  GM_WIDTH = 440, GM_PORTRAIT_MIN_WIDTH = 280, GM_HEIGHT = 580,
+  GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
 
 local function s4(base, scale, min_v) return math.max(min_v, round4(base * scale)) end
@@ -157,9 +158,9 @@ function Layout.compute_into(sw, sh, frame)
 
   -- 左侧核心 HUD（5 行常驻数值 + 6 行状态卡）与右上榜单开关/头顶技能卡（避免无技能隐藏时按钮位移）。
   local hud_top, hud_w, hpad = tl + ipad, round4(Layout.HUD_WIDTH * scale), s4(Layout.HUD_PAD, scale, 8)
-  local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 16), s4(Layout.HUD_ROW_GAP, scale, 4)
+  local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 20), s4(Layout.HUD_ROW_GAP, scale, 4)
   local core_h = hpad * 2 + Layout.HUD_STAT_ROWS * rh + (Layout.HUD_STAT_ROWS - 1) * rgap
-  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 16), s4(Layout.HUD_STATUS_GAP, scale, 4)
+  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 20), s4(Layout.HUD_STATUS_GAP, scale, 4)
   local st_total = hpad * 2 + Layout.HUD_STATUS_ROWS * sth + (Layout.HUD_STATUS_ROWS - 1) * stg
   frame.hud_top, frame.hud_pad, frame.hud_row_height, frame.hud_row_gap = hud_top, hpad, rh, rgap
   frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
@@ -224,6 +225,7 @@ end
 ---@field countdown_card ClientUiRect
 ---@field countdown_caption ClientUiRect
 ---@field countdown_value ClientUiRect
+---@field countdown_cause ClientUiRect
 ---@field countdown_effect ClientUiRect
 ---@field shop_title ClientUiRect
 ---@field shop_card ClientUiRect
@@ -251,19 +253,20 @@ function Layout.new_revive_frame(viewport)
     viewport = viewport or Layout.new_frame(),
     title_font = 0, body_font = 0, caption_font = 0,
     screen = rect(),
-    countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(), countdown_effect = rect(),
+    countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
+    countdown_cause = rect(), countdown_effect = rect(),
     shop_title = rect(), shop_card = rect(), shop_rows = shop_rows,
     mode_rows = mode_rows, feedback_text = rect(),
   }
 end
 
-local HEADER_HEIGHT = 36
+local HEADER_HEIGHT = 40
 local COUNTDOWN_EFFECT_HEIGHT = 28
-local MODE_CARD_HEIGHT = 224
-local MODE_TITLE_HEIGHT = 36
+local MODE_CARD_HEIGHT = 228
+local MODE_TITLE_HEIGHT = 40
 local MODE_PRICE_HEIGHT = 28
 local MODE_EFFECT_HEIGHT = 28
-local SHOP_TITLE_HEIGHT = 36
+local SHOP_TITLE_HEIGHT = 40
 local SHOP_ROW_HEIGHT = 44
 local FEEDBACK_HEIGHT = 32
 local GAP_MD = 12
@@ -273,10 +276,9 @@ local CARD_GAP = 4
 local BUTTON_HEIGHT = 44
 local MIN_BUTTON_HEIGHT = 36
 local SHOP_BUTTON_WIDTH = 220
-local COUNTDOWN_CAPTION_WIDTH = 208
-local COUNTDOWN_VALUE_WIDTH = 120
+local COUNTDOWN_CAPTION_WIDTH = 224
+local COUNTDOWN_VALUE_WIDTH = 132
 local INLINE_GAP = 8
-local MIN_FONT_SIZE = 12
 local DIGIT_WIDTH_EM = 0.6
 
 ---@param sw number
@@ -290,10 +292,11 @@ function Layout.compute_revive_into(sw, sh, out)
   local scaled_font = LayoutUtil.scaled_font
   set_rect(out.screen, 0, 0, sw, sh)
 
-  -- 复活界面字号整体上调两档受控字阶（4px 栅格：24->32、20->28、16->24）。
-  local title_font = scaled_font(Tokens.FONT_SIZE.TITLE, scale, MIN_FONT_SIZE)
-  local body_font = scaled_font(Tokens.FONT_SIZE.HEADING, scale, MIN_FONT_SIZE)
-  local caption_font = scaled_font(Tokens.FONT_SIZE.SUBTITLE, scale, MIN_FONT_SIZE)
+  -- 全端统一语义字阶（HEADING / BODY / CAPTION），复用单一 MIN_FONT_SIZE 真源，消除与其余面板的字阶分裂。
+  local min_font = Layout.MIN_FONT_SIZE
+  local title_font = scaled_font(Tokens.FONT_SIZE.HEADING, scale, min_font)
+  local body_font = scaled_font(Tokens.FONT_SIZE.BODY, scale, min_font)
+  local caption_font = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, min_font)
 
   out.title_font = title_font
   out.body_font = body_font
@@ -383,9 +386,12 @@ function Layout.compute_revive_into(sw, sh, out)
     math.max(1, countdown_inner_w - countdown_caption_w - inline_gap)
   ))
   local countdown_value_x = card_pad + countdown_caption_w + inline_gap
+  local countdown_cause_x = countdown_value_x + countdown_value_w + inline_gap
+  local countdown_cause_w = math.max(1, countdown_inner_w - countdown_caption_w - countdown_value_w - inline_gap * 2)
   local countdown_effect_y = card_pad + countdown_header_h + card_gap
   set_rect(out.countdown_caption, card_pad, card_pad, countdown_caption_w, countdown_header_h)
   set_rect(out.countdown_value, countdown_value_x, card_pad, countdown_value_w, countdown_header_h)
+  set_rect(out.countdown_cause, countdown_cause_x, card_pad, countdown_cause_w, countdown_header_h)
   set_rect(out.countdown_effect, card_pad, countdown_effect_y, countdown_inner_w, countdown_effect_h)
 
   local mode_rows = out.mode_rows

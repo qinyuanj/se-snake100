@@ -15,7 +15,7 @@ local function rgb(r, g, b) return { r, g, b, 255 } end
 -- 4px 栅格间距、受控圆体字阶、全局单调递增 Z-Layer 与常用不透明度。
 Tokens.GRID = 4
 Tokens.SPACE = { XS = 4, SM = 8, MD = 12, LG = 16, XL = 20, XXL = 24, PANEL_PAD = 24, SAFE_EDGE = 16 }
-Tokens.FONT_SIZE = { TITLE = 32, HEADING = 28, SUBTITLE = 24, BUTTON = 20, BODY = 20, CAPTION = 16 }
+Tokens.FONT_SIZE = { TITLE = 40, HEADING = 36, SUBTITLE = 32, BUTTON = 28, BODY = 28, CAPTION = 24 }
 Tokens.Z = {
   HUD_BG = 10, HUD_CONTENT = 20, HUD_ACCENT = 24,
   PANEL_BG = 30, PANEL_CONTENT = 34, PANEL_LABEL = 38,
