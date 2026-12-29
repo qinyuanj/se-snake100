@@ -472,6 +472,65 @@ describe("购买交错时序", function()
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
   end)
 
+  it("单品与复活组独立槽位：跨商品立即开窗、双复活互锁、各自超时释放并按 goodsId 路由迟到完成", function()
+    local p = join()
+    run(p, {
+      { "b", "size-a", UP.SIZE }, { "c", 1, 0 },
+      { "b", "size-dup", UP.SIZE },
+      { "r", CH.SHOP, 1, { request_id = "size-dup", product = UP.SIZE, reason = RS.CONFLICT } },
+      { "b", "speed-a", UP.SPEED }, { "v", "keep-a", MD.KEEP_REVIVE }, { "b", "magnet-a", UP.MAGNET },
+      { "v", "coin-a", MD.PARADISE_COIN }, { "c", 4 },
+      { "r", CH.REVIVE, 1, { request_id = "coin-a", mode = MD.PARADISE_COIN, reason = RS.CONFLICT } },
+      { "p", UP.SIZE }, { "p", UP.SPEED }, { "p", UP.MAGNET },
+      { "r", CH.SHOP, 2, { request_id = "size-a", product = UP.SIZE, ok = true, level = 1 } },
+      { "r", CH.SHOP, 3, { request_id = "speed-a", product = UP.SPEED, ok = true, level = 1 } },
+      { "r", CH.SHOP, 4, { request_id = "magnet-a", product = UP.MAGNET, ok = true, level = 1 } },
+      { "c", nil, 4 },
+      { "p", MD.KEEP_REVIVE },
+      { "r", CH.REVIVE, 2, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a" }, { SIZE = 1, SPEED = 1, MAGNET = 1 } },
+    })
+
+    -- 新一轮复活等待中并行开三个槽位（两款升级 + 一张付费复活），15s 后各自独立超时释放
+    run(p, { { "w" } })
+    run(p, {
+      { "b", "timeout-size", UP.SIZE }, { "b", "timeout-speed", UP.SPEED },
+      { "v", "timeout-keep", MD.KEEP_REVIVE }, { "c", 7 },
+      { "a", TO_S }, { "w" },
+    })
+    local function receipts_for(ch, rid)
+      local out = {}
+      for _, r in ipairs(HH.collect_channel(fake, ch)) do
+        if r.request_id == rid then out[#out + 1] = r end
+      end
+      return out
+    end
+    local ts, tsp = receipts_for(CH.SHOP, "timeout-size"), receipts_for(CH.SHOP, "timeout-speed")
+    local tk = receipts_for(CH.REVIVE, "timeout-keep")
+    fields(ts[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, product = UP.SIZE })
+    fields(tsp[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, product = UP.SPEED })
+    fields(tk[1], { ok = false, reason = RS.PURCHASE_TIMEOUT, mode = MD.KEEP_REVIVE })
+
+    -- 槽位释放后：未重开同商品时迟到完成按 goodsId 回到原商品槽位；新单可立即再开，复活组可切换另一方式
+    run(p, {
+      { "p", UP.SIZE }, { "p", UP.SPEED },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a", "timeout-size", "timeout-speed" },
+        { SIZE = 2, SPEED = 2, MAGNET = 1 } },
+      { "b", "size-after", UP.SIZE }, { "v", "coin-after", MD.PARADISE_COIN }, { "c", 9 },
+      { "p", UP.SIZE }, { "p", MD.PARADISE_COIN },
+      { "c", nil, nil, { "size-a", "speed-a", "magnet-a", "timeout-size", "timeout-speed", "size-after" },
+        { SIZE = 3, SPEED = 2, MAGNET = 1 } },
+    })
+    local ts_late, tsp_late = receipts_for(CH.SHOP, "timeout-size"), receipts_for(CH.SHOP, "timeout-speed")
+    fields(ts_late[2], { ok = true, product = UP.SIZE, level = 2 })
+    fields(tsp_late[2], { ok = true, product = UP.SPEED, level = 2 })
+    fields(receipts_for(CH.SHOP, "size-after")[1], { ok = true, product = UP.SIZE, level = 3 })
+    local ca = receipts_for(CH.REVIVE, "coin-after")
+    fields(ca[1], { ok = true, mode = MD.PARADISE_COIN })
+    local lp = HH.latest_snapshot_any(fake, p).local_player
+    fields(lp, { session_revive_count = 2 })
+  end)
+
   it("前序落盘让出跨窗口互斥与先付款保护，及同次阵亡与跨世代付费复活边界", function()
     for _, c in ipairs({ { conflict = true, shop_n = 4, idx1 = 3 }, { conflict = false, shop_n = 3, idx1 = 2 } }) do
       reset()
@@ -489,7 +548,7 @@ describe("购买交错时序", function()
         run(p, {
           { "r", CH.SHOP, 1, { request_id = "late-1", reason = RS.PURCHASE_TIMEOUT } },
           { "b", "active-2", UP.SPEED }, { "c", 2 }, { "p", UP.SPEED }, { "a", TO_S }, { "c", nil, 1 },
-          { "b", "third-3", UP.MAGNET }, { "c", 2 },
+          { "b", "third-3", UP.SPEED }, { "c", 2 },
           { "r", CH.SHOP, 2, { request_id = "third-3", ok = false, reason = RS.CONFLICT } },
         })
       else

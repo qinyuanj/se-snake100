@@ -26,6 +26,7 @@ local STATUS_MAX_LEVEL, STATUS_PURCHASE_OK, STATUS_REVIVE_OK =
 local STATUS_PURCHASE_FAILED, STATUS_REVIVE_FAILED = ReviveConfig.STATUS_PURCHASE_FAILED, ReviveConfig.STATUS_REVIVE_FAILED
 local PURCHASE_FAIL_TEXT, REVIVE_FAIL_TEXT = ReviveConfig.PURCHASE_FAIL_TEXT, ReviveConfig.REVIVE_FAIL_TEXT
 local DEATH_CAUSE_TEXT = ReviveConfig.DEATH_CAUSE_TEXT
+local PENDING_HINT_TEXT = ReviveConfig.PENDING_HINT_TEXT
 
 local function price_text(price)
   return PanelBase.number_text(assert(math.tointeger(price)))
@@ -81,12 +82,12 @@ local function refresh_shop_one(m, id)
 end
 
 local function refresh_modes(m)
-  local vis, pm = m.backing.visible, m.pending_revive and m.pending_revive.key
+  local vis, pending_revive = m.backing.visible, m.pending_revive ~= nil
   for i = 1, #MODE_ROWS do
     local id = MODE_ROWS[i].id
-    local e, allowed, pending = m.modes[id], vis and m.allowed[id] == true, pm == id
-    e.available, e.pending, e.enabled = allowed, pending, allowed and pm == nil
-    e.status_text = pending and STATUS_PENDING or (allowed and EMPTY_TEXT or STATUS_UNAVAILABLE)
+    local e, allowed = m.modes[id], vis and m.allowed[id] == true
+    e.available, e.pending, e.enabled = allowed, pending_revive, allowed and not pending_revive
+    e.status_text = pending_revive and STATUS_PENDING or (allowed and EMPTY_TEXT or STATUS_UNAVAILABLE)
   end
 end
 
@@ -410,6 +411,10 @@ local function commit(panel)
   return true
 end
 
+local function set_fb(m, req, text)
+  if req.order >= m.fb_order then m.fb_order, m.backing.feedback_text = req.order, text end
+end
+
 local function begin_action(panel, is_revive, key, rid)
   PanelBase.assert_init(panel, "RevivePanel")
   local m = panel._m
@@ -426,6 +431,7 @@ local function begin_action(panel, is_revive, key, rid)
     m.pending_purchases[key] = req
     refresh_shop_one(m, key)
   end
+  set_fb(m, req, PENDING_HINT_TEXT)
   return commit(panel)
 end
 
@@ -438,10 +444,6 @@ function RevivePanel:begin_purchase(product, request_id) return begin_action(sel
 ---@param request_id string
 ---@return boolean
 function RevivePanel:begin_revive(mode, request_id) return begin_action(self, true, mode, request_id) end
-
-local function set_fb(m, req, text)
-  if req.order >= m.fb_order then m.fb_order, m.backing.feedback_text = req.order, text end
-end
 
 local function take_receipt(panel, receipt, is_revive, key_field)
   PanelBase.assert_init(panel, "RevivePanel")

@@ -177,8 +177,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     flush()
     base = counts()
     begin_ok(p, true, prod, "speed-1")
-    flush(base, btn_d)
+    flush(base, { btn_d[1], btn_d[2], btn_d[3], { "revive_feedback_text", 1 } })
     assert_btn(btn, false, C.BTN_BLUE, "待确认", "待确认")
+    assert.are.equal("已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品", g("feedback_text").Text)
     local rcpt = { product = prod, request_id = "speed-1", ok = false, reason = REASONS.NOT_FOR_SALE }
     assert.is_true(p:apply_purchase_result(rcpt))
     flush()
@@ -505,7 +506,8 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       begin_ok(p, is_buy, id, pfx .. "-new")
       apply_r(p, is_buy, id, pfx .. "-old", true, ex)
       if is_buy then
-        assert.is_true(p:view().shop_by_id[id].level == 3 and g("feedback_text").Text == "购买成功"
+        assert.is_true(p:view().shop_by_id[id].level == 3
+          and g("feedback_text").Text == "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
           and p:view().shop_by_id[id].pending and not g(bkey).TouchEnabled)
       else
         assert.is_true(not p:view().visible and p:view().modes_by_id[id].pending)
@@ -576,12 +578,63 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.are.equal("", g("mode_paradise_coin_status").Text)
     begin_ok(p, false, MODES.KEEP_REVIVE, "keep-lock-1")
     assert.are.equal("待确认", g("mode_keep_revive_status").Text)
-    assert.are.equal("", g("mode_paradise_coin_status").Text)
+    assert.are.equal("待确认", g("mode_paradise_coin_status").Text)
     for _, b in ipairs({ { kb, false }, { cb, false } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "锁态") end
+    assert.is_true(p:view().modes_by_id[MODES.KEEP_REVIVE].pending
+      and p:view().modes_by_id[MODES.PARADISE_COIN].pending)
     assert.is_false(cb:simulate_click())
     begin_ok(p, false, MODES.PARADISE_COIN, "coin-lock-2", false)
     apply_r(p, false, MODES.KEEP_REVIVE, "keep-lock-1", false, { reason = REASONS.INSUFFICIENT_FUNDS })
     for _, b in ipairs({ { cb, true }, { kb, true } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "恢复") end
+    assert.are.equal("", g("mode_keep_revive_status").Text)
+    assert.are.equal("", g("mode_paradise_coin_status").Text)
+  end)
+
+  it("多槽待确认互不阻塞：商城按商品独立、复活组双卡同时待确认，底部展示非报错等待提示", function()
+    local HINT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
+    local rev = { 180, { MODES.PARADISE_COIN, MODES.KEEP_REVIVE } }
+    local _, p, g = open_panel(make_snap({ tick = 100, gold = 200, coins = 100, rev = rev }))
+    local kb, cb = g("mode_keep_revive_button"), g("mode_paradise_coin_button")
+    local size_b, speed_b, magnet_b = g("shop_SIZE_button"), g("shop_SPEED_button"), g("shop_MAGNET_button")
+
+    -- 任一付费复活待确认时双卡同时置灰待确认，不阻塞永久强化购买
+    begin_ok(p, false, MODES.KEEP_REVIVE, "keep-1")
+    for _, b in ipairs({ { kb, false }, { cb, false } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "复活锁") end
+    assert.are.equal("待确认", g("mode_keep_revive_status").Text)
+    assert.are.equal("待确认", g("mode_paradise_coin_status").Text)
+    assert.is_true(g("feedback_text").Text == HINT)
+    begin_ok(p, true, UP.SIZE, "size-while-keep")
+    begin_ok(p, true, UP.SPEED, "speed-while-keep")
+    assert_btn(size_b, false, C.BTN_BLUE, "尺寸待确认", "待确认")
+    assert_btn(speed_b, false, C.BTN_BLUE, "速度待确认", "待确认")
+    assert_btn(magnet_b, true, C.BTN_BLUE, "其他商品可购", "购买")
+    apply_r(p, false, MODES.KEEP_REVIVE, "keep-1", false, { reason = REASONS.INSUFFICIENT_FUNDS })
+    for _, b in ipairs({ { kb, true }, { cb, true } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "复活恢复") end
+    assert_btn(magnet_b, true, C.BTN_BLUE, "强化仍可购", "购买")
+    apply_r(p, true, UP.SIZE, "size-while-keep", true, { level = 1, max_level = 30 })
+    apply_r(p, true, UP.SPEED, "speed-while-keep", true, { level = 1, max_level = 30 })
+    assert_btn(size_b, true, C.BTN_BLUE, "尺寸恢复", "购买")
+    assert_btn(speed_b, true, C.BTN_BLUE, "速度恢复", "购买")
+
+    -- 永久强化待确认不阻塞两张付费复活卡；不同商品各自待确认互不阻塞
+    begin_ok(p, true, UP.SIZE, "size-2")
+    assert.is_true(g("feedback_text").Text == HINT)
+    begin_ok(p, true, UP.SPEED, "speed-2")
+    assert_btn(magnet_b, true, C.BTN_BLUE, "磁力仍可购", "购买")
+    assert_btn(size_b, false, C.BTN_BLUE, "尺寸仍待确认", "待确认")
+    assert_btn(speed_b, false, C.BTN_BLUE, "速度仍待确认", "待确认")
+    begin_ok(p, false, MODES.PARADISE_COIN, "coin-2")
+    for _, b in ipairs({ { kb, false }, { cb, false } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "复活组锁") end
+    assert.are.equal("待确认", g("mode_keep_revive_status").Text)
+    assert.are.equal("待确认", g("mode_paradise_coin_status").Text)
+    apply_r(p, true, UP.SIZE, "size-2", true, { level = 2, max_level = 30 })
+    assert_btn(size_b, true, C.BTN_BLUE, "尺寸先恢复", "购买")
+    assert_btn(speed_b, false, C.BTN_BLUE, "速度仍锁", "待确认")
+    assert_btn(cb, false, C.BTN_GOLD, "复活仍锁")
+    apply_r(p, true, UP.SPEED, "speed-2", true, { level = 2, max_level = 30 })
+    apply_r(p, false, MODES.PARADISE_COIN, "coin-2", false, { reason = REASONS.INSUFFICIENT_FUNDS })
+    for _, b in ipairs({ { kb, true }, { cb, true } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "复活组恢复") end
+    assert.are.equal("复活失败: 余额不足", g("feedback_text").Text)
   end)
 
   it("多画幅几何、反馈安全留白、引擎换算、字号资产与非法 Relayout 回退均正确", function()
