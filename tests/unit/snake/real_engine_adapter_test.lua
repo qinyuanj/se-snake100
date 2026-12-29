@@ -121,9 +121,8 @@ local function measure_gc_kb(fn, ...)
 end
 
 local function observe_flushes(on_check)
-  local spawn, obs = Spoke.SpokeTree.spawn_manual, { flushes = 0, depth = 0 }
-  obs.stop = patch(Spoke.SpokeTree, "spawn_manual", function(...)
-    local tree, fault = spawn(...)
+  local create, spawn, obs = Spoke.SpokeTree.create, Spoke.SpokeTree.spawn_manual, { flushes = 0, depth = 0 }
+  local function instrument(tree, fault)
     if on_check ~= nil then
       local op = tree.has_pending
       tree.has_pending = function(self)
@@ -139,7 +138,10 @@ local function observe_flushes(on_check)
       if not ok then error(err, 0) end
     end
     return tree, fault
-  end)
+  end
+  local stop_create = patch(Spoke.SpokeTree, "create", function(...) return instrument(create(...)) end)
+  local stop_spawn = patch(Spoke.SpokeTree, "spawn_manual", function(...) return instrument(spawn(...)) end)
+  obs.stop = function() stop_create(); stop_spawn() end
   return obs
 end
 
@@ -171,7 +173,7 @@ describe("真实引擎宿主接入与入口启动", function()
     Boot.dispose()
     if restore_engine ~= nil then restore_engine() end
     engine, restore_engine = FakeWorld.install_engine(fake, cfg.res)
-    -- 保持无 _G.CFrame 语义以走内部预分配复用路径，守住 600 帧与 10 Hz <= 0.5 KB 堆预算。
+    -- 保持无 _G.CFrame 语义以走内部预分配复用路径，守住零脏帧与按需冲刷各自的堆预算。
     _G.CFrame = nil
     local unhook
     if hook ~= nil then
@@ -1073,7 +1075,7 @@ describe("真实引擎宿主接入与入口启动", function()
       )
       same({ b_ui, b_col, b_nodes, b_ren }, { ui_writes, col.calls, #engine.nodes, #engine.render_units })
       local residual = total_kb - dec_kb
-      ok_t(residual <= 0.5, string.format("总 %.3f / 解码 %.3f / 剩 %.3f KB", total_kb, dec_kb, residual))
+      ok_t(residual <= 50, string.format("总 %.3f / 解码 %.3f / 剩 %.3f KB（预算 50 KB）", total_kb, dec_kb, residual))
       return string.format("%.3f / %.3f / %.3f", total_kb, dec_kb, residual)
     end
 

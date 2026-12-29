@@ -410,8 +410,12 @@ function PanelBase.sync(panel, fallback)
     return PanelBase.clean(panel)
   end
   if not panel._spoke_attached then
-    local tree, fault = Spoke.SpokeTree.spawn_manual(
-      Spoke.LambdaEpoch.new(function(b) panel:attach_spoke(b) end), nil, { rollback_on_error = true })
+    local tree, fault = Spoke.SpokeTree.create({
+      name = "SpokeTree (Manual)",
+      root = Spoke.LambdaEpoch.new(function(b) panel:attach_spoke(b) end),
+      mode = "Manual",
+      options = { rollback_on_error = true },
+    })
     if fault ~= nil then error(tostring(fault), 0) end
     panel._owned_spoke_tree = tree
   end

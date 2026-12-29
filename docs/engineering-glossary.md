@@ -81,7 +81,7 @@ _Avoid_: 入口文件、barrel
 _Avoid_: 框架、SDK
 
 **Spoke mirror / Spoke 镜像**：
-common/packages/spoke/ 下与上游提交 0538aeb 逐字节一致的只读副本。
+common/packages/spoke/ 下与上游提交 dacaae8 逐字节一致的只读副本。
 _Avoid_: 拷贝仓、fork
 
 **Vendor manifest / 镜像清单**：
@@ -109,11 +109,11 @@ Spoke 的根 Ticker 与树入口；Manual 树由宿主显式调用 tick/flush �
 _Avoid_: 响应式框架、调度器实例
 
 **Manual tree / 手动树**：
-经 SpokeTree.spawn_manual 创建的 SpokeTree，只能在宿主回调出口按需 flush，禁止在数据面热路径无条件冲刷。
+经 SpokeTree.spawn_manual 或 SpokeTree.create（mode = "Manual"）创建的 SpokeTree，只能在宿主回调出口按需 flush，禁止在数据面热路径无条件冲刷。
 _Avoid_: 自动树、后台树
 
-**Tick builder reuse / Tick builder 复用**：
-上游 0538aeb 按 Epoch 所有者在非嵌套 Tick 复用 builder 实例的契约；builder 在回调结束后封存，不得跨 Tick 持有引用，稍后请求 Tick 只捕获 ports。
+**Tick builder sealing / Tick builder 封存**：
+上游 dacaae8 每个 Tick 为回调新建 builder 并在窗口结束后封存；跨 Tick 的旧 builder 引用始终报错，不得缓存，稍后请求 Tick 只能捕获 ports。
 _Avoid_: builder 缓存、跨拍复用 builder
 
 **Reaction / 反应**：
@@ -133,7 +133,7 @@ _Avoid_: 回调表、监听器
 _Avoid_: 无限容器、动态数组
 
 **rollback_on_error / 引导回滚选项**：
-SpokeTree 构造函数尾部 options 中的事务回滚开关；仅 true 时在 Init 失败后按 LIFO 回收 s:use 与 on_cleanup 并返回 tree, err。
+SpokeTree.create(config) 的 config.options 中的事务回滚开关；仅 true 时在 Init 失败后按 LIFO 回收 s:use 与 on_cleanup 并返回 tree, err，旧位置构造器不接收尾部 options。
 _Avoid_: 自动重试、静默回滚
 
 **StaticScope / 静态作用域**：

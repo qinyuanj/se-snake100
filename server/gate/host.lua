@@ -951,7 +951,12 @@ function Host.mount()
   }
   ---@cast s SnakeHostSession
   root.session, mounting_session = s, s
-  local tree, fault = Spoke.SpokeTree.spawn_manual(root, nil, { rollback_on_error = true })
+  local tree, fault = Spoke.SpokeTree.create({
+    name = "SpokeTree (Manual)",
+    root = root,
+    mode = "Manual",
+    options = { rollback_on_error = true },
+  })
   s.tree = tree
   if not fault and not tree.fault and not s.cancelled then
     for _, aid in ipairs({ table.unpack(s.player_order) }) do

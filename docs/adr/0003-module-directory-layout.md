@@ -34,7 +34,7 @@ status: accepted
 - **唯一公开门面**：目录即深模块，跨目录 `require` 必须且只能经过唯一公开门面 `*/api.lua`（纯转发，不承载实现），继续禁止 `init.lua` 与深层穿透目录内部模块。
 - **Spoke 只读镜像**：`common/packages/spoke/` 保持上游 `a665942` 只读镜像与 `docs/spoke_vendor_manifest.json` 逐字节校验不变，禁止修改其中任何文件或深层引用其内部模块。
 
-> Spoke 演进说明（[ADR-0005](0005-spoke-dual-track-and-import-whitelist.md)）：只读镜像已整体升级至上游 `0538aeb` 并重算清单；下方“宿主授权边界”中 `require("common.packages.spoke.api")` 的 `is_spoke_importer` 白名单已修订为低频控制面、事务协作者与客户端面板深模块白名单，深层穿透仍禁止。SE 引擎全局白名单继续仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 两个文件，模块目录归属、依赖方向与旧路径过渡结论均保持不变。
+> Spoke 演进说明（[ADR-0005](0005-spoke-dual-track-and-import-whitelist.md)）：只读镜像已整体升级至上游 `dacaae8` 并重算清单；下方“宿主授权边界”中 `require("common.packages.spoke.api")` 的 `is_spoke_importer` 白名单已修订为低频控制面、事务协作者与客户端面板深模块白名单，深层穿透仍禁止。SE 引擎全局白名单继续仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 两个文件，模块目录归属、依赖方向与旧路径过渡结论均保持不变。
 
 > 单真源 Clean Architecture 治理演进说明（[ADR-0006](0006-single-source-architecture-policy.md)）：7 个战场职责深模块目录与 `*/api.lua` 唯一公开门面保持不变；唯一客户端横向边 `client/arena_panels/color_panel.lua -> client/arena_view/api.lua` 已通过 `client/gate/bootstrap.lua` 构造注入 `palette` 消除，`client/arena_view` 与 `client/arena_panels` 升级为同层双向隔离。层序、显式禁向规则、孤儿拦截、命名空间投影环、`policy.edn` 语义防漂移与 `uml-viewer ir` 逐项全等对账统一收归 `tools/arch_policy/` 单一真源。SE 引擎全局白名单继续仅限 `server/gate/host.lua` 与 `client/gate/bootstrap.lua`，并已清理 7 项实测冗余全局。
 
