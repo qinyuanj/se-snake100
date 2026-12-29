@@ -182,6 +182,20 @@ local function full_revive_snap()
   }
 end
 
+local CART_ROOT_WIDTH = 1920
+local CART_SHOTS = {
+  { w = 1280, h = 720, root_h = 1080, cart = { x = 32, y = 214, w = 58, h = 60 } },
+  { w = 1185, h = 889, root_h = 1441, cart = { x = 29, y = 198, w = 54, h = 55 } },
+  { w = 1345, h = 1009, root_h = 1441, cart = { x = 32, y = 224, w = 64, h = 64 } },
+}
+
+local function assert_clear_of_cart(node, shot)
+  local rect = node:world_rect()
+  local sx, sy = shot.w / CART_ROOT_WIDTH, shot.h / shot.root_h
+  local pixels = { x = rect.x * sx, y = rect.y * sy, w = rect.w * sx, h = rect.h * sy }
+  assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡 " .. shot.w .. "×" .. shot.h)
+end
+
 local function project_full_states(sw, sh)
   local U, M, shop = Protocol.UPGRADES, Protocol.REVIVE_MODES, {}
   for _, sp in ipairs({
@@ -344,29 +358,36 @@ describe("全态 UI 几何与 Token 守卫", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.RevivePanel.new(factory):Init()
     panel:Update(full_revive_snap())
-    for _, shot in ipairs({
-      { w = 1280, h = 720, root_h = 1080, cart = { x = 32, y = 214, w = 58, h = 60 } },
-      { w = 1345, h = 1009, root_h = 1441, cart = { x = 32, y = 224, w = 64, h = 64 } },
-    }) do
-      local root_w = 1920
-      assert.is_true(panel:Relayout(root_w, shot.root_h))
-      assert_clean(factory.order, root_w, shot.root_h, "复活等待")
+    for _, shot in ipairs(CART_SHOTS) do
+      assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
+      assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, "复活等待")
       local bg = factory.nodes.revive_modal_bg
       local content_count = 0
       for _, node in ipairs(factory.order) do
         if node:is_effectively_visible() then
           if node.parent == bg then content_count = content_count + 1 end
           if node ~= bg and node ~= factory.nodes.revive_modal_mask and node ~= factory.nodes.revive_root then
-            local r = node:world_rect()
-            local pixels = {
-              x = r.x * shot.w / root_w, y = r.y * shot.h / shot.root_h,
-              w = r.w * shot.w / root_w, h = r.h * shot.h / shot.root_h,
-            }
-            assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡")
+            assert_clear_of_cart(node, shot)
           end
         end
       end
       assert.are.equal(6, content_count, "倒计时、商城标题和商品卡、两张复活卡、反馈")
+    end
+    panel:dispose()
+  end)
+
+  it("HUD 在实测 1280×720 和 4:3 相机画面内避开原生购物车", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    panel:Update(full_hud_snap())
+    for _, shot in ipairs(CART_SHOTS) do
+      assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
+      local card, status = factory.nodes.hud_card_bg, factory.nodes.hud_status_bg
+      assert.is_true(card:is_effectively_visible())
+      assert.is_true(status:is_effectively_visible())
+      assert.are.equal(card:world_rect().x, status:world_rect().x, "统计卡和状态卡左对齐")
+      assert_clear_of_cart(card, shot)
+      assert_clear_of_cart(status, shot)
     end
     panel:dispose()
   end)
@@ -465,12 +486,18 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("布局计算覆盖七档视口，各热区零越界且互不重叠", function()
+  it("布局计算覆盖八档视口，各热区零越界且互不重叠", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
-      ["1920x1080"] = { 1, 204, { x = 48, y = 204, w = 264, h = 196 }, { x = 48, y = 896, w = 160, h = 160 } },
-      ["2402x1080"] = { 1, 204, { x = 108, y = 204, w = 264, h = 196 }, { x = 108, y = 884, w = 160, h = 160 } },
-      ["720x1280"] = { 0.55, 236, { x = 20, y = 236, w = 144, h = 112 }, { x = 20, y = 1148, w = 120, h = 120 } },
+      ["1920x1080"] = {
+        1, 204, { x = 144, y = 204, w = 264, h = 196 }, { x = 48, y = 896, w = 160, h = 160 }, 420,
+      },
+      ["2402x1080"] = {
+        1, 204, { x = 180, y = 204, w = 264, h = 196 }, { x = 108, y = 884, w = 160, h = 160 }, 456,
+      },
+      ["720x1280"] = {
+        0.55, 236, { x = 20, y = 236, w = 144, h = 112 }, { x = 20, y = 1148, w = 120, h = 120 }, 172,
+      },
     }
     local zones = {
       "hud_card", "hud_status", "hud_skill", "leaderboard_toggle",
@@ -483,6 +510,8 @@ describe("全态 UI 几何与 Token 守卫", function()
         H.assert_fields(frame, { scale = exp[1], modal_top = exp[2] })
         H.assert_fields(frame.hud_card, exp[3])
         H.assert_fields(frame.joystick, exp[4])
+        assert.are.equal(exp[5], frame.gm_drawer.x, "GM 抽屉锚定 HUD 右侧")
+        assert.are.equal(exp[5], frame.gm_toggle.x, "GM 入口锚定 HUD 右侧")
       end
       for _, key in ipairs(zones) do
         local r = frame[key]

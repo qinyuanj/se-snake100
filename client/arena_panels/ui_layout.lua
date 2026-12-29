@@ -92,6 +92,19 @@ local function set_rect(rect, x, y, width, height)
   return rect
 end
 
+local GAP_SM = 8
+-- #158 实测 1280×720 与 1345×1009 两张截图按 EUI 宽 1920 换算，原生购物车右缘约 136、底缘约 412。
+local CART_RIGHT = 136
+local CART_BOTTOM = 412
+
+local function cart_safe_left(sw, top, margin, gap)
+  local cart_scale = sw / Layout.REFERENCE_WIDTH
+  if top < CART_BOTTOM * cart_scale + gap then
+    return math.max(margin, round4(CART_RIGHT * cart_scale) + gap)
+  end
+  return margin
+end
+
 ---@return ClientUiRect
 function Layout.new_rect() return { x = 0, y = 0, w = 0, h = 0 } end
 
@@ -134,7 +147,7 @@ function Layout.compute_into(sw, sh, frame)
   local tl = round4(math.max(Layout.CORE_LEFT_TOP_INSET * core_scale, sh * Layout.CORE_LEFT_TOP_RATIO))
   local tr = round4(math.max(Layout.CORE_RIGHT_TOP_INSET * core_scale, sh * Layout.CORE_RIGHT_TOP_RATIO))
   local margin, bmargin = round4(math.max(safe_x, 24 * scale)), round4(math.max(24 * scale, 16 * scale + safe_bottom))
-  local gap, ipad = s4(Layout.GAP, scale, 8), s4(8, scale, 4)
+  local gap, ipad = s4(Layout.GAP, scale, 8), s4(GAP_SM, scale, 4)
 
   frame.scale, frame.core_scale, frame.is_wide, frame.is_portrait = scale, core_scale, is_wide, is_portrait
   frame.safe_x, frame.safe_bottom, frame.margin, frame.bottom_margin = safe_x, safe_bottom, margin, bmargin
@@ -150,8 +163,9 @@ function Layout.compute_into(sw, sh, frame)
   local st_total = hpad * 2 + Layout.HUD_STATUS_ROWS * sth + (Layout.HUD_STATUS_ROWS - 1) * stg
   frame.hud_top, frame.hud_pad, frame.hud_row_height, frame.hud_row_gap = hud_top, hpad, rh, rgap
   frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
-  set_rect(frame.hud_card, margin, hud_top, hud_w, core_h)
-  set_rect(frame.hud_status, margin, hud_top + core_h + gap, hud_w, st_total)
+  local hud_x = cart_safe_left(sw, hud_top, margin, s4(GAP_SM, scale, 8))
+  set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
+  set_rect(frame.hud_status, hud_x, hud_top + core_h + gap, hud_w, st_total)
 
   local L, rtop = Layout, tr + ipad
   local tw, th = s4(L.TOGGLE_WIDTH, scale, L.TOGGLE_MIN_WIDTH), s4(L.TOGGLE_HEIGHT, scale, L.TOGGLE_MIN_HEIGHT)
@@ -252,7 +266,6 @@ local MODE_EFFECT_HEIGHT = 28
 local SHOP_TITLE_HEIGHT = 36
 local SHOP_ROW_HEIGHT = 44
 local FEEDBACK_HEIGHT = 32
-local GAP_SM = 8
 local GAP_MD = 12
 local GAP_LG = 16
 local CARD_PAD = 12
@@ -265,9 +278,6 @@ local COUNTDOWN_VALUE_WIDTH = 120
 local INLINE_GAP = 8
 local MIN_FONT_SIZE = 12
 local DIGIT_WIDTH_EM = 0.6
--- #158 实测 1280×720 与 1345×1009 两张截图按 EUI 宽 1920 换算，原生购物车右缘约 136、底缘约 412。
-local CART_RIGHT = 136
-local CART_BOTTOM = 412
 
 ---@param sw number
 ---@param sh number
@@ -289,7 +299,7 @@ function Layout.compute_revive_into(sw, sh, out)
   out.body_font = body_font
   out.caption_font = caption_font
 
-  local gap_sm = math.max(8, round4(GAP_SM * scale))
+  local gap_sm = s4(GAP_SM, scale, 8)
   local gap_md = math.max(8, round4(GAP_MD * scale))
   local gap_lg = math.max(8, round4(GAP_LG * scale))
   local card_pad = math.max(8, round4(CARD_PAD * scale))
@@ -325,12 +335,8 @@ function Layout.compute_revive_into(sw, sh, out)
     content_top = math.floor((sh - content_h) * 0.5)
   end
 
-  local content_x = frame.margin
-  local cart_scale = sw / Layout.REFERENCE_WIDTH
-  if content_top < CART_BOTTOM * cart_scale + gap_sm then
-    content_x = math.max(content_x, round4(CART_RIGHT * cart_scale) + gap_sm)
-  end
-  local inner_w = math.max(1, frame.modal_avail_width - (content_x - frame.margin))
+  local content_x = cart_safe_left(sw, content_top, frame.margin, gap_sm)
+  local inner_w = math.max(1.0, frame.modal_avail_width - (content_x - frame.margin))
   local countdown_y = content_top
   local shop_title_y = countdown_y + countdown_card_h + gap_lg
   local shop_card_y = shop_title_y + shop_title_h + gap_sm
