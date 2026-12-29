@@ -16,7 +16,18 @@ local flush_control
 local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HUD", "Leaderboard", "DevGM"
 -- 占位世界换算：待实机探针校准，不视为已证实的米与引擎单位换算事实。
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
-local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 192
+local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 416
+local PREWARM_BUDGET_S, PREWARM_MAX_PER_FRAME, PREWARM_MAX_FRAME_DT_S = 0.0025, 6, 0.025
+-- 实机高频及技能拾取物 RenderUnit 错峰预热目标（总计 352 <= RENDER_POOL_CAPACITY 416，避免爆豆、技能入镜与切视野触发 CreateUnit 尖峰）。
+---@type string[]
+local PREWARM_MESHES = {
+  "official://mesh/59274", "official://mesh/58068", "official://mesh/59269", "official://mesh/54402",
+  "official://mesh/55702", "official://mesh/58178", "official://mesh/58149", "official://mesh/90003",
+  "official://mesh/400808", "official://mesh/57287", "official://mesh/58038", "official://mesh/50299",
+  "official://mesh/7000250", "official://mesh/400807", "official://mesh/400895",
+}
+---@type integer[]
+local PREWARM_TARGETS = { 128, 96, 32, 20, 20, 16, 16, 8, 3, 3, 2, 2, 2, 2, 2 }
 local SKILL_BUFFER_WINDOW_S, SKILL_NEAR_PICKUP_SQ = 0.150, 4.0 * 4.0
 local BANNER_KILL_DURATION_S = 1.60
 local KILL_STREAK_TEXT = {
@@ -505,7 +516,7 @@ local function try_mesh(unit, id)
   return ok and loaded == true
 end
 
----@type fun(u: table?): boolean
+---@type fun(u: table): boolean
 local destroy_raw_unit
 ---@type fun(fac: ClientWorldRenderFactory, u: table, pos: unknown, scale: unknown, mesh_id: string?, rot_dirty: boolean?): boolean
 local release_unit_to_pool
@@ -576,20 +587,29 @@ local function sync_pickup_halo(self, desc, us)
     pcall(write_raw, hu, "ModelAlpha", nil, alpha)
     self._halo_alpha = alpha
   end
-  if fresh or self._halo_rot_dirty or self._halo_x ~= px or self._halo_z ~= pz or self._halo_d ~= diam_m then
-    local pos = write_vec3(self._halo_pos, px, py, pz)
-    local scale = write_vec3(self._halo_scale, sx, sy, sz)
-    if pos ~= nil and scale ~= nil then
-      if self._halo_rot_dirty then
-        local cf_new = fac._cframe12_new
-        if cf_new ~= nil and type(hu.PivotTo) == "function" then
-          pcall(hu.PivotTo, hu, cf_new(px, py, pz, 1, 0, 0, 0, 1, 0, 0, 0, 1))
-        end
-        self._halo_rot_dirty = false
+  local pos_changed = fresh or self._halo_rot_dirty or self._halo_x ~= px or self._halo_z ~= pz
+  local scale_changed = fresh or self._halo_d ~= diam_m
+  if pos_changed or scale_changed then
+    if self._halo_rot_dirty then
+      local cf_new = fac._cframe12_new
+      if cf_new ~= nil and type(hu.PivotTo) == "function" then
+        pcall(hu.PivotTo, hu, cf_new(px, py, pz, 1, 0, 0, 0, 1, 0, 0, 0, 1))
       end
-      hu.Position, hu.Scale = pos, scale
-      self._halo_pos, self._halo_scale = pos, scale
-      self._halo_x, self._halo_z, self._halo_d = px, pz, diam_m
+      self._halo_rot_dirty = false
+    end
+    if pos_changed then
+      local pos = write_vec3(self._halo_pos, px, py, pz)
+      if pos ~= nil then
+        hu.Position = pos
+        self._halo_pos, self._halo_x, self._halo_z = pos, px, pz
+      end
+    end
+    if scale_changed then
+      local scale = write_vec3(self._halo_scale, sx, sy, sz)
+      if scale ~= nil then
+        hu.Scale = scale
+        self._halo_scale, self._halo_d = scale, diam_m
+      end
     end
   end
 end
@@ -620,6 +640,7 @@ function WorldRenderHandle:_set_scale_only(idx, unit, sx, sy, sz)
   if c.sx == sx and c.sy == sy and c.sz == sz then return end
   local scale = write_vec3(self._scales[idx], sx, sy, sz)
   if scale == nil then error("vector3_construct_failed") end
+  self._scales[idx] = scale
   unit.Scale = scale
   c.sx, c.sy, c.sz = sx, sy, sz
 end
@@ -643,6 +664,7 @@ function WorldRenderHandle:_apply_pickup_pose(time_s)
   else
     local pos = write_vec3(self._positions[1], tx, ty, tz)
     if pos == nil then error("vector3_construct_failed") end
+    self._positions[1] = pos
     u.Position = pos
   end
   local c = self._last_transforms[1]
@@ -653,9 +675,9 @@ end
 function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
   local rot_dirty = self._unit_rot_dirty ~= nil and self._unit_rot_dirty[idx] == true
   local c = self._last_transforms[idx]
-  if not rot_dirty and c.x == px and c.y == py and c.z == pz and c.sx == sx and c.sy == sy and c.sz == sz then return end
-  local pos, scale = write_vec3(self._positions[idx], px, py, pz), write_vec3(self._scales[idx], sx, sy, sz)
-  if pos == nil or scale == nil then error("vector3_construct_failed") end
+  local pos_changed = rot_dirty or c.x ~= px or c.y ~= py or c.z ~= pz
+  local scale_changed = c.sx ~= sx or c.sy ~= sy or c.sz ~= sz
+  if not pos_changed and not scale_changed then return end
   if rot_dirty then
     -- 对象池跨类型复用时清零前序 PivotTo 写入的旋转，防止地面圆环/蛇身继承 28 度拾取物倾角。
     local cf_new = self._factory._cframe12_new
@@ -664,8 +686,20 @@ function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
     end
     self._unit_rot_dirty[idx] = false
   end
-  unit.Position, unit.Scale = pos, scale
-  c.x, c.y, c.z, c.sx, c.sy, c.sz = px, py, pz, sx, sy, sz
+  if pos_changed then
+    local pos = write_vec3(self._positions[idx], px, py, pz)
+    if pos == nil then error("vector3_construct_failed") end
+    self._positions[idx] = pos
+    unit.Position = pos
+    c.x, c.y, c.z = px, py, pz
+  end
+  if scale_changed then
+    local scale = write_vec3(self._scales[idx], sx, sy, sz)
+    if scale == nil then error("vector3_construct_failed") end
+    self._scales[idx] = scale
+    unit.Scale = scale
+    c.sx, c.sy, c.sz = sx, sy, sz
+  end
 end
 
 function WorldRenderHandle:update(desc)
@@ -932,9 +966,86 @@ end
 ---@field _pool_misses integer?
 ---@field _pool_size integer?
 ---@field _pool_evicts integer?
+---@field _successful_creates integer?
+---@field _prewarm_idx integer?
+---@field _prewarm_done boolean?
 ---@field create fun(self: ClientWorldRenderFactory, desc: table): ClientWorldRenderHandle?
 ---@field advance_clock fun(self: ClientWorldRenderFactory, dt: number)
 ---@field step_animations fun(self: ClientWorldRenderFactory, dt: number)
+---@field step_prewarm fun(self: ClientWorldRenderFactory, dt: number)
+
+local function read_world_time_s(world)
+  if world == nil or type(world.GetServerTime) ~= "function" then return nil end
+  local ok, t = pcall(world.GetServerTime, world)
+  return (ok and type(t) == "number") and t or nil
+end
+
+local function step_visual_prewarm(fac, dt)
+  if fac == nil or fac._disposing or fac._prewarm_done or (fac._successful_creates or 0) == 0 then return end
+  if not is_finite(dt) or dt <= 0 or dt > PREWARM_MAX_FRAME_DT_S then return end
+  local cap = fac._pool_capacity or RENDER_POOL_CAPACITY
+  if (fac._pool_size or 0) >= cap then
+    fac._prewarm_done = true
+    return
+  end
+  local world, buckets = fac._world, fac._pool_buckets
+  if world == nil or type(world.CreateUnit) ~= "function" or buckets == nil then
+    fac._prewarm_done = true
+    return
+  end
+  -- 仅在宿主提供墙钟计时器时执行时间切片预热，确保单帧耗时严格受 PREWARM_BUDGET_S 约束。
+  local t0 = read_world_time_s(world)
+  if t0 == nil then return end
+  local specs, us = ArenaViewApi.Config.MESH_SPECS, fac._meters_to_units or M2U
+  local idx = fac._prewarm_idx or 1
+  local created = 0
+  while idx <= #PREWARM_MESHES and created < PREWARM_MAX_PER_FRAME do
+    if (fac._pool_size or 0) >= cap then
+      fac._prewarm_done = true
+      return
+    end
+    local mesh_id, target = PREWARM_MESHES[idx], PREWARM_TARGETS[idx]
+    if mesh_id == nil or target == nil then break end
+    local bucket = buckets[mesh_id]
+    local cur = bucket ~= nil and #bucket or 0
+    if cur >= target then
+      idx = idx + 1
+    else
+      local spec = (specs ~= nil and specs[mesh_id]) or DEFAULT_MESH_SPEC
+      local sz_t = spec.size
+      local sx, sy, sz = us / pos1(sz_t and sz_t.x), us / pos1(sz_t and sz_t.y), us / pos1(sz_t and sz_t.z)
+      local pos, scale = new_vec3(0, -100, 0), new_vec3(sx, sy, sz)
+      local ok, u = pcall(world.CreateUnit, world, "RenderUnit", {
+        Position = pos, Scale = scale, ModelVisible = false, ModelAlpha = 1,
+        UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
+      })
+      if not ok or u == nil then
+        fac._prewarm_idx = idx
+        return
+      end
+      fac._create_unit_count = (fac._create_unit_count or 0) + 1
+      if not try_mesh(u, mesh_id) then
+        destroy_raw_unit(u)
+        idx = idx + 1
+      else
+        if bucket == nil then
+          bucket = {}
+          buckets[mesh_id] = bucket
+        end
+        fac._pool_seq = (fac._pool_seq or 0) + 1
+        bucket[#bucket + 1] = {
+          unit = u, pos = pos, scale = scale, mesh_id = mesh_id, seq = fac._pool_seq, rot_dirty = false,
+        }
+        fac._pool_size = (fac._pool_size or 0) + 1
+      end
+      created = created + 1
+      local now = read_world_time_s(world)
+      if now == nil or (now - t0) >= PREWARM_BUDGET_S then break end
+    end
+  end
+  fac._prewarm_idx = idx
+  if idx > #PREWARM_MESHES then fac._prewarm_done = true end
+end
 
 local function advance_visual_clock(fac, dt)
   if not is_finite(dt) or dt <= 0 then return end
@@ -1019,6 +1130,7 @@ local function create_render_handle(fac, desc)
     destroy_handle_raw(h)
     return nil
   end
+  fac._successful_creates = (fac._successful_creates or 0) + 1
   return h
 end
 
@@ -1789,7 +1901,22 @@ end
 local function drive_control(session)
   session.control_pass = session.control_pass + 1
   if active_session == session then
-    session.channel:drain(assert(session.consume))
+    local av = session.arena_view
+    local ch = session.channel
+    local pending_n = ch._tail - ch._head + 1
+    if av ~= nil and pending_n > 1 then
+      -- 队列积压多条网络消息（如停顿后追帧）时合并中间态 3D 渲染同步，仅在批次末尾同步一次，避免 N× 雪崩。
+      session._batch_defer_render = true
+      session._batch_render_dirty = false
+      ch:drain(assert(session.consume))
+      session._batch_defer_render = false
+      if session._batch_render_dirty and active_session == session then
+        session._batch_render_dirty = false
+        av:advance(0)
+      end
+    else
+      ch:drain(assert(session.consume))
+    end
     if session.move_input ~= nil and not session.move_input.synced then mark_sync(session) end
     if session.skill_input ~= nil and not session.skill_input.synced then mark_sync(session) end
     for i = 1, #PANEL_SPECS do
@@ -1873,12 +2000,26 @@ local function advance(s, dt)
   if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.advance_clock) == "function" then
     s.visual_factory:advance_clock(dt)
   end
+  local fac = s.visual_factory
+  local misses_before = fac ~= nil and (fac._pool_misses or 0) or 0
   if valid_dt and av ~= nil then
     av:advance(dt)
-    if s.spawn_track_active then observe_spawn_telemetry(s, av:view(), false) end
+    if s.spawn_track_active then
+      if s.spawn_has_pos and fac ~= nil then
+        local delta = (fac._create_unit_count or 0) - s.spawn_create_unit_base
+        local cur_c = delta > 0 and delta or 0
+        if cur_c > s.spawn_create_unit_count then s.spawn_create_unit_count = cur_c end
+      end
+      observe_spawn_telemetry(s, av:view(), false)
+    end
   end
-  if valid_dt and dt > 0 and s.visual_factory ~= nil and type(s.visual_factory.step_animations) == "function" then
-    s.visual_factory:step_animations(0)
+  if valid_dt and dt > 0 and fac ~= nil and type(fac.step_animations) == "function" then
+    fac:step_animations(0)
+  end
+  -- 仅在本帧未发生新 RenderUnit 缺池创建时执行低预算后台预热，错开战斗创建尖峰。
+  if valid_dt and dt > 0 and fac ~= nil and type(fac.step_prewarm) == "function"
+    and (fac._pool_misses or 0) == misses_before then
+    fac:step_prewarm(dt)
   end
   reconcile_keyboard_keys(s)
   if valid_dt and inp ~= nil then inp:advance(dt) end
@@ -2030,7 +2171,10 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     s.consume = function(msg)
       local ch = msg.channel
       if ch == CH.SNAPSHOT or ch == CH.EVENT then
-        local ok, acc = pcall(av.receive_channel_message, av, msg)
+        local defer = s._batch_defer_render == true
+        -- 进入帧循环后，网络到达瞬间仅同步实体增删（structure_only），已有实体的位姿/外观交由同帧 FrameUpdate 统一刷新，消除 10Hz 双重 update。
+        local ok, acc = pcall(av.receive_channel_message, av, msg, defer, not defer and s.update_frame > 0)
+        if defer and (ch == CH.EVENT or (ok and acc)) then s._batch_render_dirty = true end
         if ch == CH.SNAPSHOT and (not ok or not acc) then return end
         if ch == CH.EVENT then
           -- 消费 30Hz 实时事件：立即刷新本地技能持有态、触发视听与预缓冲补发，不再干等 10Hz 快照。
@@ -2316,8 +2460,9 @@ function Bootstrap.create_visual_factory(options)
     _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0,
     _pool_failed_destroy = nil, _disposing = false,
     _create_unit_count = 0, _pool_hits = 0, _pool_misses = 0, _pool_evicts = 0,
+    _successful_creates = 0, _prewarm_idx = 1, _prewarm_done = false,
     create = create_render_handle, advance_clock = advance_visual_clock, step_animations = step_visual_animations,
-    dispose = dispose_visual_pool,
+    step_prewarm = step_visual_prewarm, dispose = dispose_visual_pool,
   }
 end
 
