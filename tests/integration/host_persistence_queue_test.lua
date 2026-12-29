@@ -999,17 +999,20 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       { "sh", 3, "keep-body", UP.SNAKE_BODY, 1 }, { "sh", 4, "keep-card", UP.REVIVE_TIME_CARD, 2 },
       { "v", MD.KEEP_REVIVE, 5, "keep-first" }, { "c", 3 }, { "p", MD.KEEP_REVIVE },
       { "p", UP.SNAKE_BODY, 2 }, { "p", UP.REVIVE_TIME_CARD, 2 }, { "s" },
-      { "c", 3, nil, { SNAKE_BODY = 1, REVIVE_TIME_CARD = 0 } }, { "lp", { revive = H.NIL } }, { "rv", "acc-1", 5 },
+      { "c", 3, nil, { SNAKE_BODY = 1, REVIVE_TIME_CARD = 1 } }, { "lp", { revive = H.NIL } }, { "rv", "acc-1", 5 },
     })
+    fields(lp(p2).upgrades, { SNAKE_BODY = 1, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 1 })
 
-    local reviews = 0
-    for _, e in ipairs(errs_of().purchase) do
-      if e.request_id == "keep-card" and e.stage == "post_charge_invalid" then
-        reviews = reviews + 1
-        fields(e, { account_id = "acc-1", raw_goods_id = raw_id(UP.REVIVE_TIME_CARD), error = RS.INVALID_STATE })
-      end
+    local card_receipts = {}
+    for _, r in ipairs(HH.collect_channel(fake, CH.SHOP)) do
+      if r.request_id == "keep-card" then card_receipts[#card_receipts + 1] = r end
     end
-    eq(1, reviews)
+    same({ 2, RS.PURCHASE_TIMEOUT, true, 1 }, {
+      #card_receipts, card_receipts[1].reason, card_receipts[2].ok, card_receipts[2].level,
+    })
+    for _, e in ipairs(errs_of().purchase) do
+      assert.are_not.equal("keep-card", e.request_id)
+    end
     run(p2, { { "w" }, { "b", 6, "after-card-review", UP.MAGNET }, { "c", 4 } })
 
     reset()

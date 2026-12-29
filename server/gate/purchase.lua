@@ -49,7 +49,8 @@ for _, reason in pairs(RR) do VALID_REASONS[reason] = true end
 ---@field seen_prompted { ids: table<string, boolean>, order: string[] }
 ---@field sent_receipts { ids: table<string, boolean>, order: string[] }
 
-local function is_state_free(p) return VALID_PRODUCTS[p] and p ~= Protocol.UPGRADES.REVIVE_TIME_CARD end
+-- 五项永久强化均为账号级持久化升级，离开当次复活等待后的迟到到账仍可入账；两种按次付费复活不在此列。
+local function is_state_free(p) return VALID_PRODUCTS[p] == true end
 
 -- 待支付槽位：5 项永久强化各自独立；两张付费复活共享当次复活互斥组。
 local function slot_key_for(product)
