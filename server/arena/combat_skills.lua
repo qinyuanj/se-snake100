@@ -16,7 +16,7 @@ local FIRE_EFFECT_TICKS = assert(math.tointeger(FIRE_CFG.EXPAND_EFFECT_DURATION_
 local SLASH_EFFECT_TICKS = assert(math.tointeger(SCALPEL_CFG.SLASH_EFFECT_DURATION_S * TICK_RATE))
 local SCALPEL_LEN_M, SCALPEL_W_M, SCALPEL_HALF_W_M = SCALPEL_CFG.LENGTH_M, SCALPEL_CFG.WIDTH_M, SCALPEL_CFG.HALF_WIDTH_M
 local SLASH_QUERY_R_M = math.sqrt(SCALPEL_LEN_M * SCALPEL_LEN_M + SCALPEL_HALF_W_M * SCALPEL_HALF_W_M)
-local GRID_COLS, SEGMENT_STRIDE = SpatialGrid.GRID_COLS, SpatialGrid.SEGMENT_STRIDE
+local GRID_COLS = SpatialGrid.GRID_COLS
 
 local CombatSkills = {}
 
@@ -158,11 +158,8 @@ function CombatSkills.cast_scalpel(state, snake, events)
       end
       local entry = segment_head[cell] or 0
       while entry ~= 0 do
-        local snake_slot = assert(math.tointeger((entry - 1) // SEGMENT_STRIDE + 1))
-        local seg_idx = assert(math.tointeger((entry - 1) % SEGMENT_STRIDE + 1))
+        local snake_slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
         local victim_snake = snakes[snake_slot]
-        local victim_next = victim_snake ~= nil and victim_snake.segment_grid_next or nil
-        local next_entry = victim_next ~= nil and (victim_next[seg_idx] or 0) or 0
         if victim_snake ~= nil and victim_snake.in_use and seg_idx <= (victim_snake.segment_count or 0) then
           SpatialGrid.add_candidate(grid, snake_slot, token)
         end

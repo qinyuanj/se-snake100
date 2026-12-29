@@ -25,13 +25,14 @@ local GEOMETRY_EPSILON_M = 1e-9
 local BOUNDARY_AVOID_M = AI_CFG.BOUNDARY_AVOID_DISTANCE_M
 local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
 local GRID_COLS, GRID_ROWS = SpatialGrid.GRID_COLS, SpatialGrid.GRID_ROWS
-local CELL_SIZE_M, SEGMENT_STRIDE = SpatialGrid.CELL_SIZE_M, SpatialGrid.SEGMENT_STRIDE
+local CELL_SIZE_M = SpatialGrid.CELL_SIZE_M
 local SCALPEL_LEN_M, SCALPEL_HALF_W_M = AI_CFG.SCALPEL_DETECT_LENGTH_M, AI_CFG.SCALPEL_DETECT_WIDTH_M / 2
-local SELF_CONTACT_IGNORED_SEGMENTS = assert(math.tointeger(AI_CFG.SELF_TURN_IGNORED_SEGMENTS))
+-- 自身蛇身接触右转的服务器专属决策参数：头颈忽略前 3 节自身蛇身；离线确定性仿真定标 240° 以内最小转弯圆急转零误触。
+local SELF_CONTACT_IGNORED_SEGMENTS = 3
 local SELF_CONTACT_FIRST_SEGMENT = SELF_CONTACT_IGNORED_SEGMENTS + 1
 local SELF_CONTACT_HITBOX_SCALE = Config.SNAKE.COLLISION_HITBOX_SCALE
-local SELF_TURN_ANGLE_RAD = math.rad(AI_CFG.SELF_TURN_ANGLE_DEG)
-local SELF_TURN_COOLDOWN_TICKS = assert(math.tointeger(AI_CFG.SELF_TURN_COOLDOWN_S * Config.TICK_RATE))
+local SELF_TURN_ANGLE_RAD = math.rad(90)
+local SELF_TURN_COOLDOWN_TICKS = assert(math.tointeger(0.5 * Config.TICK_RATE))
 local SELF_TURN_ARRIVAL_EPSILON_RAD = 1e-9
 
 local IMMEDIATE_SKILLS = {
@@ -81,11 +82,8 @@ local function has_self_body_contact(state, snake, slot, tick, grid)
     for col = min_col, max_col do
       local entry = segment_head[row_offset + col] or 0
       while entry ~= 0 do
-        local owner_slot = (entry - 1) // SEGMENT_STRIDE + 1
-        local seg_idx = (entry - 1) % SEGMENT_STRIDE + 1
+        local owner_slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
         local owner = snakes[owner_slot]
-        local seg_next = owner ~= nil and owner.segment_grid_next or nil
-        local next_entry = seg_next ~= nil and (seg_next[seg_idx] or 0) or 0
         if owner_slot == slot and seg_idx >= SELF_CONTACT_FIRST_SEGMENT and seg_idx <= segment_count then
           local seg_x, seg_y = owner.segment_x_m, owner.segment_y_m
           local sx, sy = seg_x and seg_x[seg_idx] or nil, seg_y and seg_y[seg_idx] or nil
@@ -170,11 +168,8 @@ local function grid_should_cast(state, snake, skill, grid)
     for col = min_col, max_col do
       local entry = segment_head[row_offset + col] or 0
       while entry ~= 0 do
-        local slot = assert(math.tointeger((entry - 1) // SEGMENT_STRIDE + 1))
-        local seg_idx = assert(math.tointeger((entry - 1) % SEGMENT_STRIDE + 1))
+        local slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
         local enemy = snakes[slot]
-        local seg_next = enemy ~= nil and enemy.segment_grid_next or nil
-        local next_entry = seg_next ~= nil and (seg_next[seg_idx] or 0) or 0
         if enemy ~= nil and is_valid_enemy(enemy, self_id) and seg_idx <= (math.tointeger(enemy.segment_count) or 0) then
           local seg_x, seg_y = enemy.segment_x_m, enemy.segment_y_m
           local sx, sy = seg_x and seg_x[seg_idx] or nil, seg_y and seg_y[seg_idx] or nil
@@ -401,11 +396,14 @@ local function step_snake(state, snake, slot, events, tick, grid, placed_dirty)
       snake.ai_self_turn_active = false
     end
   end
-  local self_contact = false
-  if not near_boundary then self_contact = has_self_body_contact(state, snake, slot, tick, grid) end
   local armed = snake.ai_self_turn_armed ~= false
+  -- 回场与触边转向优先于右转，但仍需检测脱离接触以在满冷却时重装；其余热路径不额外查询。
+  local self_contact = false
+  if (not armed and cooldown == 0) or (armed and not near_boundary) then
+    self_contact = has_self_body_contact(state, snake, slot, tick, grid)
+  end
   if not armed then
-    if not near_boundary and not self_contact and cooldown == 0 then
+    if not self_contact and cooldown == 0 then
       snake.ai_self_turn_armed = true
     end
   elseif not near_boundary and self_contact and cooldown == 0 and not active_turn then
