@@ -368,17 +368,17 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.is_false(card_btn:simulate_click())
     assert.is_true(g("shop_REVIVE_TIME_CARD_status").Text == "复活等待 -5s" and cd.Text == "6.0s")
     apply_r(p, true, UP.REVIVE_TIME_CARD, "wrong-buy-req", true,
-      { level = 9, max_level = 12, currency = gold, balance = 1, revive_remaining_ticks = 0 }, false)
+      { level = 9, max_level = 99, currency = gold, balance = 1, revive_remaining_ticks = 0 }, false)
     assert_btn(card_btn, false, C.BTN_BLUE, "减时卡")
-    assert.are.equal("0/12", g("shop_REVIVE_TIME_CARD_level").Text)
+    assert.are.equal("0/99", g("shop_REVIVE_TIME_CARD_level").Text)
     apply_r(p, true, UP.REVIVE_TIME_CARD, "buy-card-1", true,
-      { level = 1, max_level = 12, cost = 5, currency = gold, balance = 15, revive_remaining_ticks = 0 })
+      { level = 1, max_level = 99, cost = 5, currency = gold, balance = 15, revive_remaining_ticks = 0 })
     assert_btn(card_btn, true, C.BTN_BLUE, "减时卡")
     assert_btn(coin_btn, false, C.BTN_GOLD, "乐园币")
-    assert.is_true(g("shop_REVIVE_TIME_CARD_level").Text == "1/12" and cd.Text == "0.0s"
+    assert.is_true(g("shop_REVIVE_TIME_CARD_level").Text == "1/99" and cd.Text == "0.0s"
       and g("mode_paradise_coin_status").Text == "不可用" and g("feedback_text").Text == "购买成功")
     p:Update(make_snap({ shop = make_shop({ SPEED = { 2, 30, 15 } }) }, true))
-    assert.is_true(g("shop_REVIVE_TIME_CARD_level").Text == "1/12" and cd.Text == "0.0s")
+    assert.is_true(g("shop_REVIVE_TIME_CARD_level").Text == "1/99" and cd.Text == "0.0s")
     assert_btn(coin_btn, false, C.BTN_GOLD, "乐园币")
 
     local fail_ex = { reason = REASONS.INSUFFICIENT_FUNDS, level = 9, max_level = 30, currency = gold, balance = 77 }
@@ -418,7 +418,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       tick = 340, gold = 50, coins = 100, rev = { 0, { MODES.FREE, MODES.PARADISE_COIN } },
       shop = make_shop({
         SNAKE_BODY = { 99, 99, 5 }, SPEED = { 3, 30, 15 }, SIZE = { 30, 30, 10 },
-        MAGNET = { 1, 30, 20, true }, REVIVE_TIME_CARD = { 2, 12, 5 },
+        MAGNET = { 1, 30, 20, true }, REVIVE_TIME_CARD = { 2, 99, 5 },
       }),
     }))
     assert.is_true(cd:is_effectively_visible() and cd.Text == "0.0s" and g("mode_paradise_coin_price").Text == "100"
@@ -430,7 +430,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       { "SIZE", "永久变大", "10", "30/30", "体型间距 +10%", "已满级", true },
       { "SPEED", "永久加速", "15", "3/30", "出生速度 +10%", "购买", false },
       { "MAGNET", "永久吸力", "20", "1/30", "吸收半径 +0.5m", "不可用", true },
-      { "REVIVE_TIME_CARD", "减时卡", "5", "2/12", "复活等待 -5s", "购买", false },
+      { "REVIVE_TIME_CARD", "减时卡", "5", "2/99", "复活等待 -5s", "购买", false },
     }) do
       local k = "shop_" .. s[1]
       local icon = g(k .. "_price_icon")
@@ -520,27 +520,27 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
 
     local function csnap(tick, lv, rem)
       return make_snap({
-        tick = tick, rev = { rem, { MODES.FREE }, 180 }, shop = make_shop({ [card_prod] = { lv, 12, 5 } }),
+        tick = tick, rev = { rem, { MODES.FREE }, 180 }, shop = make_shop({ [card_prod] = { lv, 99, 5 } }),
       })
     end
 
-    local nr = { entity_id = 7, level = 12, max_level = 12, revive_remaining_ticks = 0 }
-    local or_ = { entity_id = 7, level = 11, max_level = 12, revive_remaining_ticks = 30 }
+    local nr = { entity_id = 7, level = 99, max_level = 99, revive_remaining_ticks = 0 }
+    local or_ = { entity_id = 7, level = 98, max_level = 99, revive_remaining_ticks = 30 }
     for _, by_snap in ipairs({ false, true }) do
       _, p, g = open_panel(csnap(100, 10, 180))
       timeout_order(p, true, card_prod, "card-old")
       assert.is_true(g("shop_REVIVE_TIME_CARD_button").TouchEnabled)
       begin_ok(p, true, card_prod, "card-new")
       if by_snap then
-        p:Update(csnap(101, 12, 0))
+        p:Update(csnap(101, 99, 0))
       else
         apply_r(p, true, card_prod, "card-new", true, nr)
         p:Update(csnap(100, 10, 180))
       end
       local b4, lv4, cd4 = g("shop_REVIVE_TIME_CARD_button"), g("shop_REVIVE_TIME_CARD_level"), g("countdown_value")
-      assert.is_true(lv4.Text == "12/12" and cd4.Text == "0.0s" and not b4.TouchEnabled)
+      assert.is_true(lv4.Text == "99/99" and cd4.Text == "0.0s" and not b4.TouchEnabled)
       apply_r(p, true, card_prod, "card-old", true, or_)
-      assert.is_true(lv4.Text == "12/12" and cd4.Text == "0.0s" and not b4.TouchEnabled)
+      assert.is_true(lv4.Text == "99/99" and cd4.Text == "0.0s" and not b4.TouchEnabled)
       apply_r(p, true, card_prod, "card-old", true, or_, false)
       if by_snap then
         assert.is_true(p:view().shop_by_id[card_prod].pending)
@@ -563,7 +563,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     p:Update(make_snap({ tick = 102 }, true))
     begin_ok(p, true, card_prod, "new-card")
     apply_r(p, true, card_prod, "old-card", true, {
-      entity_id = 7, level = 2, max_level = 12, revive_remaining_ticks = 0,
+      entity_id = 7, level = 2, max_level = 99, revive_remaining_ticks = 0,
     })
     local pv = p:view()
     assert.is_true(pv.shop_by_id[card_prod].level == 2 and pv.remaining_ticks == 180

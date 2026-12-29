@@ -25,7 +25,7 @@ local SHOP_SPECS = {
   { key = "SIZE", effect = "体型间距 +10%", label = "购买", touch = true },
   { key = "SPEED", effect = "出生速度 +10%", label = "不可用", touch = false },
   { key = "MAGNET", effect = "吸收半径 +0.5m", label = "待确认", touch = false },
-  { key = "REVIVE_TIME_CARD", effect = "复活等待 -5s", label = "购买", touch = true },
+  { key = "REVIVE_TIME_CARD", effect = "复活等待 -5s", label = "已满级", touch = false },
 }
 local CD_EFFECT = "倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化"
 local SHOP_OK = { ["购买"] = true, ["已满级"] = true, ["待确认"] = true, ["不可用"] = true }
@@ -47,9 +47,10 @@ local function make_fixture(tick, rem, modes)
   local shop = {}
   for _, it in ipairs(SHOP_SPECS) do
     local s = Config.PERMANENT_UPGRADES[it.key]
+    local at_max = it.key == "SNAKE_BODY" or it.key == "REVIVE_TIME_CARD"
     shop[it.key] = {
-      level = it.key == "SNAKE_BODY" and s.MAX_LEVELS or 0, max_level = s.MAX_LEVELS,
-      price_gold_beans = s.PRICE_GOLD_BEANS, at_max_level = it.key == "SNAKE_BODY", unavailable = it.key == "SPEED",
+      level = at_max and s.MAX_LEVELS or 0, max_level = s.MAX_LEVELS,
+      price_gold_beans = s.PRICE_GOLD_BEANS, at_max_level = at_max, unavailable = it.key == "SPEED",
     }
   end
   return { tick = tick, local_player = {
@@ -151,9 +152,11 @@ local function assert_shop(r, lk, it, is_m)
   if lv == nil or st == nil or btn == nil or lbl == nil then return end
   local touch = lbl.Text == "购买"
   if is_m then touch = it.touch end
-  local live_ok = type(lv.Text) == "string" and lv.Text:match("^%d+/%d+$") ~= nil
-    and (it.key ~= "SNAKE_BODY" or lv.Text:match("/99$") ~= nil) and SHOP_OK[lbl.Text] == true
-  r:assert(p .. "_state", st.Text == it.effect and ((is_m and lbl.Text == it.label) or (not is_m and live_ok)))
+  local max_99 = it.key == "SNAKE_BODY" or it.key == "REVIVE_TIME_CARD"
+  local lv_ok = type(lv.Text) == "string" and lv.Text:match("^%d+/%d+$") ~= nil
+    and (not max_99 or lv.Text:match("/99$") ~= nil)
+  r:assert(p .. "_level_text", lv_ok, tostring(lv.Text))
+  r:assert(p .. "_state", st.Text == it.effect and ((is_m and lbl.Text == it.label) or (not is_m and SHOP_OK[lbl.Text] == true)))
   assert_btn(r, p, btn, touch, touch and COLOR.BTN_BLUE or COLOR.BTN_DISABLED)
 end
 

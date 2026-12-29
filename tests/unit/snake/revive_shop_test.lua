@@ -211,7 +211,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
   it("五种永久强化按规格售价扣费，并从 Config 读取等级与限购", function()
     for _, sp in ipairs({
       { BODY, 5, 99 }, { SPD, 15, 30 }, { Protocol.UPGRADES.SIZE, 10, 30 },
-      { Protocol.UPGRADES.MAGNET, 20, 30 }, { CARD, 5, 12 },
+      { Protocol.UPGRADES.MAGNET, 20, 30 }, { CARD, 5, 99 },
     }) do
       local prod, price, max_lvl = sp[1], sp[2], sp[3]
       H.assert_fields(UP[prod], { PRICE_GOLD_BEANS = price, MAX_LEVELS = max_lvl })
@@ -222,7 +222,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
     end
   end)
 
-  it("永久强化满级边界：蛇身 99 级 100 节、三属性 30 档上限、减时卡 12 张保底 1 秒并拒绝超限", function()
+  it("永久强化满级边界：蛇身 99 级 100 节、三属性 30 档上限、减时卡 99 张保底 1 秒并拒绝超限", function()
     local bsim, bt = dead_sim({ gold_beans = UP.SNAKE_BODY.PRICE_GOLD_BEANS, permanent_levels = { SNAKE_BODY = 98 } })
     buy_at(bsim, "acc-1", 3, "buy-body-99", BODY, bt + 1)
     assert.are.equal(99, lp(bsim).upgrades.SNAKE_BODY)
@@ -245,15 +245,15 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
     assert.are.same({ speed_tier = 30, size_tier = 30, magnet_tier = 30 }, asim:snapshot("acc-1").snakes[1].attributes)
 
     local price = UP.REVIVE_TIME_CARD.PRICE_GOLD_BEANS
-    local csim, ct, cid, cw = dead_sim({ gold_beans = price * 2, permanent_levels = { REVIVE_TIME_CARD = 11 } })
+    local csim, ct, cid, cw = dead_sim({ gold_beans = price * 2, permanent_levels = { REVIVE_TIME_CARD = 98 } })
     assert.are.equal(WAIT_MIN, cw.total_ticks)
-    buy_at(csim, "acc-1", 3, "buy-card-12", CARD, ct + 1)
-    assert.is_true(lp(csim).upgrades.REVIVE_TIME_CARD == 12 and lp(csim).shop.REVIVE_TIME_CARD.at_max_level
+    buy_at(csim, "acc-1", 3, "buy-card-99", CARD, ct + 1)
+    assert.is_true(lp(csim).upgrades.REVIVE_TIME_CARD == 99 and lp(csim).shop.REVIVE_TIME_CARD.at_max_level
       and lp(csim).gold_beans == price * 2)
     H.assert_fields(lp(csim).revive, { total_ticks = WAIT_MIN, remaining_ticks = WAIT_MIN - 1 })
     csim:drain_events()
-    buy_expect(csim, "acc-1", 4, "buy-card-13", CARD, ct + 2, cid, false, 12, 12, Protocol.REJECTION_REASONS.MAX_LEVEL)
-    assert.is_true(lp(csim).upgrades.REVIVE_TIME_CARD == 12 and lp(csim).gold_beans == price * 2)
+    buy_expect(csim, "acc-1", 4, "buy-card-100", CARD, ct + 2, cid, false, 99, 99, Protocol.REJECTION_REASONS.MAX_LEVEL)
+    assert.is_true(lp(csim).upgrades.REVIVE_TIME_CARD == 99 and lp(csim).gold_beans == price * 2)
   end)
 
   it("提供只读购买预检与宿主确认应用入口，并拒绝未知键与未知商品", function()
@@ -261,7 +261,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
     local sim = alive_sim({ gold_beans = cfg.PRICE_GOLD_BEANS * 2, permanent_levels = { SPEED = 2 } })
     local dead_id, dt = sim:snapshot().snakes[1].entity_id, SPAWN_TICK + PROT_TICKS
     for _, lv in ipairs({
-      { UNKNOWN_UPGRADE = 1 }, { SPEED = 3, LEGACY_UNKNOWN = 0 }, { SNAKE_BODY = 100 }, { REVIVE_TIME_CARD = 13 },
+      { UNKNOWN_UPGRADE = 1 }, { SPEED = 3, LEGACY_UNKNOWN = 0 }, { SNAKE_BODY = 100 }, { REVIVE_TIME_CARD = 100 },
     }) do
       local ok, err = sim:set_account_context("acc-1", { permanent_levels = lv })
       assert.is_true(ok == false and type(err) == "string")
@@ -311,7 +311,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
   it("v3 流式快照保持 5 项 ReviveShop 固定输出顺序并与只读快照投影一致", function()
     local sim = dead_sim({
       gold_beans = 60,
-      permanent_levels = { SNAKE_BODY = 4, SPEED = 30, SIZE = 7, MAGNET = 1, REVIVE_TIME_CARD = 12 },
+      permanent_levels = { SNAKE_BODY = 4, SPEED = 30, SIZE = 7, MAGNET = 1, REVIVE_TIME_CARD = 99 },
     }, "acc-order")
     local snap = sim:snapshot("acc-order")
     local wire = assert(sim:write_snapshot_wire(1, "acc-order", Protocol.SnapshotEncoder.new()))
@@ -329,7 +329,7 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       SPEED = { level = 30, max_level = 30, price_gold_beans = 15, at_max_level = true },
       SIZE = { level = 7, max_level = 30, price_gold_beans = 10, at_max_level = false },
       MAGNET = { level = 1, max_level = 30, price_gold_beans = 20, at_max_level = false },
-      REVIVE_TIME_CARD = { level = 12, max_level = 12, price_gold_beans = 5, at_max_level = true },
+      REVIVE_TIME_CARD = { level = 99, max_level = 99, price_gold_beans = 5, at_max_level = true },
     }, dec.local_player.shop)
   end)
 end)

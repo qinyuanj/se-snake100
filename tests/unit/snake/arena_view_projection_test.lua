@@ -7,7 +7,7 @@ local TICK_S = 1 / Kernel.Config.TICK_RATE
 local NIL, near, fields = ArenaHelpers.NIL, ArenaHelpers.near, ArenaHelpers.assert_fields
 local SHOP_BASE = {
   { "SNAKE_BODY", 2, 20, 5, false }, { "SPEED", 30, 30, 15, true },
-  { "SIZE", 1, 30, 10, false }, { "MAGNET", 0, 30, 20, false }, { "REVIVE_TIME_CARD", 12, 12, 5, true },
+  { "SIZE", 1, 30, 10, false }, { "MAGNET", 0, 30, 20, false }, { "REVIVE_TIME_CARD", 99, 99, 5, true },
 }
 
 local function merge(base, extra)

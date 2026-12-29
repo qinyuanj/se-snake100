@@ -111,6 +111,13 @@ ReviveConfig.SHOP_ROWS = {
   },
 }
 
+-- 等级文案 “当前/上限” 的最宽字符数，供布局在最窄画幅保证零截断。
+ReviveConfig.SHOP_LEVEL_CHARS = 0
+for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
+  local chars = #tostring(row.default_max_level) * 2 + 1
+  if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
+end
+
 local REASON_LABELS = {
   [REASONS.INVALID_STATE] = "当前状态不可操作",
   [REASONS.INSUFFICIENT_FUNDS] = "余额不足",
