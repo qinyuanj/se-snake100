@@ -102,6 +102,7 @@ function M.make(state)
     mode = state.initial_pointer_mode or "SelectColor",
     joy_vec_x = 0, joy_vec_y = 0, joy_len = 0, revive_remaining = 0, revive_total = state.revive_ticks or 2,
     color_index = 3, pointer_held = false,
+    x_m = state.pointer_x_m or 2, y_m = state.pointer_y_m or 3,
   }
   if state.has_local_snake ~= false and state.initial_pointer_mode == "HUD" then
     prod_state.mode = "HUD"
@@ -170,7 +171,8 @@ function M.make(state)
     return n
   end
   make_node("color_modal_bg", 500, 250, 900, 580)
-  make_node("color_3_button", 420, 380, 140, 56)
+  local color = state.pointer_button or {}
+  local button = make_node("color_3_button", color.x or 420, color.y or 380, color.w or 140, color.h or 56)
   make_node("color_1_button", 560, 380, 140, 56)
   make_node("hud_card_bg", 24, 780, 240, 280)
   make_node("revive_root", 0, 0, root_w, root_h)
@@ -276,6 +278,11 @@ function M.make(state)
       LookVector = { x = 0, y = -0.5, z = -0.866 },
     },
   }
+  if state.camera_basis then
+    local cb = state.camera_basis
+    current_camera.CFrame.RightVector = { x = cb.right_x, y = 0, z = cb.right_z }
+    current_camera.CFrame.LookVector = { x = cb.look_x, y = 0, z = cb.look_z }
+  end
   local eui_manager = {
     GetRootNode = function() refresh_nodes(); return ui_root end,
     GetDeviceResolution = function()
@@ -315,6 +322,16 @@ function M.make(state)
   end
   function user_input_service:GetJoystickMoveLength()
     return prod_state.joy_len
+  end
+  if color.world then
+    function ui_root:GetWorldPosition() return self.Position end
+    function button:GetWorldPosition() return color.world end
+    function button:ConvertToWorldPosition(point)
+      return { x = color.world.x + point.x, y = color.world.y + point.y }
+    end
+    function user_input_service:ConvertUIToScreenPosition(point)
+      return { x = point.x * view_w / root_w, y = (root_h - point.y) * view_h / root_h }
+    end
   end
 
   local game = {
@@ -362,13 +379,17 @@ function M.make(state)
       if prod_state.revive_remaining == 0 and not state.pointer_auto_revive_noop then
         prod_state.has_snake = true
         prod_state.mode = "HUD"
+        prod_state.x_m = state.revive_x_m or prod_state.x_m
+        prod_state.y_m = state.revive_y_m or prod_state.y_m
+        prod_state.golden_ticks = 0
+        prod_state.revived_once = true
       end
     end
     local snakes = {}
     if prod_state.has_snake then
       snakes[1] = {
         entity_id = 101, kind = "player", account_id = "acc-local", color_index = prod_state.color_index or 3,
-        x_m = 2, y_m = 3, heading_rad = prod_state.heading, score = prod_state.score,
+        x_m = prod_state.x_m, y_m = prod_state.y_m, heading_rad = prod_state.heading, score = prod_state.score,
         held_skill = prod_state.held_skill, attributes = { speed_tier = 1, size_tier = 1, magnet_tier = 1 },
         buffs = { golden_bell_ticks = prod_state.golden_ticks }, segments = {},
       }
@@ -415,6 +436,7 @@ function M.make(state)
       prod_state.score = fields.value or prod_state.score
     elseif type(fields) == "table" and fields.action == "immortal.on" then
       if state.immortal_gm_fail then return false, "gm_immortal_failed" end
+      if state.revive_immortal_gm_fail and prod_state.revived_once then return false, "revive_immortal_failed" end
       prod_state.golden_ticks = math.floor((fields.value or 120) * 30)
     elseif type(fields) == "table" and fields.action == "quick.kill" and not state.pointer_kill_noop then
       prod_state.has_snake = false
@@ -513,6 +535,7 @@ function M.make(state)
       require = sandbox_require(state, platform, bootstrap),
       game = game, RemoteEvent = remote_event,
       editor = { GetService = function(_, name) return game:GetService(name) end },
+      Vector2 = { New = function(x, y) return { x = x, y = y } end },
       Enums = {
         GameViewRatio = { Ratio4X3 = "Ratio4X3", Free = "Free" },
         CoreGuiType = { Joystick = 1 },
@@ -581,7 +604,12 @@ function M.make(state)
         local ui_dy = -dy_s * root_h / 720
         local mag = math.sqrt(ui_dx * ui_dx + ui_dy * ui_dy)
         if mag > 2 and allow_turn then
-          local wx, wz = -ui_dx / mag, -ui_dy / mag
+          local cf = current_camera.CFrame
+          local rl = math.sqrt(cf.RightVector.x * cf.RightVector.x + cf.RightVector.z * cf.RightVector.z)
+          local ll = math.sqrt(cf.LookVector.x * cf.LookVector.x + cf.LookVector.z * cf.LookVector.z)
+          local jdx, jdy = ui_dx / mag, ui_dy / mag
+          local wx = (cf.RightVector.x / rl) * jdx + (cf.LookVector.x / ll) * jdy
+          local wz = (cf.RightVector.z / rl) * jdx + (cf.LookVector.z / ll) * jdy
           if state.pointer_drag_wrong_sign then wx, wz = -wx, -wz end
           prod_state.heading = math.atan(wz, wx)
         end
@@ -672,10 +700,16 @@ function M.make(state)
           return handle_pointer_script(argv)
         end
       end
+      if has_arg(argv, "editor-instances") then
+        local instances = state.editor_instances or { { pid = 4242, http_port = 19858, map_id = "map-default" } }
+        return state.editor_instances_exit or 0, dkjson.encode({ ok = true, instances = instances }), ""
+      end
       if has_arg(argv, "status") then
         calls.status = calls.status + 1
         if use_dynamic_play then
+          local initial = state.initial_status or {}
           return 0, dkjson.encode({
+            map_id = initial.map_id, map_name = initial.map_name,
             in_game_runtime = sim_in_game, editor_state = sim_editor_state,
             edit_mode = sim_editor_state == "idle" and not sim_in_game, play_session = sim_session,
           }), ""

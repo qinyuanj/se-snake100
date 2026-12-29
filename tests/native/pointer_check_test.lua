@@ -206,6 +206,63 @@ describe("真实桌面指针抽检编排", function()
     assert.are.equal(0, report.summary.warningCount)
   end)
 
+  local target = { pid = 4242, http_port = 19858, map_id = "map-target", map_name = "目标地图" }
+  local other = { pid = 8383, http_port = 19857, map_id = "map-other", map_name = "另一张地图" }
+  local duplicate = { pid = 8383, http_port = 19857, map_id = target.map_id, map_name = target.map_name }
+  local initial = { in_game_runtime = false, editor_state = "idle", map_id = target.map_id, map_name = target.map_name }
+
+  for _, tc in ipairs({
+    { name = "指定端口命中同图的唯一实例", selector = "19858", neighbor = duplicate },
+    { name = "指定 PID 命中同图的唯一实例", selector = "4242", neighbor = duplicate },
+    { name = "指定地图名", selector = "目标地图", neighbor = other },
+    { name = "默认实例按 status.map_id 定位", neighbor = other },
+  }) do
+    it(tc.name .. " 后所有指针动作都绑定目标进程和窗口", function()
+      local deps, calls = make_pointer_fake({
+        initial_status = initial, editor_instances = { tc.neighbor, target },
+      })
+      local args = { "--tier", "pointer", "--timeout", "5" }
+      if tc.selector then
+        args[#args + 1], args[#args + 2] = "--editor-instance", tc.selector
+      end
+      assert.are.equal(0, smoke.run(deps, assert(smoke.parse_args(args))))
+      assert.is_true(fake.has_arg(calls.pointer_calls[1], "probe"))
+      assert.are.equal("4242", fake.arg_value(calls.pointer_calls[1], "-TargetPid"))
+      assert.is_true(#calls.pointer_events > 0)
+      for _, event in ipairs(calls.pointer_events) do
+        assert.are.equal("4242", fake.arg_value(event.argv, "-TargetPid"), event.action)
+        assert.are.equal("123456", fake.arg_value(event.argv, "-Hwnd"), event.action)
+      end
+      for _, argv in ipairs(calls.argv) do
+        if fake.has_arg(argv, "play") or fake.has_arg(argv, "exec") then
+          assert.are.equal("4242", fake.arg_value(argv, "--editor-instance"))
+        end
+      end
+    end)
+  end
+
+  for _, tc in ipairs({
+    { name = "端口属于另一张地图", selector = "19857", neighbor = other, code = "TARGET_INSTANCE_UNRESOLVED" },
+    { name = "同名实例有歧义", selector = "目标地图", neighbor = duplicate, code = "TARGET_INSTANCE_AMBIGUOUS" },
+    { name = "实例查询失败", list_exit = 1, code = "TARGET_INSTANCE_LIST_FAILED" },
+    { name = "探针命中其他进程", pid = 8383, hwnd = 123456, code = "TARGET_PROCESS_MISMATCH" },
+    { name = "探针返回空句柄", pid = 4242, hwnd = 0, code = "TARGET_WINDOW_INVALID" },
+  }) do
+    it(tc.name .. " 时停止试玩前置检查，零输入", function()
+      local deps, calls = make_pointer_fake({
+        initial_status = initial, editor_instances = { target, tc.neighbor }, editor_instances_exit = tc.list_exit,
+        pointer_probe = { ok = true, hwnd = tc.hwnd, pid = tc.pid, viewport_screen = { width = 1280, height = 720 } },
+      })
+      assert.are.equal(1, smoke.run(deps, { tier = "pointer", editor_instance = tc.selector, timeout = 3 }))
+      local report = report_of(calls)
+      assert.are.equal("failed", report.pointer.status)
+      assert.are.equal(tc.code, report.pointer.diagnostic)
+      assert.are.equal(tc.pid and 1 or 0, #calls.pointer_calls)
+      assert.are.equal(0, #calls.pointer_events)
+      assert.are.equal(0, calls.plays)
+    end)
+  end
+
   for _, tc in ipairs({
     { name = "拖拽后朝向不变", opt = { pointer_drag_no_turn = true }, step = "turn_right" },
     { name = "拖拽后朝向朝反方向偏转", opt = { pointer_drag_wrong_sign = true }, step = "turn_right" },
@@ -224,6 +281,96 @@ describe("真实桌面指针抽检编排", function()
       assert.are.equal(0, #calls.directions)
     end)
   end
+
+  it("蛇已朝向拖动目标时仍须观察到摇杆响应", function()
+    local deps, calls = make_pointer_fake({ initial_heading = math.pi })
+    local capture = deps.capture_split
+    local first = true
+    deps.capture_split = function(spec)
+      if first and fake.has_arg(spec.argv, "drag") then
+        first = false
+        return 0, dkjson.encode({ ok = true, held = true }), ""
+      end
+      return capture(spec)
+    end
+    assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+    local steps = report_of(calls).pointer.steps
+    assert.is_false(steps.turn_right.ok)
+    assert.are.equal("未响应", steps.turn_right.reason)
+    assert.is_nil(steps.turn_up)
+  end)
+
+  it("成功报告保留转向角度和复活后再次开启保护的记录", function()
+    local deps, calls, prod = make_pointer_fake({})
+    assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+    local pr = report_of(calls).pointer
+    assert.is_true(pr.steps.revive_immortal and pr.steps.revive_immortal.ok)
+    for name, step in pairs(pr.steps) do
+      assert.is_true(step.ok, name)
+      assert.is_nil(step.reason, "成功步骤不应带 reason: " .. name)
+    end
+    for _, name in ipairs({ "turn_right", "turn_up", "alternate_drag" }) do
+      local detail = pr.steps[name].detail
+      assert.is_table(detail, "缺少方向实测 detail: " .. name)
+      assert.is_number(detail.expected_heading)
+      assert.is_number(detail.signed_diff)
+      assert.is_number(detail.error_after)
+    end
+    local actions = {}
+    for _, command in ipairs(calls.gm_actions) do actions[#actions + 1] = command.action end
+    assert.are.same({ "immortal.on", "quick.kill", "immortal.on" }, actions)
+    assert.is_true(prod.golden_ticks > 0, "复活后应重新开启金钟罩保护")
+  end)
+
+  it("出生靠近负边界时先向左再向下拖，复活后依据新位置换向", function()
+    local deps, calls = make_pointer_fake({ pointer_x_m = -80, pointer_y_m = -60, revive_x_m = 80, revive_y_m = 10 })
+    assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+    local steps = report_of(calls).pointer.steps
+    assert.is_true(steps.turn_left and steps.turn_left.ok)
+    assert.is_true(steps.release_left and steps.release_left.ok)
+    assert.is_true(steps.turn_down and steps.turn_down.ok)
+    assert.is_true(steps.release_down and steps.release_down.ok)
+    assert.is_nil(steps.turn_right)
+    assert.is_nil(steps.turn_up)
+    local drags = {}
+    for _, ev in ipairs(calls.pointer_events) do
+      if ev.action == "drag" then drags[#drags + 1] = ev end
+    end
+    assert.is_true(drags[1].points[#drags[1].points].x < drags[1].points[1].x, "首次负向水平拖拽屏幕应向左")
+    assert.is_true(drags[2].points[#drags[2].points].y > drags[2].points[1].y, "第二次负向竖直拖拽屏幕应向下")
+    assert.is_true(drags[3].points[#drags[3].points].x > drags[3].points[1].x, "复活点 x=80 时换点拖拽应沿世界 -x 即屏幕右方")
+    near(steps.turn_left.detail.expected_heading, 0)
+    near(steps.turn_down.detail.expected_heading, math.pi / 2)
+    near(steps.alternate_drag.detail.expected_heading, math.pi)
+  end)
+
+  it("相机旋转后按世界方向选择复活后的拖动方向", function()
+    local deps, calls = make_pointer_fake({
+      camera_basis = { right_x = 0, right_z = -1, look_x = 1, look_z = 0 },
+      revive_x_m = -71.43, revive_y_m = 58.14,
+    })
+    assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+    local drag = report_of(calls).pointer.steps.alternate_drag
+    assert.is_true(drag.ok)
+    near(drag.detail.expected_heading, -math.pi / 2)
+    near(drag.detail.error_after, 0)
+  end)
+
+  it("复活后保护命令发送失败时，停止换点拖拽并返回失败", function()
+    local deps, calls, prod = make_pointer_fake({ revive_immortal_gm_fail = true })
+    assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+    local pr = report_of(calls).pointer
+    assert.is_true(pr.steps.revive_hidden.ok)
+    assert.is_true(pr.steps.revive_return.ok)
+    assert.is_false(pr.steps.revive_immortal.ok)
+    assert.is_nil(pr.steps.alternate_drag)
+    local drags = 0
+    for _, ev in ipairs(calls.pointer_events) do
+      if ev.action == "drag" then drags = drags + 1 end
+    end
+    assert.are.equal(2, drags, "二次保护失败不得发送复活后拖拽")
+    assert.is_false(prod.pointer_held)
+  end)
 
   it("日志错误零容忍、--allow-warnings 放宽告警，最终日志检查在 play stop 前", function()
     local err_deps, err_calls = make_pointer_fake({ error_count = 2 })
@@ -299,6 +446,7 @@ describe("真实桌面指针抽检编排", function()
     local rel_deps, rel_calls = make_pointer_fake({ pointer_release_fail = true })
     assert.are.equal(1, smoke.run(rel_deps, { tier = "pointer", timeout = 3 }))
     assert.are.equal("failed", report_of(rel_calls).pointer.status)
+    assert.is_false(report_of(rel_calls).pointer.release_ok)
   end)
 
   it("C2/S3：map_geom 透传 probe 的 dpi_scale 且官方分数坐标优先映射节点落点", function()
@@ -326,6 +474,55 @@ describe("真实桌面指针抽检编排", function()
     assert.is_true(#calls.pointer_events >= 4)
     local first_click = calls.pointer_events[1]
     assert.is_true(first_click.points[1].x > 100 and first_click.points[1].y > 60)
+  end)
+
+  for _, tc in ipairs({
+    { name = "官方投影按按钮局部中心换算左上原点屏幕坐标", world = { x = 1022, y = 488 }, x = 842, y = 440 },
+    { name = "缺少转换接口时按父链回退到按钮中心", x = 198, y = 757 },
+  }) do
+    it(tc.name, function()
+      local deps, calls = make_pointer_fake({
+        view_width = 1280, view_height = 720,
+        pointer_button = { x = 56, y = 12, w = 181, h = 44, world = tc.world },
+      })
+      assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+      local click = calls.pointer_events[1]
+      assert.are.equal("click", click.action)
+      assert.are.same({ x = tc.x, y = tc.y }, click.points[1])
+    end)
+  end
+
+  for _, action in ipairs({ "click", "drag" }) do
+    it(action .. " 中断且驱动未能抬键时补发一次释放，保留失败结果", function()
+      local deps, calls = make_pointer_fake({})
+      local capture = deps.capture_split
+      deps.capture_split = function(spec)
+        if fake.has_arg(spec.argv, action) then
+          return 1, dkjson.encode({ ok = false, held = true, reason = "LEFTUP 注入失败" }), ""
+        end
+        return capture(spec)
+      end
+      assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+      local report = report_of(calls).pointer
+      assert.are.equal("failed", report.status)
+      assert.are.equal(action == "click" and 1 or 2, #calls.pointer_events)
+      assert.are.equal("release", calls.pointer_events[#calls.pointer_events].action)
+      assert.is_true(report.stop_ok)
+    end)
+  end
+
+  it("按住期间采样抛错也释放鼠标并结束本轮试玩", function()
+    local deps, calls, prod = make_pointer_fake({})
+    local sleep = deps.sleep
+    deps.sleep = function(ms)
+      if prod.pointer_held then error("采样中断", 0) end
+      sleep(ms)
+    end
+    assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+    local report = report_of(calls).pointer
+    assert.are.equal("采样中断", report.reason)
+    assert.is_false(prod.pointer_held)
+    assert.is_true(report.stop_ok)
   end)
 
   it("C1：POINTER_STATE_CODE 暴露倒计时剩余 tick、读取原生摇杆状态且不再依赖旧节点", function()

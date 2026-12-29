@@ -9,6 +9,7 @@ param(
   [double]$StepMs = 18,
   [int]$SubSteps = 4,
   [long]$Hwnd = 0,
+  [int]$TargetPid = 0,
   [double]$VpWidth = 0,
   [double]$VpHeight = 0
 )
@@ -55,6 +56,7 @@ public static class SeSnakePointerNative
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -134,11 +136,13 @@ function Get-VirtualScreen {
   [pscustomobject]@{ left = $vx; top = $vy; width = $vw; height = $vh }
 }
 
-function Find-ClientWindow {
+function Find-ClientWindow([int]$TargetPid = 0) {
   $tops = [SeSnakePointerNative]::TopWindows()
   $visibleTop = 0
   foreach ($h in $tops) { if ([SeSnakePointerNative]::IsWindowVisible($h)) { $visibleTop++ } }
-  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'client' -or $_.ProcessName -eq 'editor' })
+  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    ($_.ProcessName -eq 'client' -or $_.ProcessName -eq 'editor') -and ($TargetPid -le 0 -or [int]$_.Id -eq $TargetPid)
+  })
   $pidSet = @{}
   foreach ($p in $procs) { $pidSet[[int]$p.Id] = $true }
   if ($procs.Count -eq 0) {
@@ -230,32 +234,52 @@ function ConvertTo-NormPoints {
   return $norm
 }
 
-function Select-TargetHwnd {
-  if ($Hwnd -gt 0 -and [SeSnakePointerNative]::IsWindow([IntPtr][long]$Hwnd)) { return [IntPtr][long]$Hwnd }
-  $found = Find-ClientWindow
-  if (-not $found.ok) { return [IntPtr]::Zero }
-  return [IntPtr]$found.hwnd
+function Resolve-TargetWindow {
+  if ($Hwnd -eq 0) { return Find-ClientWindow -TargetPid $TargetPid }
+  $h = [IntPtr]$Hwnd
+  if (-not [SeSnakePointerNative]::IsWindow($h)) {
+    return [pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_INVALID"; reason = "目标窗口句柄已失效" }
+  }
+  if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($h) -ne $TargetPid) {
+    return [pscustomobject]@{ ok = $false; code = "TARGET_PROCESS_MISMATCH"; reason = "目标窗口不属于指定编辑器进程" }
+  }
+  return [pscustomobject]@{ ok = $true; hwnd = $h }
 }
 
+function Assert-InputTarget([IntPtr]$Window) {
+  if ([SeSnakePointerNative]::GetForegroundWindow() -ne $Window) {
+    throw "目标窗口已失去前台焦点"
+  }
+  if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($Window) -ne $TargetPid) {
+    throw "目标窗口进程已改变"
+  }
+}
+
+$pressed = $false
+$released = $false
 try {
+  if ($Action -eq 'release') {
+    $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+    Finish-Json ([pscustomobject]@{ ok = $okUp; action = "release" }) $(if ($okUp) { 0 } else { 1 })
+  }
+
   if ($Action -eq 'probe') {
-    $found = Find-ClientWindow
+    $found = Find-ClientWindow -TargetPid $TargetPid
     if (-not $found.ok) { $info = $found | Select-Object *; Finish-Json $info 0 }
     Finish-Json (Build-ViewportInfo $found) 0
   }
 
-  $targetHwnd = Select-TargetHwnd
-  if ($targetHwnd -eq [IntPtr]::Zero) {
-    Finish-Json ([pscustomobject]@{ ok = $false; code = "NO_CLIENT_WINDOW"; reason = "执行指针动作前未找到可用窗口" }) 1
+  $target = Resolve-TargetWindow
+  if (-not $target.ok) {
+    Finish-Json ([pscustomobject]@{ ok = $false; code = $target.code; diagnostic = $target.code; action = $Action; reason = $target.reason }) 1
   }
-  if ($Action -ne 'release') {
-    [SeSnakePointerNative]::SetForegroundWindow($targetHwnd) | Out-Null
-    Start-Sleep -Milliseconds 120
-  }
-
-  if ($Action -eq 'release') {
-    $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
-    Finish-Json ([pscustomobject]@{ ok = $okUp; action = "release" }) $(if ($okUp) { 0 } else { 1 })
+  $targetHwnd = [IntPtr]$target.hwnd
+  [SeSnakePointerNative]::SetForegroundWindow($targetHwnd) | Out-Null
+  Start-Sleep -Milliseconds 120
+  if ([SeSnakePointerNative]::GetForegroundWindow() -ne $targetHwnd) {
+    Finish-Json ([pscustomobject]@{
+      ok = $false; code = "TARGET_WINDOW_NOT_FOREGROUND"; action = $Action; reason = "目标窗口未切换到前台"
+    }) 1
   }
 
   $norm = @(ConvertTo-NormPoints)
@@ -263,49 +287,56 @@ try {
     Finish-Json ([pscustomobject]@{ ok = $false; code = "INVALID_POINTS"; reason = "缺少有效屏幕坐标点" }) 1
   }
 
-  $moveOk = $true
-  $moveErr = ""
-  if ($Action -eq 'click') {
-    $m0 = [SeSnakePointerNative]::MoveNorm($norm[0].dx, $norm[0].dy)
-    if (-not $m0) { $moveOk = $false; $moveErr = "click 初始 MoveNorm SendInput 返回 0（可能被 UIPI/桌面权限拦截）" }
+  $keepPressed = $false
+  $reason = ""
+  $moveOk = [SeSnakePointerNative]::MoveNorm($norm[0].dx, $norm[0].dy)
+  try {
+    if (-not $moveOk) { throw "$Action 起点 MoveNorm SendInput 返回 0" }
     Start-Sleep -Milliseconds 20
-    $down = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
+    Assert-InputTarget $targetHwnd
+    $pressed = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
+    if (-not $pressed) { throw "$Action LEFTDOWN 注入失败" }
     Start-Sleep -Milliseconds ([int][Math]::Max(10, $HoldMs))
-    $up = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
-    $okClick = $moveOk -and $down -and $up
-    $reason = $(if ($okClick) { '' } elseif (-not $moveOk) { $moveErr } else { 'LeftButton SendInput 注入失败' })
-    Finish-Json ([pscustomobject]@{ ok = $okClick; action = "click"; move_ok = $moveOk; reason = $reason }) $(if ($okClick) { 0 } else { 1 })
-  }
 
-  $first = $norm[0]
-  $mFirst = [SeSnakePointerNative]::MoveNorm($first.dx, $first.dy)
-  if (-not $mFirst) { $moveOk = $false; $moveErr = "drag 起点 MoveNorm SendInput 返回 0" }
-  Start-Sleep -Milliseconds 20
-  $pressed = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
-  Start-Sleep -Milliseconds ([int][Math]::Max(10, $HoldMs))
-  $stepsCount = [Math]::Max(1, $SubSteps)
-  for ($i = 1; $i -lt $norm.Count; $i++) {
-    $prev = $norm[$i - 1]; $curr = $norm[$i]
-    for ($s = 1; $s -le $stepsCount; $s++) {
-      $t = $s / $stepsCount
-      $dx = Clamp-Int ($prev.dx + ($curr.dx - $prev.dx) * $t) 0 65535
-      $dy = Clamp-Int ($prev.dy + ($curr.dy - $prev.dy) * $t) 0 65535
-      $mStep = [SeSnakePointerNative]::MoveNorm($dx, $dy)
-      if (-not $mStep) {
-        $moveOk = $false
-        if ($moveErr -eq "") { $moveErr = "drag 路径第 " + $i + " 段插值 MoveNorm SendInput 返回 0" }
+    if ($Action -eq 'drag') {
+      $stepsCount = [Math]::Max(1, $SubSteps)
+      for ($i = 1; $i -lt $norm.Count; $i++) {
+        $prev = $norm[$i - 1]
+        $curr = $norm[$i]
+        for ($s = 1; $s -le $stepsCount; $s++) {
+          $t = $s / $stepsCount
+          $dx = Clamp-Int ($prev.dx + ($curr.dx - $prev.dx) * $t) 0 65535
+          $dy = Clamp-Int ($prev.dy + ($curr.dy - $prev.dy) * $t) 0 65535
+          Assert-InputTarget $targetHwnd
+          $moveOk = [SeSnakePointerNative]::MoveNorm($dx, $dy)
+          if (-not $moveOk) { throw "drag 路径第 $i 段插值 MoveNorm SendInput 返回 0" }
+          Start-Sleep -Milliseconds ([int][Math]::Max(1, $StepMs))
+        }
       }
-      Start-Sleep -Milliseconds ([int][Math]::Max(1, $StepMs))
+      Start-Sleep -Milliseconds ([int][Math]::Max(0, $HoldMs))
+    }
+    Assert-InputTarget $targetHwnd
+    $keepPressed = $Action -eq 'drag' -and $NoRelease
+  } catch {
+    $reason = $_.Exception.Message
+  } finally {
+    if ($pressed -and -not $keepPressed) {
+      $released = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+      if (-not $released) { $reason = "$reason $Action LEFTUP 注入失败".Trim() }
     }
   }
-  Start-Sleep -Milliseconds ([int][Math]::Max(0, $HoldMs))
-  $released = $false
-  if (-not $NoRelease) {
-    $released = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+
+  $result = [ordered]@{
+    ok = ($reason -eq ""); action = $Action; move_ok = $moveOk; reason = $reason
+    held = ($pressed -and -not $released); released = $released
   }
-  $ok = $moveOk -and $pressed -and ($NoRelease -or $released)
-  $reason = $(if ($ok) { "" } elseif (-not $moveOk) { $moveErr } elseif (-not $pressed) { "drag LEFTDOWN 注入失败" } else { "drag LEFTUP 注入失败" })
-  Finish-Json ([pscustomobject]@{ ok = $ok; action = "drag"; move_ok = $moveOk; released = $released; held = [bool]$NoRelease; points = $norm.Count; reason = $reason }) $(if ($ok) { 0 } else { 1 })
+  if ($Action -eq 'drag') {
+    $result.points = $norm.Count
+  }
+  Finish-Json $result $(if ($result.ok) { 0 } else { 1 })
 } catch {
-  Finish-Json ([pscustomobject]@{ ok = $false; code = "POINTER_SCRIPT_ERROR"; reason = $_.Exception.Message }) 1
+  Finish-Json ([pscustomobject]@{
+    ok = $false; code = "POINTER_SCRIPT_ERROR"; reason = $_.Exception.Message
+    held = ($pressed -and -not $released)
+  }) 1
 }
