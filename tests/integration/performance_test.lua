@@ -998,3 +998,356 @@ describe("宿主快照广播定标行为", function()
     assert.is_nil(snake_ids[far_entity_id], "死亡坐标远处的其他蛇必须剔除")
   end)
 end)
+
+describe("客户端尾部尖峰确定性回归", function()
+  local FakeHost = require("tests.support.fake_host")
+  local FakeWorld = require("tests.support.fake_world")
+  local Helpers = require("tests.support.arena_test_helpers")
+
+  it("满载快照线格式解码就地归一化，堆分配倍率不超过 4.5x 且保留严格语义", function()
+    local room = FullRoom.new({ segment_scores = { 80, 60, 50, 40, 30 } })
+    local encoder = Protocol.SnapshotEncoder.new()
+    local wire = room:write_snapshot(1, room.account_ids[1], encoder)
+    assert.is_true(#wire >= 4096, "满载快照线格式应达到真实多蛇体积")
+
+    local decoded = assert(Protocol.decode(wire))
+    assert.is_nil(getmetatable(decoded), "解码结果顶层不得残留 wire 元表")
+    assert.is_nil(getmetatable(decoded.snakes), "解码结果数组不得残留 wire 元表")
+    assert.are.same(assert(Protocol.validate_message(decoded)), decoded)
+
+    -- 转义字符与非法控制字符边界契约仍严格有效
+    local escaped_msg = assert(Protocol.decode(assert(Protocol.encode(
+      Protocol.new_message(Protocol.MESSAGE_TYPES.GM_COMMAND, 9, {
+        request_id = "esc-1", action = "note", text = 'line1\n"quoted"\\slash',
+      })
+    ))))
+    assert.are.equal('line1\n"quoted"\\slash', escaped_msg.text)
+    local bad, bad_err = Protocol.decode('{"version":3,"channel":"snake:command","type":"enter_room","seq":1,"request_id":"bad\nctrl"}')
+    assert.is_nil(bad)
+    assert.are.equal(Protocol.ERRORS.MALFORMED_WIRE, bad_err)
+
+    -- 预热 2 次排除首次字符串驻留后连续解码 20 份快照（修前约 12.3x，修后约 3.4x）。
+    for _ = 1, 2 do assert(Protocol.decode(wire)) end
+    collectgarbage("collect")
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local before_kb = heap_kb()
+    local iterations = 20
+    for _ = 1, iterations do
+      assert(Protocol.decode(wire))
+    end
+    local growth_kb = heap_kb() - before_kb
+    collectgarbage("restart")
+
+    local per_snap_kb = growth_kb / iterations
+    local wire_kb = #wire / KB
+    local ratio = per_snap_kb / wire_kb
+    assert.is_true(
+      ratio <= 4.5,
+      string.format("快照解码单次分配倍率超标：%.2fx（%.2f KiB / %.2f KiB，阈值 <= 4.5x）", ratio, per_snap_kb, wire_kb)
+    )
+  end)
+
+  it("只读 Vector3 宿主下稳态移动实体零冗余 Scale 写入且 Vector3 分配减半", function()
+    local fake = FakeHost.new()
+    fake:install()
+    local world, restore_world = FakeWorld.install(fake)
+    local v3_calls, pos_writes, scale_writes = 0, 0, 0
+    local orig_v3 = _G.Vector3
+    _G.Vector3 = {
+      New = function(x, y, z)
+        v3_calls = v3_calls + 1
+        return setmetatable({}, {
+          __index = { x = x, y = y, z = z },
+          __newindex = function() error("Vector3 component is read-only") end,
+        })
+      end,
+    }
+    world.on_write = function(_, key)
+      if key == "Position" then
+        pos_writes = pos_writes + 1
+      elseif key == "Scale" then
+        scale_writes = scale_writes + 1
+      end
+    end
+
+    local ok, err = pcall(function()
+      local factory = assert(ClientApp.Bootstrap.create_visual_factory())
+      local handles = {}
+      local count = 40
+      for i = 1, count do
+        handles[i] = assert(factory:create({
+          kind = "SnakeSegment", mesh_id = "official://mesh/59274",
+          x_m = i * 0.5, y_m = 0, diameter_m = 1.0, height_m = 0.5,
+        }))
+      end
+
+      -- 清零初始创建计数，进入 30 帧等直径纯平移稳态窗口。
+      v3_calls, pos_writes, scale_writes = 0, 0, 0
+      local frames = 30
+      for f = 1, frames do
+        for i = 1, count do
+          handles[i]:update({
+            kind = "SnakeSegment", mesh_id = "official://mesh/59274",
+            x_m = i * 0.5 + f * 0.2, y_m = f * 0.1, diameter_m = 1.0, height_m = 0.5,
+          })
+        end
+      end
+      local expected_updates = count * frames
+      assert.are.equal(expected_updates, pos_writes, "每帧位移应精确写入一次 Position")
+      assert.are.equal(0, scale_writes, "尺寸未变时不得重复写入 Scale")
+      assert.are.equal(expected_updates, v3_calls, "只读 Vector3 仅应为变动的 Position 构造，不得为不变 Scale 分配")
+
+      -- 尺寸真实变化时必须立即同步 Scale。
+      handles[1]:update({
+        kind = "SnakeSegment", mesh_id = "official://mesh/59274",
+        x_m = 10, y_m = 10, diameter_m = 1.5, height_m = 0.75,
+      })
+      assert.are.equal(1, scale_writes, "实体直径变化后必须写入一次 Scale")
+
+      for i = 1, count do handles[i]:destroy() end
+      factory:dispose()
+    end)
+
+    _G.Vector3 = orig_v3
+    restore_world()
+    fake:uninstall()
+    if not ok then error(err, 0) end
+  end)
+
+  it("时间切片后台预热按单帧预算填充高频对象池，20 颗 Food10 爆豆与 15 节蛇身突发零 pool_miss", function()
+    local fake = FakeHost.new()
+    fake:install()
+    local world, restore_world = FakeWorld.install(fake)
+    -- 通过标准引擎方法 World:GetServerTime 提供模拟墙钟：每次 CreateUnit 推进 3ms（> 2.5ms 单帧预算）。
+    local clock_s = 10.0
+    local orig_create = _G.World.CreateUnit
+    _G.World.GetServerTime = function() return clock_s end
+    _G.World.CreateUnit = function(w, ut, vals)
+      clock_s = clock_s + 0.003
+      return orig_create(w, ut, vals)
+    end
+
+    local ok, err = pcall(function()
+      assert.is_true(ClientApp.Bootstrap.init({ local_account_id = "acc-1" }))
+      local fac = assert(ClientApp.Bootstrap.create_visual_factory())
+      assert.is_true(ClientApp.Bootstrap.attach_visual_factory(fac))
+
+      local snap_remote = fake:remote(Protocol.CHANNELS.SNAPSHOT)
+      local function push_snap(seq, tick, snakes, pickups)
+        snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+          Helpers.make_snapshot({ seq = seq, tick = tick, snakes = snakes, pickups = pickups })
+        )))
+      end
+
+      -- 首帧建立 1 条基础蛇激活世界渲染管线
+      local hero = Helpers.make_snake({ entity_id = 1, account_id = "acc-1", x_m = 0, y_m = 0 })
+      push_snap(1, 3, { hero }, {})
+      local prev_total = assert(ClientApp.Bootstrap.telemetry()).total_create_unit_count
+
+      -- 连续 360 帧空闲健康帧：受 2.5ms 预算约束，每帧预热至多创建 1 个 RenderUnit。
+      local max_per_frame_creates = 0
+      for _ = 1, 360 do
+        fake:advance_frame(1 / 60)
+        local now_total = assert(ClientApp.Bootstrap.telemetry()).total_create_unit_count
+        local delta = now_total - prev_total
+        if delta > max_per_frame_creates then max_per_frame_creates = delta end
+        prev_total = now_total
+      end
+      assert.are.equal(1, max_per_frame_creates, "单帧耗时超过预算时预热必须严格切片为每帧至多 1 个")
+      local pre_burst = assert(ClientApp.Bootstrap.telemetry())
+      assert.is_true(pre_burst.pool_size >= 340, "预热完成后对象池应就绪高频与技能库存，实际 " .. tostring(pre_burst.pool_size))
+
+      -- 模拟大蛇阵亡瞬间爆出 20 颗 Food10 + 15 节新敌蛇身同时入镜
+      local burst_pickups = {}
+      for i = 1, 20 do
+        burst_pickups[i] = {
+          entity_id = 500 + i, pickup_kind = Protocol.PICKUP_KINDS.FOOD10,
+          x_m = 2 + i * 0.5, y_m = 2, pool = Protocol.PICKUP_POOLS.DROP,
+        }
+      end
+      local segs = {}
+      for i = 1, 15 do segs[i] = { x_m = -2 - i * 0.6, y_m = 3 } end
+      local enemy = Helpers.make_snake({
+        entity_id = 2, kind = Protocol.ENTITY_KINDS.NPC, x_m = -2, y_m = 3, segments = segs,
+      })
+      push_snap(2, 6, { hero, enemy }, burst_pickups)
+      fake:advance_frame(1 / 60)
+
+      local after_burst = assert(ClientApp.Bootstrap.telemetry())
+      assert.are.equal(
+        pre_burst.pool_misses, after_burst.pool_misses,
+        "预热后 20 颗 Food10 爆豆 + 15 节蛇身突发应 0 pool_miss"
+      )
+      assert.is_true(
+        (after_burst.pool_hits - pre_burst.pool_hits) >= 36,
+        "突发 36 个高频实体应全部命中对象池"
+      )
+      assert.are.equal(0, after_burst.pool_evicts, "提升容量至 416 后预热与突发不得触发池驱逐")
+
+      assert.is_true(ClientApp.Bootstrap.dispose())
+      assert.are.equal(#world.created, world.destroy_count, "dispose 后全部预热与活跃 RenderUnit 必须零泄漏销毁")
+    end)
+
+    restore_world()
+    fake:uninstall()
+    if not ok then error(err, 0) end
+  end)
+
+  it("视野瞬切全量替换同 mesh 实体时先回收入池再借池创建，空池场景零新增 pool_miss", function()
+    local fake = FakeHost.new()
+    fake:install()
+    local world, restore_world = FakeWorld.install(fake)
+
+    local ok, err = pcall(function()
+      assert.is_true(ClientApp.Bootstrap.init({ local_account_id = "acc-1" }))
+      local fac = assert(ClientApp.Bootstrap.create_visual_factory())
+      assert.is_true(ClientApp.Bootstrap.attach_visual_factory(fac))
+
+      local snap_remote = fake:remote(Protocol.CHANNELS.SNAPSHOT)
+      local function make_food10_batch(id_base, x_offset)
+        local list = {}
+        for i = 1, 25 do
+          list[i] = {
+            entity_id = id_base + i, pickup_kind = Protocol.PICKUP_KINDS.FOOD10,
+            x_m = x_offset + i * 0.5, y_m = 0, pool = Protocol.PICKUP_POOLS.DROP,
+          }
+        end
+        return list
+      end
+
+      -- 首视野 25 颗 Food10（空池，未启用预热，全部新建 25 个 RenderUnit）
+      snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+        Helpers.make_snapshot({ seq = 1, tick = 3, snakes = {}, pickups = make_food10_batch(100, 0) })
+      )))
+      local after_first = assert(ClientApp.Bootstrap.telemetry())
+      assert.are.equal(25, after_first.total_create_unit_count)
+      assert.are.equal(0, after_first.pool_size)
+
+      -- 视野瞬切到另一片区域：旧 25 颗全部离镜、新 25 颗全部入镜。
+      -- Sweep-before-Create 须先回收旧 25 颗入池，再借池复用，0 新增 CreateUnit / 0 pool_miss。
+      snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+        Helpers.make_snapshot({ seq = 2, tick = 6, snakes = {}, pickups = make_food10_batch(200, 40) })
+      )))
+      local after_swap = assert(ClientApp.Bootstrap.telemetry())
+      assert.are.equal(
+        after_first.pool_misses, after_swap.pool_misses,
+        "视野瞬切全替换应先回收旧实体入池再复用，不得产生新增 pool_miss"
+      )
+      assert.are.equal(25, after_swap.total_create_unit_count)
+      assert.are.equal(25, after_swap.pool_hits)
+
+      assert.is_true(ClientApp.Bootstrap.dispose())
+      assert.are.equal(#world.created, world.destroy_count)
+    end)
+
+    restore_world()
+    fake:uninstall()
+    if not ok then error(err, 0) end
+  end)
+
+  it("帧循环内快照仅做结构增删、积压多条快照合批同步，且视野外 30Hz PICKUP 事件零全量更新", function()
+    local fake = FakeHost.new()
+    fake:install()
+    local world, restore_world = FakeWorld.install(fake)
+
+    local ok, err = pcall(function()
+      local factory = NoAllocVisualFactory.new()
+      assert.is_true(ClientApp.Bootstrap.init({ local_account_id = "acc-1" }))
+      assert.is_true(ClientApp.Bootstrap.attach_visual_factory(factory))
+
+      local snap_remote = fake:remote(Protocol.CHANNELS.SNAPSHOT)
+      local ev_remote = fake:remote(Protocol.CHANNELS.EVENT)
+      local hero = Helpers.make_snake({
+        entity_id = 1, account_id = "acc-1", x_m = 0, y_m = 0,
+        segments = { { x_m = -1, y_m = 0 }, { x_m = -2, y_m = 0 } },
+      })
+      local visible_pickups = {}
+      for i = 1, 10 do
+        visible_pickups[i] = {
+          entity_id = 100 + i, pickup_kind = Protocol.PICKUP_KINDS.FOOD1,
+          x_m = 3 + i, y_m = 1, pool = Protocol.PICKUP_POOLS.NATURAL,
+        }
+      end
+      snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+        Helpers.make_snapshot({ seq = 1, tick = 3, snakes = { hero }, pickups = visible_pickups })
+      )))
+      fake:advance_frame(1 / 60)
+
+      -- 1) 进入帧循环后收到单条结构不变的快照：structure_only 应跳过全部已有实体的重复 update。
+      local updates_before_single = factory.update_count
+      snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+        Helpers.make_snapshot({
+          seq = 2, tick = 6,
+          snakes = { Helpers.make_snake({
+            entity_id = 1, account_id = "acc-1", x_m = 0.4, y_m = 0,
+            segments = { { x_m = -0.6, y_m = 0 }, { x_m = -1.6, y_m = 0 } },
+          }) },
+          pickups = visible_pickups,
+        })
+      )))
+      assert.are.equal(
+        updates_before_single, factory.update_count,
+        "帧循环内单条快照到达时已有实体应跳过重复 update，交由同帧 advance 统一刷新"
+      )
+
+      -- 2) 视野外 NPC 拾取事件（pickup_id 不在当前可见拾取物中）：20 次事件不得触发实体渲染全量 update。
+      local updates_before_ev = factory.update_count
+      for k = 1, 20 do
+        local ev_msg = assert(Protocol.new_message(Protocol.MESSAGE_TYPES.EVENT, 10 + k, {
+          events = { {
+            event_type = Protocol.EVENT_TYPES.PICKUP, tick = 6 + k, entity_id = 99,
+            pickup_id = 9000 + k, pickup_kind = Protocol.PICKUP_KINDS.FOOD1,
+            x_m = 80, y_m = 80, score_delta = 1,
+          } },
+        }))
+        ev_remote:FireAllClients(assert(Protocol.encode_envelope(ev_msg)))
+      end
+      assert.are.equal(
+        updates_before_ev, factory.update_count,
+        "视野外 PICKUP 事件不得触发 entity_renderer 全量 update"
+      )
+      assert.are.equal(10, #ClientApp.Bootstrap.view().pickups)
+
+      -- 3) 帧内积压 10 条连续快照（经相机属性回调在 in_frame 期间灌入通道）：帧出口合批仅同步一次。
+      local injected = false
+      local orig_cam = _G.World.CurrentCamera
+      local cam_proxy = setmetatable({}, {
+        __index = orig_cam,
+        __newindex = function(_, key, val)
+          orig_cam[key] = val
+          if key == "Pitch" and not injected then
+            injected = true
+            for s = 3, 12 do
+              local moved = Helpers.make_snake({
+                entity_id = 1, account_id = "acc-1", x_m = s * 0.5, y_m = 0,
+                segments = { { x_m = s * 0.5 - 1, y_m = 0 }, { x_m = s * 0.5 - 2, y_m = 0 } },
+              })
+              snap_remote:FireAllClients(assert(Protocol.encode_envelope(
+                Helpers.make_snapshot({ seq = s, tick = s * 3, snakes = { moved }, pickups = visible_pickups })
+              )))
+            end
+          end
+        end,
+      })
+      _G.World.CurrentCamera = cam_proxy
+
+      local updates_before_burst = factory.update_count
+      fake:advance_frame(1 / 60)
+      local burst_updates = factory.update_count - updates_before_burst
+      assert.is_true(injected, "应通过帧内回调成功注入 10 条积压快照")
+      assert.are.equal(36, ClientApp.Bootstrap.view().latest_tick, "合批后视图必须推进至最新第 12 条快照")
+      assert.is_true(
+        burst_updates <= 32,
+        "10 条积压快照应合批渲染，实际 update 次数过多: " .. tostring(burst_updates)
+      )
+
+      assert.is_true(ClientApp.Bootstrap.dispose())
+    end)
+
+    assert(world ~= nil)
+    restore_world()
+    fake:uninstall()
+    if not ok then error(err, 0) end
+  end)
+end)

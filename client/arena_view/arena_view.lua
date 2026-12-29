@@ -95,25 +95,37 @@ function Renderer.new(factory)
   return setmetatable({ _factory = factory, _handles = {}, _generation = 0 }, Renderer)
 end
 
-function Renderer:sync(descriptors)
+function Renderer:sync(descriptors, structure_only)
   self._generation = self._generation + 1
   local gen, handles = self._generation, self._handles
-  for i = 1, type(descriptors) == "table" and #descriptors or 0 do
+  local n = type(descriptors) == "table" and #descriptors or 0
+  local has_new = false
+  -- 1) 先标记继续存活的实体；structure_only 时跳过已存在实体的冗余位姿更新（交由同帧 advance 统一刷新）。
+  for i = 1, n do
     local d = descriptors[i]
     local slot = handles[d.id]
-    if slot == nil then
-      local handle = self._factory:create(d)
-      if handle ~= nil then handles[d.id] = { handle = handle, generation = gen } end
-    else
+    if slot ~= nil then
       slot.generation = gen
-      slot.handle:update(d)
+      if not structure_only then slot.handle:update(d) end
+    else
+      has_new = true
     end
   end
+  -- 2) 先把离开视野的旧实体回收到对象池，再为新实体借池创建，避免切视野/重生时误触发大批量 pool_miss。
   local key = next(handles)
   while key ~= nil do
     local next_key, slot = next(handles, key), handles[key]
     if slot.generation ~= gen then destroy_handle(handles, key, slot) end
     key = next_key
+  end
+  if not has_new then return end
+  -- 3) 从已回收的池中创建新实体句柄。
+  for i = 1, n do
+    local d = descriptors[i]
+    if handles[d.id] == nil then
+      local handle = self._factory:create(d)
+      if handle ~= nil then handles[d.id] = { handle = handle, generation = gen } end
+    end
   end
 end
 
@@ -125,16 +137,16 @@ function Renderer:dispose()
   return all_destroyed
 end
 
-local function sync_streams(self, sync_visual, sync_entity)
+local function sync_streams(self, sync_visual, sync_entity, structure_only)
   if sync_visual and self._visual_renderer ~= nil then
-    pcall(self._visual_renderer.sync, self._visual_renderer, self._visual_model:descriptors())
+    pcall(self._visual_renderer.sync, self._visual_renderer, self._visual_model:descriptors(), structure_only)
   end
   if sync_entity and self._entity_renderer ~= nil then
-    pcall(self._entity_renderer.sync, self._entity_renderer, self._entity_model:sync(self._projection:view()))
+    pcall(self._entity_renderer.sync, self._entity_renderer, self._entity_model:sync(self._projection:view()), structure_only)
   end
 end
 
-local function handle_message(self, message, validate)
+local function handle_message(self, message, validate, defer_render, structure_only)
   if type(message) == "table" and message.type == Protocol.MESSAGE_TYPES.EVENT then
     local events = message.events
     if validate then
@@ -151,11 +163,11 @@ local function handle_message(self, message, validate)
       if type(e) == "table" then
         local et = e.event_type
         if et == Protocol.EVENT_TYPES.PICKUP then
-          if self._projection:mark_pickup_consumed(e.pickup_id, e.tick) then
+          if self._projection:mark_pickup_consumed(e.pickup_id, e.tick, true) then
             entity_dirty, proj_dirty = true, true
           end
           if e.entity_id == local_eid and e.pickup_kind ~= nil and Config.SKILLS[e.pickup_kind] ~= nil then
-            if self._projection:note_local_pickup_skill(e.entity_id, e.pickup_kind, e.tick) then
+            if self._projection:note_local_pickup_skill(e.entity_id, e.pickup_kind, e.tick, true) then
               proj_dirty = true
             end
           end
@@ -169,14 +181,23 @@ local function handle_message(self, message, validate)
     if proj_dirty then self._projection:advance(0) end
     self._feedback:route_events(events, local_eid, cam.x_m, cam.y_m, self._on_local_pickup)
     self._visual_model:apply_events(events)
-    sync_streams(self, true, entity_dirty)
+    if defer_render then
+      self._visual_sync_pending = true
+    else
+      sync_streams(self, true, entity_dirty, structure_only)
+    end
     return false
   end
   local recv = validate and self._projection.receive_message or self._projection.receive_normalized_message
   local accepted, err, normalized = recv(self._projection, message)
   if not accepted then return false, err end
   self._visual_model:apply_snapshot(normalized)
-  sync_streams(self, true, true)
+  if defer_render then
+    self._visual_sync_pending = true
+  else
+    sync_streams(self, true, true, structure_only)
+    if structure_only then self._visual_sync_pending = true end
+  end
   return true
 end
 
@@ -191,6 +212,7 @@ end
 ---@alias VRend { _visual_model: ClientVisualModel, _entity_renderer: ClientVisualRenderer?, _disposed: boolean }
 ---@class ClientArenaView: VCore, VRend
 ---@field _visual_renderer ClientVisualRenderer?
+---@field _visual_sync_pending boolean
 ---@field _feedback ClientFeedbackRouter
 ---@field _on_local_pickup fun(entity_id: integer, strength: number)
 local ArenaView = {}
@@ -218,7 +240,7 @@ function ArenaView.new(options)
   })
   local self = setmetatable({
     _projection = proj, _entity_model = entity_model,
-    _visual_model = visual_model, _feedback = feedback, _disposed = false,
+    _visual_model = visual_model, _feedback = feedback, _disposed = false, _visual_sync_pending = false,
     _on_local_pickup = function(eid, strength) entity_model:trigger_head_pulse(eid, strength) end,
   }, ArenaView)
   if options.factory ~= nil then
@@ -235,10 +257,13 @@ function ArenaView:receive_message(message)
 end
 
 -- 内部调用约定：仅供 client.gate Channel:receive_wire 已解码归一化的消息复用；外部纯数据必须走 receive_message。
+-- defer_render 为 true 时将 3D 渲染同步合批到批次末尾；structure_only 为 true 时仅同步实体增删，跳过已有实体的重复位姿更新。
 ---@param message table
+---@param defer_render boolean?
+---@param structure_only boolean?
 ---@return boolean, string?
-function ArenaView:receive_channel_message(message)
-  return handle_message(self, message, false)
+function ArenaView:receive_channel_message(message, defer_render, structure_only)
+  return handle_message(self, message, false, defer_render == true, structure_only == true)
 end
 
 ---@param delta_seconds number
@@ -248,7 +273,8 @@ function ArenaView:advance(delta_seconds)
   self._entity_model:advance_pulses(delta_seconds)
   local view = self._projection:view()
   self._feedback:observe_frame(view, delta_seconds)
-  local visual_dirty = self._visual_model:sync_snake_poses(view.snakes)
+  local visual_dirty = self._visual_model:sync_snake_poses(view.snakes) or self._visual_sync_pending
+  self._visual_sync_pending = false
   sync_streams(self, visual_dirty, true)
   return view
 end

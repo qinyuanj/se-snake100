@@ -636,8 +636,9 @@ end
 -- 消费 30Hz 实时 PICKUP 事件：仅对当前视野内存在的拾取物即时隐藏，忽略视野外 NPC 拾取避免全量重采样。
 ---@param pickup_id integer?
 ---@param tick integer?
+---@param defer_sample boolean?
 ---@return boolean
-function Projection:mark_pickup_consumed(pickup_id, tick)
+function Projection:mark_pickup_consumed(pickup_id, tick, defer_sample)
   if pickup_id == nil then return false end
   local curr = self._curr
   if curr == nil or curr.pickup_by_id[pickup_id] == nil then return false end
@@ -647,19 +648,22 @@ function Projection:mark_pickup_consumed(pickup_id, tick)
   local existing = self._consumed_pickups[pickup_id]
   if existing ~= nil and existing >= exp_tick then return false end
   self._consumed_pickups[pickup_id] = exp_tick
+  if not defer_sample then self:_sample(0) end
   return true
 end
 
 ---@param entity_id integer?
 ---@param skill string?
 ---@param tick integer?
+---@param defer_sample boolean?
 ---@return boolean
-function Projection:note_local_pickup_skill(entity_id, skill, tick)
+function Projection:note_local_pickup_skill(entity_id, skill, tick, defer_sample)
   if entity_id == nil or entity_id ~= self._local_entity_id or skill == nil then return false end
   local cur_tick = self._latest_tick or 0
   local exp_tick = tick ~= nil and tick or (cur_tick + 1)
   if exp_tick <= cur_tick then exp_tick = cur_tick + 1 end
   self._opt_held_skill, self._opt_held_skill_eid, self._opt_held_skill_tick = skill, entity_id, exp_tick
+  if not defer_sample then self:_sample(0) end
   return true
 end
 

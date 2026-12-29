@@ -5,6 +5,7 @@ local wire = require("common.arena_messages.wire")
 local M = {}
 local ERRORS, LIMITS, TWO_PI = definitions.ERRORS, definitions.LIMITS, math.pi * 2
 local RESERVED_KEYS = { version = true, channel = true, type = true, seq = true }
+local PARSE_OPTS = { max_depth = LIMITS.MAX_JSON_DEPTH, max_items = LIMITS.MAX_JSON_ITEMS }
 
 local function to_set(tbl)
   local set = {}
@@ -287,7 +288,9 @@ validate_value = function(spec, value, from_wire, max_depth, depth, ignore_keys)
       if key > count then count = key end
     end
     if count < spec.min_items or count > spec.max_items then abort(ERRORS.INVALID_FIELD) end
-    local out = {}
+    -- wire.parse 每次解码产出独占新表：from_wire 时剥离元表并就地归一化，消除二次深拷贝分配。
+    local out = from_wire and value or {}
+    if from_wire then setmetatable(out, nil) end
     for i = 1, count do
       if value[i] == nil or value[i] == wire.null then abort(ERRORS.INVALID_FIELD) end
       out[i] = validate_value(spec.items, value[i], from_wire, max_depth, depth + 1, nil)
@@ -300,7 +303,8 @@ validate_value = function(spec, value, from_wire, max_depth, depth, ignore_keys)
         abort(ERRORS.UNKNOWN_FIELD)
       end
     end
-    local out = {}
+    local out = from_wire and value or {}
+    if from_wire then setmetatable(out, nil) end
     for i = 1, #spec.order do
       local name = spec.order[i]
       local f, fv = spec.defs[name], value[name]
@@ -356,6 +360,10 @@ end
 
 local function normalize_message(raw, from_wire)
   local version, channel, msg_type, seq, spec, payload = read_envelope_and_payload(raw, from_wire)
+  if from_wire then
+    payload.version, payload.channel, payload.type, payload.seq = version, channel, msg_type, seq
+    return payload
+  end
   local message = { version = version, channel = channel, type = msg_type, seq = seq }
   for i = 1, #spec.order do
     local name = spec.order[i]
@@ -389,7 +397,7 @@ end
 local function run_decode(encoded)
   if type(encoded) ~= "string" or #encoded == 0 then abort(ERRORS.MALFORMED_WIRE) end
   if #encoded > LIMITS.MAX_WIRE_BYTES then abort(ERRORS.MESSAGE_TOO_LARGE) end
-  local raw, parse_err = wire.parse(encoded, { max_depth = LIMITS.MAX_JSON_DEPTH, max_items = LIMITS.MAX_JSON_ITEMS })
+  local raw, parse_err = wire.parse(encoded, PARSE_OPTS)
   if not raw then abort(parse_err or ERRORS.MALFORMED_WIRE) end
   if getmetatable(raw) ~= wire.object_mt then abort(ERRORS.INVALID_PAYLOAD) end
   return normalize_message(raw, true)

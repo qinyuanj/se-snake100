@@ -6,6 +6,7 @@ local NULL = setmetatable({}, { __json_type = "null" })
 local ESCAPE_MAP = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
 local ESCAPE_OUT = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 local FLOAT_FORMATS = { "%.14g", "%.15g", "%.16g", "%.17g" }
+local POW10 = { 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0, 100000000.0, 1000000000.0 }
 local LITERALS = { [116] = { "true", true }, [102] = { "false", false }, [110] = { "null", NULL } }
 
 M.array_mt, M.object_mt, M.null, M.ESCAPE_OUT = ARRAY_MT, OBJECT_MT, NULL, ESCAPE_OUT
@@ -52,8 +53,11 @@ function M.parse(text, opts)
   local function fail() error("malformed_wire", 0) end
 
   local function skip_ws()
-    local _, ws_end = text:find("^[ \t\r\n]+", pos)
-    if ws_end then pos = ws_end + 1 end
+    local b = text:byte(pos)
+    while b == 32 or b == 9 or b == 10 or b == 13 do
+      pos = pos + 1
+      b = text:byte(pos)
+    end
   end
 
   local function read_hex4(at)
@@ -64,16 +68,17 @@ function M.parse(text, opts)
 
   local function parse_string()
     pos = pos + 1
+    local p = text:find('["\\%c]', pos)
+    if not p then fail() end
+    local b = text:byte(p)
+    if b == 34 then
+      local s = text:sub(pos, p - 1)
+      pos = p + 1
+      return s
+    end
     local parts = {}
+    if p > pos then parts[1] = text:sub(pos, p - 1) end
     while true do
-      local p = text:find('["\\%c]', pos)
-      if not p then fail() end
-      if p > pos then parts[#parts + 1] = text:sub(pos, p - 1) end
-      local b = text:byte(p)
-      if b == 34 then
-        pos = p + 1
-        return table.concat(parts)
-      end
       if b ~= 92 then fail() end
       local esc = text:sub(p + 1, p + 1)
       if esc == "u" then
@@ -98,31 +103,90 @@ function M.parse(text, opts)
         parts[#parts + 1] = rep
         pos = p + 2
       end
+      p = text:find('["\\%c]', pos)
+      if not p then fail() end
+      if p > pos then parts[#parts + 1] = text:sub(pos, p - 1) end
+      b = text:byte(p)
+      if b == 34 then
+        pos = p + 1
+        return table.concat(parts)
+      end
     end
   end
 
   -- 严格按 RFC 8259 校验数字语法：拒绝前导零、缺失小数/指数数字及非有限值。
+  -- 常见整数与定点数走字节算术快路径（免去 regex 与临时坐标短字符串驻留），超长或科学计数法回退 tonumber。
   local function parse_number()
-    local _, e = text:find("^-?0", pos)
-    if e then
-      local nb = text:byte(e + 1)
-      if nb and nb >= 48 and nb <= 57 then fail() end
+    local start, p = pos, pos
+    local b = text:byte(p)
+    local neg = false
+    if b == 45 then
+      neg = true
+      p = p + 1
+      b = text:byte(p)
+    end
+    if not b or b < 48 or b > 57 then fail() end
+    local int_val, int_digits, use_fallback = 0, 0, false
+    if b == 48 then
+      p = p + 1
+      b = text:byte(p)
+      if b and b >= 48 and b <= 57 then fail() end
+      int_digits = 1
     else
-      _, e = text:find("^-?[1-9]%d*", pos)
-      if not e then fail() end
+      while b and b >= 48 and b <= 57 do
+        int_digits = int_digits + 1
+        if int_digits <= 15 then
+          int_val = int_val * 10 + (b - 48)
+        else
+          use_fallback = true
+        end
+        p = p + 1
+        b = text:byte(p)
+      end
     end
-    if text:byte(e + 1) == 46 then
-      _, e = text:find("^%.%d+", e + 1)
-      if not e then fail() end
+    local has_frac, frac_val, frac_digits = false, 0, 0
+    if b == 46 then
+      has_frac = true
+      p = p + 1
+      b = text:byte(p)
+      if not b or b < 48 or b > 57 then fail() end
+      while b and b >= 48 and b <= 57 do
+        frac_digits = frac_digits + 1
+        if not use_fallback and frac_digits <= 9 and (int_digits + frac_digits) <= 15 then
+          frac_val = frac_val * 10 + (b - 48)
+        else
+          use_fallback = true
+        end
+        p = p + 1
+        b = text:byte(p)
+      end
     end
-    local eb = text:byte(e + 1)
-    if eb == 101 or eb == 69 then
-      _, e = text:find("^[eE][+-]?%d+", e + 1)
-      if not e then fail() end
+    if b == 101 or b == 69 then
+      use_fallback = true
+      p = p + 1
+      b = text:byte(p)
+      if b == 43 or b == 45 then
+        p = p + 1
+        b = text:byte(p)
+      end
+      if not b or b < 48 or b > 57 then fail() end
+      while b and b >= 48 and b <= 57 do
+        p = p + 1
+        b = text:byte(p)
+      end
     end
-    local value = tonumber(text:sub(pos, e))
-    if not value or not is_finite_number(value) then fail() end
-    pos = e + 1
+    local value
+    if use_fallback then
+      value = tonumber(text:sub(start, p - 1))
+      if not value or not is_finite_number(value) then fail() end
+    elseif has_frac then
+      local scale = POW10[frac_digits] or 1.0
+      value = (int_val * scale + frac_val) / scale
+      if neg then value = -value end
+    else
+      value = neg and (int_val == 0 and -0.0 or -int_val) or int_val
+    end
+    pos = p
     return value
   end
 
