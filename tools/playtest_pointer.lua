@@ -81,7 +81,8 @@ local rx, rz = u2(pr(cf, 'RightVector'), -1, 0)
 local lx, lz = u2(pr(cf, 'LookVector'), 0, -1)
 local mode = v.mode or (s and 'HUD' or (lp and lp.revive and 'ReviveWaiting' or 'SelectColor'))
 return { root_w = rw, root_h = rh, vp_w = vw, vp_h = vh, mode = tostring(mode), has_snake = s ~= nil,
-  heading_rad = s and tn(s.heading_rad), joystick = joy, joystick_vec = { x = mvx, y = mvy },
+  heading_rad = s and tn(s.heading_rad), x_m = s and tn(s.x_m), y_m = s and tn(s.y_m),
+  joystick = joy, joystick_vec = { x = mvx, y = mvy },
   joystick_len = mlen, color_button = gm(bn.color_3_button),
   knob_dx = mvx * (jw * 0.5), knob_dy = mvy * (jw * 0.5),
   revive_remaining = lp and lp.revive and lp.revive.remaining_ticks,
@@ -244,9 +245,7 @@ function M.is_revive_joystick_hidden(st)
   local j = tbl(st) and st.mode == "ReviveWaiting" and tbl(st.joystick) or nil
   return j ~= nil and j.visible == false
 end
-function M.judge_revive_drag(rv, held, dx, dy, basis, o)
-  o = o or {}
-  if not M.is_revive_joystick_hidden(rv) then return false, { reason = "未隐藏" } end
+local function judge_held_drag(held, dx, dy, basis, o)
   local j = tbl(held) and tbl(held.joystick)
   if not (j and j.visible) then return false, { reason = "未显示" } end
   local kx, ky, sz = knob_xy(held)
@@ -259,6 +258,10 @@ function M.judge_revive_drag(rv, held, dx, dy, basis, o)
   if not active then return false, { reason = "未响应" } end
   return M.evaluate_drag_turn(ton(o.before_heading) or ton(held.heading_before_rad),
     ton(held.heading_rad), dx, dy, basis, o)
+end
+function M.judge_revive_drag(rv, held, dx, dy, basis, o)
+  if not M.is_revive_joystick_hidden(rv) then return false, { reason = "未隐藏" } end
+  return judge_held_drag(held, dx, dy, basis, o or {})
 end
 
 function M.evaluate_probe(p, ec, stderr)
@@ -370,6 +373,7 @@ function M.run(d, opts, host, ctx)
     local code, out = d.capture_split({ argv = a })
     local res = is_s(out) and host.decode_json(out) or nil
     if code == 0 and tbl(res) and res.ok == true then return true end
+    if tbl(res) and res.held == true then held_m = true end
     return false, tbl(res) and (res.code or res.reason)
   end
 
@@ -388,13 +392,17 @@ function M.run(d, opts, host, ctx)
   end
 
   local function mark(name, ok, det)
-    pr.steps[name] = { ok = ok == true, reason = tbl(det) and det.reason or det }
-    if ok then
+    local step = { ok = ok == true, detail = tbl(det) }
+    if not step.ok then
+      step.reason = is_s(det) and det or (step.detail and step.detail.reason)
+    end
+    pr.steps[name] = step
+    if step.ok then
       rep.passed = rep.passed + 1
     else
       rep.failed = rep.failed + 1
     end
-    return ok == true
+    return step.ok
   end
 
   local function to_scr(ux, uy, st, node)
@@ -406,24 +414,57 @@ function M.run(d, opts, host, ctx)
     return { x = sx, y = sy }
   end
 
-  local function run_drag(s1, s2, pfn, jfn)
-    local bef = poll_st()
-    if not (bef and bef.heading_rad ~= nil and ok_node(bef.joystick)) then return mark(s1, false, "缺摇杆") end
+  local function inward_dir(st, dx, dy)
+    local _, wx, wz = M.expected_drag_heading(dx, dy, st.camera_basis)
+    if st.x_m and st.y_m and st.x_m * wx + st.y_m * wz > 0 then
+      return -dx, -dy
+    end
+    return dx, dy
+  end
+
+  local function run_drag(axis_x, axis_y, revive)
+    local before = poll_st() or {}
+    local dx, dy = inward_dir(before, axis_x, axis_y)
+    local direction
+    if dx ~= 0 then
+      direction = dx > 0 and "right" or "left"
+    else
+      direction = dy > 0 and "up" or "down"
+    end
+    local turn = revive and "alternate_drag" or "turn_" .. direction
+    local release = revive and "revive_release" or "release_" .. direction
+    if not ok_node(before.joystick) then return mark(turn, false, "缺摇杆") end
+    if before.heading_rad == nil then return mark(turn, false, "缺朝向") end
+
+    local path
+    if revive then
+      path = M.alternate_drag_path(before.joystick, dx, dy)
+    else
+      local cx, cy, radius = joy_m(before.joystick)
+      path = M.build_drag_path(cx, cy, radius, dx, dy)
+    end
     local pts = {}
-    for i, p in ipairs(pfn(bef)) do pts[i] = to_scr(p.x, p.y, bef) end
+    for i, p in ipairs(path) do pts[i] = to_scr(p.x, p.y, before) end
     local dragged, drag_err = call_ext("drag", pts, true)
-    if not dragged then return mark(s1, false, drag_err or "拖拽失败") end
+    if not dragged then return mark(turn, false, drag_err or "拖拽失败") end
     held_m = true
     d.sleep(M.TURN_SETTLE_MS)
     local held = poll_st()
-    local ok_t, info = jfn(bef, held, tbl((tbl(held) or bef).camera_basis) or M.DEFAULT_BASIS)
-    if not mark(s1, ok_t, info) then return false end
-    local rok = rel_mouse()
+    local basis = (held or before).camera_basis
+    local options = { before_heading = before.heading_rad }
+    local turned, info
+    if revive then
+      turned, info = M.judge_revive_drag(revive, held, dx, dy, basis, options)
+    else
+      turned, info = judge_held_drag(held, dx, dy, basis, options)
+    end
+    if not mark(turn, turned, info) then return false end
+    if not rel_mouse() then return mark(release, false, "抬起失败") end
     d.sleep(M.RELEASE_SETTLE_MS)
-    local r1 = poll_st()
+    local first = poll_st()
     d.sleep(M.RELEASE_CONFIRM_MS)
-    local cok, cr = M.check_release_centering(r1 or {}, poll_st() or {})
-    return mark(s2, cok and rok, rok and cr or "抬起失败")
+    local second = poll_st()
+    return mark(release, M.check_release_centering(first, second))
   end
 
   local sid, started, start_err = host.start_session(d, exe, opts, ctx.initial, ts)
@@ -445,31 +486,22 @@ function M.run(d, opts, host, ctx)
     if not mark("color_click", ent ~= nil, click_err) then return 1 end
     pr.immortal_sent = send_gm("'immortal.on', value = 120")
     if not mark("immortal_preset", pr.immortal_sent) then return 1 end
-    local ortho = M.orthogonal_drag_paths((poll_st() or ent).joystick)
-    local dirs = { { "turn_right", "release_right", "right", 1, 0 },
-      { "turn_up", "release_up", "up", 0, 1 } }
-    for _, it in ipairs(dirs) do
-      local ok_d = run_drag(it[1], it[2], function() return ortho[it[3]] end, function(b, h, bs)
-        return M.evaluate_drag_turn(b.heading_rad, h and h.heading_rad, it[4], it[5], bs)
-      end)
-      if not ok_d then return 1 end
-    end
+    if not run_drag(1, 0) or not run_drag(0, 1) then return 1 end
     local rev
     if send_gm("'quick.kill'") then rev = poll_st(M.is_revive_joystick_hidden) end
     if not mark("revive_hidden", rev ~= nil) then return 1 end
     if not mark("revive_return", poll_st(is_hud) ~= nil) then return 1 end
-    local alt = run_drag("alternate_drag", "revive_release", function(b)
-      return M.alternate_drag_path(b.joystick, 1, 0)
-    end, function(b, h, bs)
-      return M.judge_revive_drag(rev, h, 1, 0, bs, { before_heading = b.heading_rad })
-    end)
-    return alt and 0 or 1
+    pr.revive_immortal_sent = send_gm("'immortal.on', value = 120")
+    if not mark("revive_immortal", pr.revive_immortal_sent, "immortal.on 发送失败") then return 1 end
+    return run_drag(1, 0, rev) and 0 or 1
   end
 
-  local code, reason = run_steps()
+  local ran, code, reason = pcall(run_steps)
+  local rok = rel_mouse()
+  if not ran then code, reason = 1, str(code) end
+  if not rok then pr.release_ok = false end
   if reason then pr.reason = reason end
   if sid then pr.final_logs_ok = logs(d, exe, sid, aw, rep) end
-  local rok = rel_mouse()
   if started then pr.stop_ok = host.stop_play(d, exe, ts) end
   if (sid and not pr.final_logs_ok) or not rok or (started and not pr.stop_ok) then code = 1 end
   if code ~= 0 then rep.failed = max(rep.failed, 1) end

@@ -255,6 +255,8 @@ function Assert-InputTarget([IntPtr]$Window) {
   }
 }
 
+$pressed = $false
+$released = $false
 try {
   if ($Action -eq 'release') {
     $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
@@ -285,9 +287,7 @@ try {
     Finish-Json ([pscustomobject]@{ ok = $false; code = "INVALID_POINTS"; reason = "缺少有效屏幕坐标点" }) 1
   }
 
-  $pressed = $false
-  $held = $false
-  $released = $false
+  $keepPressed = $false
   $reason = ""
   $moveOk = [SeSnakePointerNative]::MoveNorm($norm[0].dx, $norm[0].dy)
   try {
@@ -316,23 +316,27 @@ try {
       Start-Sleep -Milliseconds ([int][Math]::Max(0, $HoldMs))
     }
     Assert-InputTarget $targetHwnd
-    $held = $Action -eq 'drag' -and $NoRelease
+    $keepPressed = $Action -eq 'drag' -and $NoRelease
   } catch {
     $reason = $_.Exception.Message
   } finally {
-    if ($pressed -and -not $held) {
+    if ($pressed -and -not $keepPressed) {
       $released = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
-      if (-not $released -and $reason -eq "") { $reason = "$Action LEFTUP 注入失败" }
+      if (-not $released) { $reason = "$reason $Action LEFTUP 注入失败".Trim() }
     }
   }
 
-  $result = [ordered]@{ ok = ($reason -eq ""); action = $Action; move_ok = $moveOk; reason = $reason }
+  $result = [ordered]@{
+    ok = ($reason -eq ""); action = $Action; move_ok = $moveOk; reason = $reason
+    held = ($pressed -and -not $released); released = $released
+  }
   if ($Action -eq 'drag') {
-    $result.released = $released
-    $result.held = $held
     $result.points = $norm.Count
   }
   Finish-Json $result $(if ($result.ok) { 0 } else { 1 })
 } catch {
-  Finish-Json ([pscustomobject]@{ ok = $false; code = "POINTER_SCRIPT_ERROR"; reason = $_.Exception.Message }) 1
+  Finish-Json ([pscustomobject]@{
+    ok = $false; code = "POINTER_SCRIPT_ERROR"; reason = $_.Exception.Message
+    held = ($pressed -and -not $released)
+  }) 1
 }
