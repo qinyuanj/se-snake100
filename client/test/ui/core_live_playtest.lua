@@ -73,7 +73,7 @@ local function scan_units(before_ids, fn)
       local skin = prop(u, "SkinId")
       count = count + 1
       if skin == PLACEHOLDER_SKIN then skin_zero = skin_zero + 1 end
-      if fn ~= nil then
+      if fn ~= nil and prop(u, "ModelVisible") ~= false then
         local p, s, c, uid = prop(u, "Position"), prop(u, "Scale"), prop(u, "ModelColor1"), prop(u, "UnitId")
         local key = uid ~= nil and tostring(uid) or tostring(u)
         fn({ key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
@@ -104,7 +104,6 @@ local watch = { active = false, skill = nil, before_ids = {} }
 
 local function mc(i, id, rgb, tol) return i.mesh == "official://mesh/" .. id and color3_near(i, rgb, tol or 12) end
 
--- 只认本次释放后新建且几何吻合的单位，防止旧特效跨单位污染。
 local function match_world(skill, i, dx, dz, ch, sh)
   local d2, u = dx * dx + dz * dz, WORLD_SKILLS[skill] and WORLD_SKILLS[skill].unit or nil
   if u ~= nil then return i.mesh == u[2] and i.skin ~= PLACEHOLDER_SKIN and d2 <= 900 and u[1] or nil end
