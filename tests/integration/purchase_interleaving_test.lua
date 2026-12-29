@@ -457,14 +457,14 @@ describe("购买交错时序", function()
 
     reset()
     local prod, k = UP.REVIVE_TIME_CARD, "revive_shop_REVIVE_TIME_CARD_"
-    store.data[ACC].permanent_levels[prod] = 11
+    store.data[ACC].permanent_levels[prod] = 98
     local p4 = join()
     local pn4, nd4, ap4 = panel_for(p4, CH.SHOP)
     ok_t(HH.latest_snapshot_any(fake, p4).local_player.revive.remaining_ticks > 0)
     run(p4, { { "bp", prod, "last-card" }, { "b", "last-card", prod } }, pn4)
     assert.is_nil(nd4.revive_mode_free_button)
-    run(p4, { { "p", prod }, { "r", CH.SHOP, 1, { ok = true, level = 12 } } })
-    same({ { true }, "12/12", false, true }, {
+    run(p4, { { "p", prod }, { "r", CH.SHOP, 1, { ok = true, level = 99 } } })
+    same({ { true }, "99/99", false, true }, {
       ap4, nd4[k .. "level"].Text, nd4[k .. "button"].TouchEnabled, pn4:view().visible,
     })
     run(p4, { { "a", 1.05 }, { "lp", { revive = H.NIL } } })

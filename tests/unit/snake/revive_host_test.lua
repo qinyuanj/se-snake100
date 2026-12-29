@@ -174,10 +174,11 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     fields(sent[1], { type = MT.PURCHASE_REQUEST, product = UPGRADES.REVIVE_TIME_CARD })
     fire_ch(CH.SHOP, Protocol.new_message(MT.PURCHASE_RESULT, 1, {
       request_id = sent[1].request_id, entity_id = 7, account_id = "acc-1", product = UPGRADES.REVIVE_TIME_CARD,
-      ok = true, level = 1, max_level = 12, cost = 5, currency = Protocol.CURRENCIES.GOLD_BEANS,
+      ok = true, level = 1, max_level = 99, cost = 5, currency = Protocol.CURRENCIES.GOLD_BEANS,
       balance = 15, revive_remaining_ticks = 30,
     }))
     assert.is_true(not panel:view().shop_by_id.REVIVE_TIME_CARD.pending)
+    fields(panel:view().shop_by_id.REVIVE_TIME_CARD, { level = 1, max_level = 99, level_text = "1/99" })
     fields(panel:view(), { gold_beans = ArenaHelpers.NIL, countdown_text = "1.0s" })
     btns[2].fire_click()
     assert.is_true(#sent == 2 and panel:view().modes_by_id.keep_revive.pending)

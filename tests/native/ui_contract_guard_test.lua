@@ -169,7 +169,7 @@ end
 local function full_revive_snap()
   local M, shop = Protocol.REVIVE_MODES, {}
   for _, sp in ipairs({
-    { "SNAKE_BODY", 99 }, { "SIZE", 30 }, { "SPEED", 30 }, { "MAGNET", 30 }, { "REVIVE_TIME_CARD", 12 },
+    { "SNAKE_BODY", 99 }, { "SIZE", 30 }, { "SPEED", 30 }, { "MAGNET", 30 }, { "REVIVE_TIME_CARD", 99 },
   }) do
     shop[sp[1]] = { level = 1, max_level = sp[2], price_gold_beans = 5, at_max_level = false }
   end
@@ -196,17 +196,26 @@ local function assert_clear_of_cart(node, shot)
   assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡 " .. shot.w .. "×" .. shot.h)
 end
 
-local function project_full_states(sw, sh)
+local function revive_shop_snap(card_level, card_max, card_maxed)
   local U, M, shop = Protocol.UPGRADES, Protocol.REVIVE_MODES, {}
   for _, sp in ipairs({
     { U.SNAKE_BODY, 3, 99, false }, { U.SPEED, 20, 20, true },
-    { U.SIZE, 2, 20, false }, { U.MAGNET, 1, 20, false }, { U.REVIVE_TIME_CARD, 0, 20, false },
+    { U.SIZE, 2, 20, false }, { U.MAGNET, 1, 20, false },
+    { U.REVIVE_TIME_CARD, card_level, card_max, card_maxed },
   }) do shop[sp[1]] = { level = sp[2], max_level = sp[3], price_gold_beans = 60, at_max_level = sp[4] } end
-  local rev = { total_ticks = 300, remaining_ticks = 150, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } }
-  local rev_snap = {
+  return {
     tick = 240,
-    local_player = { entity_id = 7, gold_beans = 320, paradise_coins = 48, shop = shop, revive = rev },
+    local_player = {
+      entity_id = 7, gold_beans = 320, paradise_coins = 48, shop = shop,
+      revive = { total_ticks = 300, remaining_ticks = 150,
+        available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
+    },
   }
+end
+
+local function project_full_states(sw, sh)
+  local rev_snap = revive_shop_snap(98, 99, false)
+  local rev_snap_max = revive_shop_snap(99, 99, true)
 
   local states = {}
   for _, sp in ipairs({
@@ -218,6 +227,7 @@ local function project_full_states(sw, sh)
       p:set_visible(true)
     end },
     { "复活等待与复活商城", UiKit.RevivePanel, function(p) p:Update(rev_snap) end },
+    { "复活等待与复活商城（减时卡满级）", UiKit.RevivePanel, function(p) p:Update(rev_snap_max) end },
     { "开发期 GM 面板", UiKit.GmPanel, function(p)
       p:Update(full_hud_snap())
       p:set_mode(true, false)
@@ -438,6 +448,30 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.are.equal(7, count)
     end
     panel:dispose()
+  end)
+
+  it("八档画幅下减时卡 98/99 与 99/99 等级文案零截断零重叠，满级按钮禁用触控", function()
+    for _, vp in ipairs(VIEWPORTS) do
+      local sw, sh = vp[1], vp[2]
+      for _, st in ipairs({
+        { level = 98, maxed = false, text = "98/99", btn_text = "购买" },
+        { level = 99, maxed = true, text = "99/99", btn_text = "已满级" },
+      }) do
+        local f = FakeUiFactory.new()
+        local p = UiKit.RevivePanel.new(f):Init()
+        assert.are.equal("0/99", p:view().shop_by_id.REVIVE_TIME_CARD.level_text)
+        p:Update(revive_shop_snap(st.level, 99, st.maxed))
+        assert.is_true(p:Relayout(sw, sh))
+        local tag = sw .. "x" .. sh .. " " .. st.text
+        assert_clean(f.order, sw, sh, tag)
+        local lvl, btn = f.nodes.revive_shop_REVIVE_TIME_CARD_level, f.nodes.revive_shop_REVIVE_TIME_CARD_button
+        assert.are.equal(st.text, lvl.Text, tag)
+        assert.is_true(lvl:world_rect().w >= #st.text * lvl.FontSize, tag .. " 等级文案截断")
+        assert.are.equal(st.btn_text, btn._label.Text, tag)
+        assert.are.equal(not st.maxed, btn.TouchEnabled, tag)
+        p:dispose()
+      end
+    end
   end)
 
   it("八档画幅下四榜选择零越界零重叠且保持节点句柄", function()

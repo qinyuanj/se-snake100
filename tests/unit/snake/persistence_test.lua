@@ -135,12 +135,19 @@ describe("server.gate Persistence 持久化端口与重试", function()
     local i2_ok, i2_err = Core.Simulation.new():set_account_context("acc-legacy", lctx)
     ok_t(i2_ok, tostring(i2_err))
     for _, c in ipairs({
-      { "acc-bad-body-max", { SNAKE_BODY = 100 } }, { "acc-bad-card-max", { REVIVE_TIME_CARD = 13 } },
+      { "acc-bad-body-max", { SNAKE_BODY = 100 } }, { "acc-bad-card-max", { REVIVE_TIME_CARD = 100 } },
       { "acc-bad-negative", { SPEED = -1 } }, { "acc-bad-float", { SIZE = 1.5 } },
       { "acc-bad-string", { MAGNET = "2" } },
     }) do
       acc2.data[c[1]] = { schema_version = SCHEMA_V, gold_beans = 10, permanent_levels = c[2] }
       assert_load_fail(p2, acc2, c[1], "invalid_field:permanent_levels", 10)
+    end
+    for card_lv = 0, 12 do
+      local acc_id = "acc-legacy-card-" .. card_lv
+      acc2.data[acc_id] = { schema_version = SCHEMA_V, gold_beans = 10, permanent_levels = { REVIVE_TIME_CARD = card_lv } }
+      local lok, lrec = p2:load_account(acc_id)
+      ok_t(lok)
+      fields(lrec.permanent_levels, { REVIVE_TIME_CARD = card_lv })
     end
   end)
 
@@ -298,7 +305,7 @@ describe("server.gate Persistence 持久化端口与重试", function()
       local exp_shop, seg, prev = {}, assert(raw.payload.wire:match('"shop":%b{}')), 0
       for _, sp in ipairs({
         { "SNAKE_BODY", 0, 99, 5, false }, { "SPEED", 3, 30, 15, false }, { "SIZE", 0, 30, 10, false },
-        { "MAGNET", 0, 30, 20, false }, { "REVIVE_TIME_CARD", 12, 12, 5, true },
+        { "MAGNET", 0, 30, 20, false }, { "REVIVE_TIME_CARD", 12, 99, 5, false },
       }) do
         exp_shop[sp[1]] = { level = sp[2], max_level = sp[3], price_gold_beans = sp[4], at_max_level = sp[5] }
         local pos = assert(seg:find('"' .. sp[1] .. '":', 1, true), "缺少商城条目: " .. sp[1])

@@ -63,10 +63,10 @@
 | `revive_modal_mask` / `revive_modal_bg` | EUIImage | `revive_root` | 全屏遮罩与全屏底板 |
 | `revive_countdown_card` | EUIImage | `revive_modal_bg` | 倒计时自动复活子卡（位于内容区顶部） |
 | `revive_countdown_caption` / `revive_countdown_value` / `revive_countdown_effect` | EUITextLabel | `revive_countdown_card` | 倒计时标题、剩余秒数与自动免费复活效果说明（无免费复活按钮） |
-| `revive_shop_title` / `revive_shop_card` | EUITextLabel / EUIImage | `revive_modal_bg` | 复活商城标题与卡片（位于倒计时下方；商品顺序 `SNAKE_BODY` / `SIZE` / `SPEED` / `MAGNET` / `REVIVE_TIME_CARD`，其中 `SNAKE_BODY` 上限 `99`） |
+| `revive_shop_title` / `revive_shop_card` | EUITextLabel / EUIImage | `revive_modal_bg` | 复活商城标题与卡片（位于倒计时下方；商品顺序 `SNAKE_BODY` / `SIZE` / `SPEED` / `MAGNET` / `REVIVE_TIME_CARD`，其中 `SNAKE_BODY` 与 `REVIVE_TIME_CARD` 上限 `99`） |
 | `revive_shop_<KEY>_price_icon` | EUIImage | `revive_shop_card` | 金豆原色方图 `official://image/15055`，右侧 `_price` 依次为 5、10、15、20、5，快照提供报价时以 `price_gold_beans` 为准 |
 | `revive_shop_<KEY>_name` / `_price` / `_status` | EUITextLabel | `revive_shop_card` | 商品名、金豆价格与静态效果说明文案（`_status` 展示 `effect_text`） |
-| `revive_shop_<KEY>_level` | EUITextLabel | `revive_shop_card` | 永久强化当前等级 |
+| `revive_shop_<KEY>_level` | EUITextLabel | `revive_shop_card` | 永久强化当前等级（`X/上限`，最窄画幅下 `99/99` 不截断不重叠） |
 | `revive_shop_<KEY>_button` | EUIImage + 子 EUITextLabel（`revive_shop_<KEY>_button_text`） | `revive_shop_card` | 购买按钮；动态状态文案在 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），禁用态 `TouchEnabled=false` 且染色 `BTN_DISABLED` |
 | `revive_mode_<mode>_card` | EUIImage | `revive_modal_bg` | 两张付费复活方式子卡（仅 `paradise_coin` / `keep_revive`，同排位于商城下方） |
 | `revive_mode_<mode>_price_icon` | EUIImage | `revive_mode_<mode>_card` | 乐园币 `official://image/15056` 配 `100`，保级复活用金豆 `official://image/15055` 配 `5` |
