@@ -349,11 +349,53 @@ describe("全态 UI 几何与 Token 守卫", function()
     for name, st in pairs(tokens.STRETCH) do assert.is_true(st.top == st.bottom and st.left == st.right, name) end
     assert.is_nil(tokens.COLOR.SKILL_BTN_PRESS)
     assert.is_nil(tokens.COLOR.SKILL_BTN_DISABLED)
+    assert.is_nil(tokens.COLOR.HUD_SLOT)
     assert.is_nil(tokens.ASSET.SKILL_BTN)
     assert.is_nil(tokens.ASSET.SKILL_BTN_PRESS)
+    assert.is_nil(tokens.ASSET.SKILL_SLOT)
+    assert.is_nil(tokens.ASSET_META["official://image/11084"])
+    assert.is_true(type(tokens.COLOR.HUD_SKILL_RING) == "table" and type(tokens.COLOR.HUD_SKILL_RING_PRESS) == "table")
+    assert.is_true(tokens.COLOR.HUD_SKILL_RING[1] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[1]
+      or tokens.COLOR.HUD_SKILL_RING[2] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[2]
+      or tokens.COLOR.HUD_SKILL_RING[3] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[3])
+    assert.is_true(tokens.ASSET_META[tokens.ASSET.CIRCLE] ~= nil and tokens.ASSET_META[tokens.ASSET.CIRCLE].icon == true)
     assert.is_nil(tokens.ASSET_META["official://image/10059"])
     assert.is_nil(tokens.ASSET_META["official://image/10060"])
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
+  end)
+
+  it("HUD 右下技能按钮在八档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
+    local C, ASSET, F = UiKit.Tokens.COLOR, UiKit.Tokens.ASSET, UiKit.Tokens.FONT_SIZE
+    local function same_rgba(c, t)
+      return type(c) == "table" and c.r == t[1] and c.g == t[2] and c.b == t[3] and c.a == (t[4] or 255)
+    end
+    for _, vp in ipairs(VIEWPORTS) do
+      local sw, sh, label = vp[1], vp[2], "HUD 技能按钮 " .. vp[1] .. "x" .. vp[2]
+      local f = FakeUiFactory.new()
+      local p = UiKit.HudPanel.new(f):Init()
+      p:Relayout(sw, sh)
+      p:Update(full_hud_snap())
+      local frame = UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local btn, icon, cap = assert(f.nodes.skill_cast_button), assert(f.nodes.skill_cast_icon), assert(f.nodes.skill_cast_caption)
+      assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible(), label)
+      assert.is_true(btn.TouchEnabled == true and btn.Image == ASSET.CIRCLE, label)
+      assert.is_true(same_rgba(btn.Color, C.HUD_SKILL_RING), label)
+      local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
+      assert.are.same(frame.skill_button, br, label)
+      assert.is_true(br.w == br.h, label)
+      assert.is_true(ir.w == ir.h and ir.w > 0, label)
+      assert.is_true(same_rgba(icon.Color, C.TINT_WHITE), label)
+      assert.are.equal("official://image/14095", icon.Image, label)
+      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, label)
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, label)
+      assert.are.equal("金钟罩", cap.Text, label)
+      local exp_font = UiKit.Layout.Util.scaled_font(F.CAPTION, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
+      assert.are.equal(exp_font, cap.FontSize, label)
+      assert.is_true(cap.FontSize <= F.BODY, label)
+      assert_clean(f.order, sw, sh, label)
+      p:dispose()
+    end
   end)
 
   it("八档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
@@ -418,7 +460,17 @@ describe("全态 UI 几何与 Token 守卫", function()
       local nodes = factory.nodes
       local countdown = nodes.revive_countdown_card:world_rect()
       local title = nodes.revive_shop_title:world_rect()
-      assert.is_true(countdown.y >= frame.modal_top and countdown.y + countdown.h < title.y)
+      local shop = nodes.revive_shop_card:world_rect()
+      local feedback = nodes.revive_feedback_text:world_rect()
+      assert.is_true(countdown.y == frame.modal_top and countdown.y + countdown.h < title.y)
+      for _, rect in ipairs({ countdown, title, shop, feedback }) do
+        assert.are.equal(rect.x, sw - rect.x - rect.w, sw .. "x" .. sh .. " 左右安全边距对称")
+        assert.is_true(rect.x >= frame.margin, sw .. "x" .. sh)
+      end
+      local left_card = nodes.revive_mode_paradise_coin_card:world_rect()
+      local right_card = nodes.revive_mode_keep_revive_card:world_rect()
+      assert.are.equal(left_card.x, countdown.x, sw .. "x" .. sh .. " 左 revive 卡与内容左缘对齐")
+      assert.are.equal(right_card.x + right_card.w, countdown.x + countdown.w, sw .. "x" .. sh .. " 右 revive 卡与内容右缘对齐")
       assert.are.equal("1000000000", nodes.revive_shop_SNAKE_BODY_price.Text)
       local count = 0
       for _, icon in ipairs(factory.order) do
@@ -534,7 +586,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       },
     }
     local zones = {
-      "hud_card", "hud_status", "hud_skill", "leaderboard_toggle",
+      "hud_card", "hud_status", "leaderboard_toggle",
       "joystick", "skill_button", "gm_drawer", "gm_toggle",
     }
     for _, vp in ipairs(VIEWPORTS) do
@@ -552,10 +604,11 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.is_true(r.w > 0 and r.h > 0 and r.x >= 0 and r.y >= 0 and r.x + r.w <= vp[1] and r.y + r.h <= vp[2], key)
       end
       assert.is_false(overlaps(frame.gm_drawer, frame.joystick), "GM 抽屉与摇杆热区重叠")
-      assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下原生技能键避让区重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下技能按钮区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.hud_card), "GM 抽屉与 HUD 热区重叠")
-      assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下原生技能键避让区与摇杆热区重叠")
-      assert.is_false(overlaps(frame.skill_button, frame.hud_skill), "右下原生技能键避让区与头顶技能卡重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下技能按钮区与摇杆热区重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.leaderboard_toggle), "右下技能按钮区与榜单开关重叠")
+      assert.are.equal(frame.skill_button.w, frame.skill_button.h, "右下技能按钮区等比")
     end
   end)
 
@@ -592,6 +645,52 @@ describe("全态 UI 几何与 Token 守卫", function()
     local f = io.open("client/arena_panels/api.lua", "rb")
     assert.is_not_nil(f)
     f:close()
+  end)
+
+  it("复活界面文本映射取自受控字阶，左右对称与顶对齐契约覆盖八档画幅", function()
+    local expected_fonts = {
+      ["1920x1080"] = { 40, 32, 28, 32, 24 }, ["720x1280"] = { 22, 18, 16, 18, 16 },
+      ["1280x720"] = { 27, 21, 19, 21, 16 },
+    }
+    for _, vp in ipairs({ { 1920, 1080 }, { 720, 1280 }, { 1280, 720 } }) do
+      local sw, sh = vp[1], vp[2]
+      local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local panel = UiKit.RevivePanel.new(factory):Init()
+      assert.is_true(panel:Relayout(sw, sh))
+      panel:Update(full_revive_snap())
+      local n, tag = factory.nodes, sw .. "x" .. sh
+      local exp = expected_fonts[tag]
+      local cd = n.revive_countdown_card:world_rect()
+      assert.are.equal(frame.modal_top, cd.y, tag)
+      assert.are.equal(cd.x, sw - cd.x - cd.w, tag)
+      assert.is_true(n.revive_countdown_caption.FontSize == exp[1] and n.revive_countdown_value.FontSize == exp[1]
+        and n.revive_shop_title.FontSize == exp[1], tag)
+      assert.is_true(n.revive_shop_SNAKE_BODY_name.FontSize == exp[2]
+        and n.revive_shop_SNAKE_BODY_price.FontSize == exp[2] and n.revive_shop_SNAKE_BODY_level.FontSize == exp[2]
+        and n.revive_mode_paradise_coin_label.FontSize == exp[2] and n.revive_mode_paradise_coin_price.FontSize == exp[2],
+        tag)
+      assert.is_true(n.revive_countdown_effect.FontSize == exp[3] and n.revive_shop_SNAKE_BODY_status.FontSize == exp[3]
+        and n.revive_mode_keep_revive_effect.FontSize == exp[3] and n.revive_feedback_text.FontSize == exp[3], tag)
+      assert.is_true(n.revive_shop_SNAKE_BODY_button._label.FontSize == exp[4]
+        and n.revive_mode_keep_revive_button._label.FontSize == exp[4], tag)
+      assert.is_true(n.revive_death_cause.FontSize == exp[5] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
+        tag)
+      panel:dispose()
+    end
+  end)
+
+  it("HTML 视觉预览真源与 ADR-0004 字阶描述和 Tokens.FONT_SIZE 保持一致", function()
+    local html, tokens = read_text("client/arena_panels/ui-design-mock.html"), UiKit.Tokens.FONT_SIZE
+    for _, name in ipairs({ "TITLE", "HEADING", "SUBTITLE", "BUTTON", "BODY", "CAPTION" }) do
+      local var = "--font-" .. name:lower()
+      assert.is_truthy(html:find(var .. ": " .. tokens[name] .. "px;", 1, true), var)
+    end
+    local adr = read_text("docs/adr/0004-ui-mixed-theme-and-dev-gm-boundary.md")
+    assert.is_truthy(adr:find("标题 40、次级标题 36、副标题 32、按钮/正文 28、说明 24", 1, true), "ADR-0004 字阶")
+    assert.is_nil(adr:find("标题 32、副标题 24、按钮/正文 20、说明 16", 1, true), "ADR-0004 旧字阶")
+    assert.is_truthy(adr:find("左右水平安全边距", 1, true), "ADR-0004 复活安全边距")
+    assert.is_truthy(adr:find("取消剩余高度的二次垂直居中", 1, true), "ADR-0004 复活顶对齐")
   end)
 
   it("各面板与 bootstrap 复用布局工具，复活面板仅投影共享布局", function()

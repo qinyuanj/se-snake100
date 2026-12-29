@@ -19,7 +19,8 @@
      - 货币图标用 CSS 示意，实机使用 156×156 原色方图 official://image/15056（乐园币）和 official://image/15055（金豆）
      - 全屏遮罩：EUIImage(official://image/14588) + Opacity(0.56)
      - 12 色色块：EUIImage(official://image/11018) + 12 色 Color
-     - 圆形技能键：EUIButton(official://image/10059) / 摇杆：单 EUIJoystick（已隐藏原生 CoreGui 动作键）
+     - 圆形技能施放按钮：EUIImage(official://image/11018) 触控底环 + 1:1 原色技能图标子节点（TINT_WHITE）+ 底部 CAPTION 技能名小标；原生 JumpButton 全模式永久禁用
+     - 摇杆：单 EUIJoystick（已隐藏原生 CoreGui 动作键）
    HTML 中模拟的圆角数值、3D 网格背景、hover 反馈与舞台等比缩放仅用于浏览器预览。
    =====================================================================
    :root 是唯一设计真源；全部颜色、字阶（严格 4px 栅格）与间距均从此处读取。
@@ -30,10 +31,12 @@
   --coin-fill: #ffdc5b;
   --bean-fill: #ffba26;
   --currency-glint: #fff6b1;
-  --font-title: 32px;
-  --font-subtitle: 24px;
-  --font-body: 20px;
-  --font-caption: 16px;
+  --font-title: 40px;
+  --font-heading: 36px;
+  --font-subtitle: 32px;
+  --font-button: 28px;
+  --font-body: 28px;
+  --font-caption: 24px;
   --font-micro: 12px;
   --stage-w: 1920px;
   --stage-h: 1080px;
@@ -111,7 +114,8 @@
   --joy-ring: rgba(255, 255, 255, 0.35);
   --joy-bg: rgba(255, 255, 255, 0.14);
   --joy-knob: rgba(255, 255, 255, 0.58);
-  --skill-ring: rgba(255, 255, 255, 0.65);
+  --skill-ring: #223048;
+  --skill-ring-press: #406090;
   --light-hud-bg: rgba(238, 246, 255, 0.90);
 
   --ui-modal-bg: var(--light-surface);
@@ -313,30 +317,6 @@ button { font: inherit; cursor: pointer; }
 .status-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--gm-pos); }
 .status-dot.debuff { background: var(--gm-neg); }
 .status-dot.shield { background: var(--gm-accent); }
-.hud-skill-card {
-  position: absolute;
-  right: 48px;
-  top: 160px;
-  width: 176px;
-  padding: 16px;
-  border-radius: 20px;
-  background: var(--ui-hud-bg);
-  color: var(--ui-hud-text);
-  text-align: center;
-}
-.skill-slot {
-  width: 64px;
-  height: 64px;
-  margin: 10px auto 8px;
-  border-radius: 50%;
-  background: var(--dark-btn-gold);
-  color: var(--dark-text-on-gold);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: var(--font-body);
-}
 .btn-lb-toggle {
   position: absolute;
   right: 48px;
@@ -372,15 +352,32 @@ button { font: inherit; cursor: pointer; }
   width: 124px;
   height: 124px;
   border-radius: 50%;
-  border: 4px solid var(--skill-ring);
-  background: var(--dark-btn-gold);
-  color: var(--dark-text-on-gold);
+  background: var(--skill-ring);
+  color: var(--ui-hud-text);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
+  padding: 10px 0 12px;
+}
+.skill-btn-sim:active { background: var(--skill-ring-press); }
+.skill-btn-sim .skill-btn-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  background: var(--light-card-soft);
+  color: var(--light-text-on-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-weight: 700;
   font-size: var(--font-body);
+}
+.skill-btn-sim .skill-btn-caption {
+  font-size: var(--font-caption);
+  font-weight: 700;
+  line-height: 1;
 }
 
 .gm-chip {
@@ -524,7 +521,7 @@ button { font: inherit; cursor: pointer; }
   font-size: var(--font-body);
 }
 
-.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: 36px 56px; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: 204px 144px 24px; display: flex; flex-direction: column; justify-content: flex-start; gap: 16px; }
 .revive-price {
   display: inline-flex;
   align-items: center;
@@ -552,9 +549,10 @@ button { font: inherit; cursor: pointer; }
   gap: 6px;
 }
 .revive-modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-.mode-card { text-align: center; font-size: var(--font-title); background: var(--ui-card-bg); border-radius: 20px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.mode-card { text-align: center; font-size: var(--font-subtitle); background: var(--ui-card-bg); border-radius: 20px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
 .mode-card .revive-price { align-self: center; }
-.revive-effect { color: var(--ui-text-secondary); font-size: var(--font-subtitle); }
+.revive-effect { color: var(--ui-text-secondary); font-size: var(--font-body); }
+.revive-modal button { font-size: var(--font-subtitle); }
 .shop-row button { height: 44px; }
 .shop-list { display: flex; flex-direction: column; gap: var(--grid); padding: 12px; background: var(--ui-card-bg); border-radius: 16px; }
 .shop-row {
@@ -567,12 +565,12 @@ button { font: inherit; cursor: pointer; }
 #view-revive { container-type: inline-size; }
 #view-revive .modal-mask { padding: 0; }
 @container (width < 1000px) {
-  .revive-modal { padding: 16px; }
+  .revive-modal { padding: 236px 20px 12px; }
   .shop-row { grid-template-columns: 1.3fr 1fr 1fr 2fr 120px; gap: 4px; }
   .shop-row, .revive-price { font-size: var(--font-caption); }
   .currency { width: 20px; }
-  .mode-card { font-size: var(--font-body); padding: 12px; }
-  .revive-effect { font-size: var(--font-caption); }
+  .mode-card { font-size: var(--font-subtitle); padding: 12px; }
+  .revive-effect { font-size: var(--font-body); }
   .shop-row button { padding: 0 var(--grid); }
 }
 
@@ -673,15 +671,13 @@ body[data-view="revive"] #view-revive { display: block; }
             <div class="status-item"><span class="status-badge"><span class="status-dot"></span>飞毛腿</span><strong>18.2s</strong></div>
             <div class="status-item"><span class="status-badge"><span class="status-dot debuff"></span>泥巴沼泽</span><strong>减速 5m/s</strong></div>
           </div>
-          <div class="hud-skill-card">
-            <div style="font-size:16px;color:var(--ui-hud-accent);font-weight:700;">头顶技能</div>
-            <div class="skill-slot">罩</div>
-            <div style="font-size:16px;">金钟罩</div>
-          </div>
           <button class="btn-lb-toggle">榜单</button>
           <div class="gm-chip">GM</div>
           <div class="joystick-sim"><div class="joystick-knob"></div></div>
-          <div class="skill-btn-sim"><span>释放</span><span style="font-size:16px;">金钟罩</span></div>
+          <div class="skill-btn-sim" title="skill_cast_button">
+            <div class="skill-btn-icon">罩</div>
+            <div class="skill-btn-caption">金钟罩</div>
+          </div>
         </div>
 
         <div class="view-layer" id="view-gm">
@@ -709,7 +705,6 @@ body[data-view="revive"] #view-revive { display: block; }
             <div class="gm-btn acc" style="margin-top:8px;">本局三属性拉满</div>
           </div>
           <div class="joystick-sim"><div class="joystick-knob"></div></div>
-          <div class="skill-btn-sim"><span>释放</span><span style="font-size:16px;">墨汁炸弹</span></div>
         </div>
 
         <div class="view-layer" id="view-color">
@@ -871,7 +866,7 @@ body[data-view="revive"] #view-revive { display: block; }
       <div class="cand-note">
         1) 视觉主调选 A（混合）/ B（全局冷暗）/ C（全局明亮）<br>
         2) HUD 信息密度：精简 3 行（积分/蛇身节/属性一行）还是展开 5 行（速/体/磁分列）<br>
-        3) 未持有头顶技能时：右上技能卡完全隐藏，还是保留空槽占位<br>
+        3) 未持有头顶技能时：已定案（2026-12-29 #187）移除右上头顶技能卡；右下技能施放按钮仅在持有技能时显示当前技能图标与名称，空手整按钮隐藏（原生 JumpButton 全模式永久禁用）<br>
         4) 进房选色交互：单击配色直接入场，还是单击选中后再点“确认入场”<br>
         5) GM 面板定位与边界：锚在 HUD 右侧还是右上角，是否另提供永久强化测试入口
       </div>

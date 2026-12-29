@@ -27,6 +27,13 @@ local SKILL_ORDER = {
   "InkBomb", "FireRing", "MudSwamp", "AutoTurret", "Scalpel",
   "GoldenBell", "Vacuum", "SpeedBoots", "Giantize", "DisguiseMine",
 }
+local SKILL_UI = {
+  InkBomb = { "墨汁炸弹", "official://image/16577" }, FireRing = { "火环", "official://image/14008" },
+  MudSwamp = { "泥巴沼泽", "official://image/21675" }, AutoTurret = { "自动炮台", "official://image/15178" },
+  Scalpel = { "手术刀", "official://image/15803" }, GoldenBell = { "金钟罩", "official://image/14095" },
+  Vacuum = { "吸尘器", "official://image/14122" }, SpeedBoots = { "飞毛腿", "official://image/14050" },
+  Giantize = { "巨大化", "official://image/14202" }, DisguiseMine = { "伪装地雷", "official://image/14107" },
+}
 local BUFF_KEYS = { GoldenBell = "golden_bell", Vacuum = "vacuum", SpeedBoots = "speed_boots", Giantize = "giantize" }
 local WORLD_SKILLS = {
   InkBomb = { "projectiles", Protocol.PROJECTILE_KINDS.INK_BOMB, S_CFG.InkBomb.FLIGHT_S, cast = true,
@@ -61,7 +68,9 @@ local function cam_dist(v) return prop(v and v.camera, "target_distance_m") or p
 
 local function hud_ok()
   local gm = TF.findNode("gm_drawer")
-  return node_visible("hud_card_bg") and TF.findNode("btn_cast_skill") == nil and (gm == nil or gm.Visible ~= true)
+  return node_visible("hud_card_bg") and TF.findNode("btn_cast_skill") == nil
+    and TF.findNode("hud_skill_bg") == nil and TF.findNode("skill_cast_button") ~= nil
+    and (gm == nil or gm.Visible ~= true)
 end
 
 -- 遍历世界渲染单位并安全提取字段，避免单属性异常导致整单位丢失。
@@ -249,7 +258,8 @@ add_run("gm_immortal", function(r) TF.safeClick(r, "gm_immortal_on") end, 0.2)
 add_wait("gm_immortal_10s", function(s)
   local t = s.buffs and s.buffs.golden_bell_ticks or 0
   return text_has("gm_status", "无敌锁开启 10 秒") and t >= 210 and t <= 300
-    and not node_visible("hud_status_bg") and core_gui_enabled("JumpButton") == false
+    and not node_visible("hud_status_bg") and not node_visible("skill_cast_button")
+    and core_gui_enabled("JumpButton") == false
 end, nil, nil, true)
 add_run("gm_extend_attr_tab", function(r, c)
   local s = PH.find_local_snake()
@@ -287,8 +297,13 @@ for _, skill in ipairs(SKILL_ORDER) do
   add_wait("grant_ready_" .. skill, function(s)
     local ov = find_unit_near(s.x_m, s.y_m, 9, exp_m, true)
     ctx["ov_" .. skill] = ov
-    return s.held_skill == skill and core_gui_enabled("JumpButton") == true and ov ~= nil
-      and hud_ok() and node_visible("hud_skill_bg") and text_has("skill_name", UiKit.skill_name(skill))
+    local ui = SKILL_UI[skill]
+    local btn, icon = TF.findNode("skill_cast_button"), TF.findNode("skill_cast_icon")
+    return s.held_skill == skill and core_gui_enabled("JumpButton") == false and ov ~= nil
+      and hud_ok() and node_visible("skill_cast_button") and node_visible("skill_cast_icon")
+      and prop(btn, "TouchEnabled") == true and prop(btn, "Image") == UiKit.Tokens.ASSET.CIRCLE
+      and prop(icon, "Image") == ui[2] and color_near(prop(icon, "Color"), UiKit.Tokens.COLOR.TINT_WHITE, 2)
+      and text_has("skill_cast_caption", ui[1]) and node_visible("skill_cast_caption")
   end, 4.5, nil, true)
   add_run("cast_" .. skill, function(r, c)
     local s, ov = PH.find_local_snake(), c["ov_" .. skill]
@@ -303,17 +318,14 @@ for _, skill in ipairs(SKILL_ORDER) do
     end
     local view = Bootstrap.view()
     c["tick_" .. skill] = view and view.latest_tick or 0
-    local inp = Bootstrap.input()
-    local ok_cast, cast_err
-    if inp ~= nil then
-      ok_cast, cast_err = inp:cast_skill(skill)
-    else
-      ok_cast, cast_err = false, "no_input"
-    end
-    r:assert(skill .. "_cast_sent", ok_cast == true, tostring(cast_err))
+    PH.log_node_geom("skill_cast_button", TF.findNode("skill_cast_button"))
+    local clicked = TF.safeClick(r, "skill_cast_button")
+    r:assert(skill .. "_cast_clicked", clicked == true)
   end, 0.25)
   add_wait("cleared_" .. skill, function(s)
-    return s.held_skill == nil and core_gui_enabled("JumpButton") == false and not node_visible("hud_skill_bg")
+    return s.held_skill == nil and core_gui_enabled("JumpButton") == false
+      and not node_visible("skill_cast_button") and not node_visible("skill_cast_icon")
+      and not node_visible("skill_cast_caption")
   end, 3, 0.15, true)
   add_run("verify_" .. skill, function(r, c)
     local view, key = Bootstrap.view(), BUFF_KEYS[skill]
@@ -373,7 +385,7 @@ add_run("scene_death_revive_steady", function(r, c)
 end, 0.3)
 local function revive_ui_ready(rev)
   if not rev or (rev.remaining_ticks or 0) <= 0 or TF.findNode("revive_mode_free_button") ~= nil
-    or core_gui_enabled("JumpButton") ~= false
+    or core_gui_enabled("JumpButton") ~= false or node_visible("skill_cast_button")
     or not node_visible("revive_root") or not node_visible("revive_countdown_value") then return false end
   local seconds = PH.parse_seconds(prop(TF.findNode("revive_countdown_value"), "Text"))
   if not seconds or seconds <= 0 or type(rev.available_modes) ~= "table" then return false end

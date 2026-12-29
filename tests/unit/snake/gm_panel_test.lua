@@ -218,10 +218,10 @@ describe("client.arena_panels GM 抽屉面板", function()
     f:dispose()
   end)
 
-  it("七档画幅下抽屉与 HUD/摇杆/技能卡/榜单热区零越界零重叠，子控件使用局部坐标", function()
+  it("七档画幅下抽屉与 HUD/摇杆/技能按钮/榜单热区零越界零重叠，子控件使用局部坐标", function()
     local f, p, g = make_panel(false, false)
     local created, frame, drawer, toggle = f.create_count, UiKit.Layout.new_frame(), g("drawer"), g("toggle")
-    local hotzones = { "hud_card", "hud_status", "leaderboard_toggle", "hud_skill", "joystick", "skill_button" }
+    local hotzones = { "hud_card", "hud_status", "leaderboard_toggle", "joystick", "skill_button" }
 
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh = vp[1], vp[2]

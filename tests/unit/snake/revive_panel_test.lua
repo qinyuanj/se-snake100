@@ -641,8 +641,8 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.has_error(function() UiKit.RevivePanel.new(FakeUiFactory.new()):Relayout(1920, 1080) end)
     local measured, frame = {}, UiKit.Layout.new_frame()
     for _, sp in ipairs({
-      { 1920, 1080, 1, 36, 28, 28, 24 }, { 720, 1280, 0.55, 20, 16, 16, 16 },
-      { 2402, 1080, 1, 36, 28, 28, 24 }, { 1920, 1440 },
+      { 1920, 1080, 1, 40, 32, 28, 32, 24 }, { 720, 1280, 0.55, 22, 18, 16, 18, 16 },
+      { 2402, 1080, 1, 40, 32, 28, 32, 24 }, { 1920, 1440 },
     }) do
       local sw, sh = sp[1], sp[2]
       local f, p, g = open_panel()
@@ -674,13 +674,21 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           and sr.y + sr.h < cr.y and cr.y == kr.y and cr.x + cr.w < kr.x and cr.y + cr.h < fb_r.y
           and g("shop_SIZE_name"):world_rect().y < g("shop_SPEED_name"):world_rect().y
           and g("shop_SPEED_name"):world_rect().y < g("shop_MAGNET_name"):world_rect().y)
-        local tf, bf, btf, cf = sp[4], sp[5], sp[6], sp[7]
-        assert.is_true(g("countdown_caption").FontSize == tf and g("shop_title").FontSize == tf
-          and g("countdown_effect").FontSize == cf and g("mode_paradise_coin_effect").FontSize == cf
-          and g("mode_keep_revive_effect").FontSize == cf and g("shop_SNAKE_BODY_name").FontSize == bf
+        local tf, sf, bf, btf, cf = sp[4], sp[5], sp[6], sp[7], sp[8]
+        assert.is_true(g("countdown_caption").FontSize == tf and g("countdown_value").FontSize == tf
+          and g("shop_title").FontSize == tf
+          and g("shop_SNAKE_BODY_name").FontSize == sf and g("shop_SNAKE_BODY_price").FontSize == sf
+          and g("shop_SNAKE_BODY_level").FontSize == sf and g("mode_paradise_coin_label").FontSize == sf
+          and g("mode_keep_revive_label").FontSize == sf and g("mode_paradise_coin_price").FontSize == sf
+          and g("countdown_effect").FontSize == bf and g("mode_paradise_coin_effect").FontSize == bf
+          and g("mode_keep_revive_effect").FontSize == bf and g("shop_SNAKE_BODY_status").FontSize == bf
+          and g("feedback_text").FontSize == bf
           and g("shop_SNAKE_BODY_button")._label.FontSize == btf
-          and tf >= UiKit.Layout.MIN_FONT_SIZE and bf >= UiKit.Layout.MIN_FONT_SIZE
-          and btf >= UiKit.Layout.MIN_FONT_SIZE and cf >= UiKit.Layout.MIN_FONT_SIZE)
+          and g("mode_paradise_coin_button")._label.FontSize == btf
+          and g("death_cause").FontSize == cf and g("mode_paradise_coin_status").FontSize == cf
+          and tf >= UiKit.Layout.MIN_FONT_SIZE and sf >= UiKit.Layout.MIN_FONT_SIZE
+          and bf >= UiKit.Layout.MIN_FONT_SIZE and btf >= UiKit.Layout.MIN_FONT_SIZE
+          and cf >= UiKit.Layout.MIN_FONT_SIZE)
         for _, nd in ipairs(f.order) do
           if (nd.kind == "EUITextLabel" or nd.name:match("_price_icon$")) and nd.name ~= "revive_death_cause" then
             local r = chk_rect(nd, sh, bg_r, texts)
@@ -695,12 +703,13 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           end
         end
         assert.is_true(#texts >= 47)
-        measured[sw] = { bg_w = bg_r.w, tf = tf, btf = btf }
+        measured[sw] = { bg_w = bg_r.w, tf = tf, sf = sf, btf = btf }
       end
     end
     assert.is_true(measured[1920].bg_w == 1920 and measured[720].bg_w == 720 and measured[2402].bg_w == 2402
-      and measured[720].tf < measured[1920].tf and measured[720].btf < measured[1920].btf
-      and measured[1920].tf == measured[2402].tf)
+      and measured[720].tf < measured[1920].tf and measured[720].sf < measured[1920].sf
+      and measured[720].btf < measured[1920].btf
+      and measured[1920].tf == measured[2402].tf and measured[1920].sf == measured[2402].sf)
 
     local f, p, g = open_panel()
     local init_cnt, bg = f.create_count, g("modal_bg")
@@ -713,6 +722,29 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     p:Relayout(720, 1280)
     p:Relayout(2402, 1080)
     assert.is_true(f.create_count == init_cnt and g("modal_bg") == bg)
+  end)
+
+  it("复活界面左右对称安全边距并自 modal_top 顶对齐，八档画幅统一生效", function()
+    local cases = {
+      { 1920, 1080, 144, 204 }, { 1280, 720, 100, 136 }, { 2280, 1080, 168, 204 },
+      { 2402, 1080, 180, 204 }, { 720, 1280, 20, 236 }, { 1920, 1440, 144, 268 },
+      { 1920, 1199, 144, 224 }, { 1920, 886, 144, 168 },
+    }
+    for _, c in ipairs(cases) do
+      local sw, sh, margin, top = c[1], c[2], c[3], c[4]
+      local frame = UiKit.Layout.new_revive_frame()
+      assert.is_true(UiKit.Layout.compute_revive_into(sw, sh, frame))
+      local tag = sw .. "x" .. sh
+      assert.are.equal(top, frame.viewport.modal_top, tag)
+      assert.are.equal(top, frame.countdown_card.y, tag)
+      for _, rect in ipairs({ frame.countdown_card, frame.shop_title, frame.shop_card, frame.feedback_text }) do
+        assert.are.equal(margin, rect.x, tag)
+        assert.are.equal(sw - margin, rect.x + rect.w, tag)
+      end
+      local first, last = frame.mode_rows[1].card, frame.mode_rows[#frame.mode_rows].card
+      assert.are.equal(margin, first.x, tag)
+      assert.are.equal(sw - margin, last.x + last.w, tag)
+    end
   end)
 
   it("经 ArenaView 投影与插值推进传递 shop.unavailable 并驱动商城按钮禁用与恢复", function()

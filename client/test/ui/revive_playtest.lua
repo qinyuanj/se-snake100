@@ -33,6 +33,9 @@ local SAFE_CHILDREN = {
   "revive_countdown_card", "revive_shop_title", "revive_shop_card",
   "revive_mode_paradise_coin_card", "revive_mode_keep_revive_card", "revive_feedback_text",
 }
+local FULL_WIDTH_CHILDREN = {
+  "revive_countdown_card", "revive_shop_title", "revive_shop_card", "revive_feedback_text",
+}
 local REMOVED_NAMES = {
   "revive_mode_free_card", "revive_mode_free_button", "revive_penalty_card", "revive_penalty_text",
 }
@@ -59,7 +62,35 @@ local function make_fixture(tick, rem, modes)
   } }
 end
 
--- 底板铺满全屏；安全区约束落在内容区各直接子卡与底部反馈上。
+local function assert_revive_fonts(r, lk, tag, f)
+  local cases = {
+    { "revive_countdown_caption", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_countdown_value", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_shop_title", UiKit.Tokens.FONT_SIZE.TITLE },
+    { "revive_shop_SNAKE_BODY_name", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_shop_SNAKE_BODY_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_shop_SNAKE_BODY_level", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_paradise_coin_label", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_paradise_coin_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_countdown_effect", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_shop_SNAKE_BODY_status", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_mode_keep_revive_effect", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_feedback_text", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_shop_SNAKE_BODY_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_keep_revive_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_death_cause", UiKit.Tokens.FONT_SIZE.CAPTION },
+    { "revive_mode_paradise_coin_status", UiKit.Tokens.FONT_SIZE.CAPTION },
+  }
+  for _, case in ipairs(cases) do
+    local name, base = case[1], case[2]
+    local expected = UiKit.LayoutUtil.scaled_font(base, f.scale, UiKit.Layout.MIN_FONT_SIZE)
+    local n = node(lk, name)
+    r:assert(tag .. "_" .. name .. "_font", n ~= nil and n.FontSize == expected,
+      "expected=" .. tostring(expected) .. " actual=" .. tostring(n and n.FontSize))
+  end
+end
+
+-- 底板铺满全屏；安全区约束落在内容区各直接子卡与底部反馈上，复活内容左右边距对称并自 modal_top 顶对齐。
 local function assert_fullscreen_safe(r, lk, tag)
   local rs, bg = assert(TF.rootNode, "no rootNode").Size, node(lk, "revive_modal_bg")
   r:assertVisible(tag .. "_bg_visible", bg)
@@ -72,6 +103,30 @@ local function assert_fullscreen_safe(r, lk, tag)
     r:assertVisible(tag .. "_" .. name .. "_visible", n)
     if n ~= nil then PH.assert_modal_safe_area(r, n, tag .. "_" .. name) end
   end
+  local f = UiKit.Layout.new_frame()
+  r:assert(tag .. "_layout_computed", UiKit.Layout.compute_into(rs.x, rs.y, f) == true)
+  for _, name in ipairs(FULL_WIDTH_CHILDREN) do
+    local n = node(lk, name)
+    if n ~= nil then
+      local left, right = n.Position.x, rs.x - (n.Position.x + n.Size.x)
+      r:assert(tag .. "_" .. name .. "_symmetric_margin", math.abs(left - right) <= 1,
+        "left=" .. tostring(left) .. " right=" .. tostring(right))
+    end
+  end
+  local countdown = node(lk, "revive_countdown_card")
+  if countdown ~= nil then
+    local top = rs.y - (countdown.Position.y + countdown.Size.y)
+    r:assert(tag .. "_countdown_top_aligned", math.abs(top - f.modal_top) <= 1,
+      "top=" .. tostring(top) .. " modal_top=" .. tostring(f.modal_top))
+  end
+  local left_card = node(lk, "revive_mode_" .. MODE_DEFS[1].id .. "_card")
+  local right_card = node(lk, "revive_mode_" .. MODE_DEFS[2].id .. "_card")
+  if left_card ~= nil and right_card ~= nil then
+    local left_gap, right_gap = left_card.Position.x, rs.x - (right_card.Position.x + right_card.Size.x)
+    r:assert(tag .. "_mode_cards_symmetric_margin", math.abs(left_gap - right_gap) <= 1,
+      "left_gap=" .. tostring(left_gap) .. " right_gap=" .. tostring(right_gap))
+  end
+  assert_revive_fonts(r, lk, tag, f)
   local function assert_above(upper_name, lower_name)
     local upper, lower = node(lk, upper_name), node(lk, lower_name)
     r:assert(tag .. "_" .. upper_name .. "_above_" .. lower_name,
