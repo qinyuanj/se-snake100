@@ -339,11 +339,53 @@ describe("全态 UI 几何与 Token 守卫", function()
     for name, st in pairs(tokens.STRETCH) do assert.is_true(st.top == st.bottom and st.left == st.right, name) end
     assert.is_nil(tokens.COLOR.SKILL_BTN_PRESS)
     assert.is_nil(tokens.COLOR.SKILL_BTN_DISABLED)
+    assert.is_nil(tokens.COLOR.HUD_SLOT)
     assert.is_nil(tokens.ASSET.SKILL_BTN)
     assert.is_nil(tokens.ASSET.SKILL_BTN_PRESS)
+    assert.is_nil(tokens.ASSET.SKILL_SLOT)
+    assert.is_nil(tokens.ASSET_META["official://image/11084"])
+    assert.is_true(type(tokens.COLOR.HUD_SKILL_RING) == "table" and type(tokens.COLOR.HUD_SKILL_RING_PRESS) == "table")
+    assert.is_true(tokens.COLOR.HUD_SKILL_RING[1] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[1]
+      or tokens.COLOR.HUD_SKILL_RING[2] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[2]
+      or tokens.COLOR.HUD_SKILL_RING[3] ~= tokens.COLOR.HUD_SKILL_RING_PRESS[3])
+    assert.is_true(tokens.ASSET_META[tokens.ASSET.CIRCLE] ~= nil and tokens.ASSET_META[tokens.ASSET.CIRCLE].icon == true)
     assert.is_nil(tokens.ASSET_META["official://image/10059"])
     assert.is_nil(tokens.ASSET_META["official://image/10060"])
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
+  end)
+
+  it("HUD 右下技能按钮在八档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
+    local C, ASSET, F = UiKit.Tokens.COLOR, UiKit.Tokens.ASSET, UiKit.Tokens.FONT_SIZE
+    local function same_rgba(c, t)
+      return type(c) == "table" and c.r == t[1] and c.g == t[2] and c.b == t[3] and c.a == (t[4] or 255)
+    end
+    for _, vp in ipairs(VIEWPORTS) do
+      local sw, sh, label = vp[1], vp[2], "HUD 技能按钮 " .. vp[1] .. "x" .. vp[2]
+      local f = FakeUiFactory.new()
+      local p = UiKit.HudPanel.new(f):Init()
+      p:Relayout(sw, sh)
+      p:Update(full_hud_snap())
+      local frame = UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local btn, icon, cap = assert(f.nodes.skill_cast_button), assert(f.nodes.skill_cast_icon), assert(f.nodes.skill_cast_caption)
+      assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible(), label)
+      assert.is_true(btn.TouchEnabled == true and btn.Image == ASSET.CIRCLE, label)
+      assert.is_true(same_rgba(btn.Color, C.HUD_SKILL_RING), label)
+      local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
+      assert.are.same(frame.skill_button, br, label)
+      assert.is_true(br.w == br.h, label)
+      assert.is_true(ir.w == ir.h and ir.w > 0, label)
+      assert.is_true(same_rgba(icon.Color, C.TINT_WHITE), label)
+      assert.are.equal("official://image/14095", icon.Image, label)
+      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, label)
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, label)
+      assert.are.equal("金钟罩", cap.Text, label)
+      local exp_font = UiKit.Layout.Util.scaled_font(F.CAPTION, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
+      assert.are.equal(exp_font, cap.FontSize, label)
+      assert.is_true(cap.FontSize <= F.BODY, label)
+      assert_clean(f.order, sw, sh, label)
+      p:dispose()
+    end
   end)
 
   it("八档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
@@ -500,7 +542,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       },
     }
     local zones = {
-      "hud_card", "hud_status", "hud_skill", "leaderboard_toggle",
+      "hud_card", "hud_status", "leaderboard_toggle",
       "joystick", "skill_button", "gm_drawer", "gm_toggle",
     }
     for _, vp in ipairs(VIEWPORTS) do
@@ -518,10 +560,11 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.is_true(r.w > 0 and r.h > 0 and r.x >= 0 and r.y >= 0 and r.x + r.w <= vp[1] and r.y + r.h <= vp[2], key)
       end
       assert.is_false(overlaps(frame.gm_drawer, frame.joystick), "GM 抽屉与摇杆热区重叠")
-      assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下原生技能键避让区重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下技能按钮区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.hud_card), "GM 抽屉与 HUD 热区重叠")
-      assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下原生技能键避让区与摇杆热区重叠")
-      assert.is_false(overlaps(frame.skill_button, frame.hud_skill), "右下原生技能键避让区与头顶技能卡重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下技能按钮区与摇杆热区重叠")
+      assert.is_false(overlaps(frame.skill_button, frame.leaderboard_toggle), "右下技能按钮区与榜单开关重叠")
+      assert.are.equal(frame.skill_button.w, frame.skill_button.h, "右下技能按钮区等比")
     end
   end)
 

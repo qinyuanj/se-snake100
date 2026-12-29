@@ -31,16 +31,17 @@
 | --- | --- | --- | --- |
 | `hud_card_bg` | EUIImage | 无 | 左侧统计卡底板 |
 | `hud_status_bg` | EUIImage | 无 | 左侧状态卡底板 |
-| `hud_skill_bg` | EUIImage | 无 | 右上头顶技能卡底板 |
 | `stat_score_caption` / `stat_score_value` | EUITextLabel | `hud_card_bg` | 积分行 |
 | `stat_segments_caption` / `stat_segments_value` | EUITextLabel | `hud_card_bg` | 蛇身节行 |
 | `stat_speed_caption` / `stat_speed_value` | EUITextLabel | `hud_card_bg` | 速度行 |
 | `stat_size_caption` / `stat_size_value` | EUITextLabel | `hud_card_bg` | 体型行 |
 | `stat_magnet_caption` / `stat_magnet_value` | EUITextLabel | `hud_card_bg` | 吸收行 |
-| `skill_caption` / `skill_name` / `skill_icon` / `skill_slot_bg` | EUITextLabel / EUIImage | `hud_skill_bg` | 头顶技能卡 |
+| `skill_cast_button` | EUIImage | 无 | 右下圆形技能施放触控底环（`official://image/11018`，`frame.skill_button` 内 1:1 等比），点击直接施放当前持有的头顶技能 |
+| `skill_cast_icon` | EUIImage | `skill_cast_button` | 1:1 方形原色技能图标子节点（`TINT_WHITE`），取自 10 技能单一真源并原地切换 |
+| `skill_cast_caption` | EUITextLabel | `skill_cast_button` | 底部一行受控 `CAPTION` 字阶技能名小标 |
 | `status_<id>_icon` / `status_<id>_name` / `status_<id>_time` | EUIImage / EUITextLabel | `hud_status_bg` | 六行增益减益 |
 | （蛋仔原生摇杆 / PC WASD） | CoreGuiType.Joystick + UserInputService | 宿主原生 | 移动由蛋仔原生摇杆（`CoreGuiType.Joystick` + `UserInputService.JoystickStart/Move/End`）与 PC 端 WASD（`UserInputService.InputBegan/InputEnded` + `IsKeyDown` 失焦纠偏）共同控制，共用相机基底映射与 HUD 门控，摇杆优先于键盘，无自定义 `joystick_move` EUI 节点 |
-| （蛋仔原生技能动作按钮 / PC Space） | CoreGuiType.JumpButton + UserInputService | 宿主原生 | 技能释放由右下蛋仔原生动作按钮（`CoreGuiType.JumpButton` + `UserInputService.ClickEggyJump`）与 PC 端空格键（`UserInputService.InputBegan` + `Enums.KeyCode.Space`）共同控制，仅在 HUD 且持有头顶技能时启用显示；采用单更新帧防重与纯边沿触发，无自定义 `btn_cast_skill` EUI 节点 |
+| （PC Space） | UserInputService | 宿主原生 | PC 端空格键（`UserInputService.InputBegan` + `Enums.KeyCode.Space`）与 `skill_cast_button` 共用施放门面、单更新帧防重与 150ms 条件预缓冲；原生 `CoreGuiType.JumpButton` 纳入全模式永久禁用列表且不订阅 `ClickEggyJump` |
 | `btn_toggle_leaderboard` | EUIImage + 子 EUITextLabel | 无 | 右上榜单开关 |
 
 ### 榜单
@@ -95,13 +96,13 @@
 
 - **选色**：单击 `color_N_swatch` 或 `color_N_button` 即刻发送选色指令，无二次确认；服务端确认后面板隐藏，战斗 HUD 出现。
 - **HUD 布局**：统计卡与状态卡左对齐。购物车进入左栏时，两张卡一起避开原生购物车，GM 入口和抽屉跟随统计卡右缘。竖屏下统计卡已低于购物车时，左栏沿用屏幕边距。
-- **HUD**：数值与状态行随快照刷新；持有头顶技能且处于战斗 HUD 时，右上技能卡（`hud_skill_bg`）显示技能名与图标，右下蛋仔原生动作按钮（`CoreGuiType.JumpButton`）启用显示，支持触控点击 `ClickEggyJump` 或 PC 端按 `Space` 释放（同帧防重、纯边沿触发、不做本地乐观消费）；无技能时右上技能卡整卡隐藏且 `JumpButton` 禁用隐藏；进入选色、复活、榜单、GM 抽屉或销毁时 `JumpButton` 一律禁用。SE 实机（`editor-cli 0.23.4 / sdk 10.0.404`）已核验 `CoreGuiType.JumpButton = 2`、`KeyCode.Space = 32`、`UserInputService.ClickEggyJump` 信号存在、`JumpButton` 在选色/无技能/持技能/榜单/GM/释放/阵亡间的实时显隐切换，以及 `hud_playtest`（52 项）与 `core_live_playtest`（94 项含 10 技能经 `Bootstrap.input():cast_skill` 全闭环）零错误通过；因自动化后台会话无法向游戏视口注入真实物理键盘按键，PC 物理按 `Space` 是否同时连带触发 `ClickEggyJump` 尚待人工聚焦视口实测（客户端已启用单更新帧防重兜底）。
+- **HUD**：数值与状态行随快照刷新；仅当处于战斗 HUD 且权威快照 `held_skill ~= nil` 时，右下自绘圆形技能按钮（`skill_cast_button` + `skill_cast_icon` + `skill_cast_caption`）整按钮可见且 `TouchEnabled = true`，图标与技能名统一取自 `SKILL_SPECS / SKILL_ICONS / SKILL_NAMES` 单一真源原地切换，`OnTouchBegan / OnTouchEnded` 提供按下态染色反馈，`OnClicked` 与 PC 端 `Space` 共用 `trigger_skill_cast` 入口（同帧防重、纯边沿触发、不做本地乐观消费，保留 150ms 条件预缓冲）。空手、权威清空、选色、复活等待、榜单、DevGM 模式及 `dispose()` 后整按钮隐藏且不可触发；原生 `CoreGuiType.JumpButton` 与其余 5 个动作/复位按钮全模式永久禁用且不订阅 `ClickEggyJump`；右上独立头顶技能卡已移除，蛇头上方 3D 技能模型保持不变。
 - **榜单**：`btn_toggle_leaderboard` 点击切换榜单模态；榜单展开时收起 GM 抽屉并隐藏 GM 入口。4 个榜签互斥切换：同一时刻只显示一个人屠/复活子卡或一张平台展示卡；满 10 条数据时按模态安全高度计算可见行数（横屏目标画幅 10 行全显），所有行与子卡不得越出底板安全区。
 - **榜单满数据自测**：`leaderboard_playtest` 在真实 4 Tab 联动断言后关闭自动榜单，用公开 `Bootstrap.create_leaderboard_panel` 创建手动实例并注入两榜各 10 条合法榜单消息；脚本通过按节点稳定 `UnitId` 对 `GetRootNode():GetDescendants()` 做的创建前后差集收集本实例节点，避免与自动实例同名节点混淆，脚本结束后随下一轮试玩重启回收。
 - **复活**：玩家阵亡后 `revive_root` 全屏展示倒计时自动复活区（顶部）、复活商城、乐园币与保级两张付费复活卡及底部反馈，不展示免费复活卡与合并惩罚卡。倒计时归零后服务端自动触发免费复活并关闭面板；商城按钮动态文案在子标签 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），`_status` 为静态效果说明；方式卡效果说明在 `_effect`，可用时 `_status.Text=""`，提交后显示「待确认」，服务端禁止时显示「不可用」。七处价格图标原图均为 156×156，白色原色渲染，按 1:1 缩放，与右侧纯数字金额垂直居中，检查横竖屏下完整可读、无重叠、无越界。自测脚本先经真实 GM 击杀验证服务端正倒计时严格递减、两张付费卡实时状态与全屏底板和内部卡片安全区，再用公开 `Bootstrap.create_revive_panel` 手动实例先验默认 Z 层顺序，再临时 `+1000` 局部 Z 避免与底层自动复活面板叠绘，验证保级复活待确认时两张卡都禁用、失败后恢复，再覆盖商城「已满级 / 不可用 / 待确认 / 购买」组合态并截图；可用/禁用态同时核对 `TouchEnabled` 与按钮颜色（`BTN_GOLD`/`BTN_BLUE` vs `BTN_DISABLED`）。
 - **GM 抽屉**：`gm_toggle` 点击展开/收起；Tab 按钮切换页容器，同一时刻只有一个页可见；控件点击通过开发通道发送指令，客户端状态行先显示「已发送：<动作>」，随后被服务端 `GM_INJECT` 回执覆盖为实际结果（如「速度档位 → 1」「无敌锁开启 10 秒」）。
-- **GM 联动**：属性加档、改分、发技能、开无敌后，服务端权威状态回灌快照，HUD 的速度档位、积分、头顶技能卡与增益行（金钟罩倒计时）必须同步变化。
-- **按钮结构**：`EUIImage` 色块承载点击与染色（`TouchEnabled` + `OnClicked`），文案一律挂在子 `EUITextLabel`（`<name>_text`），因此按钮自身的 `FontSize` 为空，字号断言必须读子标签。
+- **GM 联动**：属性加档、改分、发技能、开无敌后，服务端权威状态回灌快照，HUD 的速度档位、积分、右下技能按钮与增益行（金钟罩倒计时）必须同步变化。
+- **按钮结构**：`EUIImage` 色块承载点击与染色（`TouchEnabled` + `OnClicked`），文案一律挂在子 `EUITextLabel`（`<name>_text`），因此按钮自身的 `FontSize` 为空，字号断言必须读子标签。右下技能按钮不使用 `create_button`，改用 `EUIImage` 圆形底环（`official://image/11018`）+ `OnTouchBegan/OnTouchEnded` 按下态染色 + 子 `EUIImage` 1:1 原色图标（`TINT_WHITE`）+ 子 `EUITextLabel` `CAPTION` 技能名小标。
 
 ## 4. 关键常量
 

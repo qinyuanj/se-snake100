@@ -34,7 +34,8 @@ Tokens.STRETCH = {
 Tokens.COLOR = {
   TINT_WHITE = rgb(255, 255, 255), -- 贴图原色（不叠加染色）
   -- 战斗态半透冷暗 HUD
-  HUD_SURFACE = rgb(20, 30, 48), HUD_SLOT = rgb(34, 48, 72),
+  HUD_SURFACE = rgb(20, 30, 48),
+  HUD_SKILL_RING = rgb(34, 48, 72), HUD_SKILL_RING_PRESS = rgb(64, 96, 144),
   HUD_TEXT = rgb(240, 245, 255), HUD_LABEL = rgb(168, 184, 212), HUD_ACCENT = rgb(255, 214, 86),
   -- 明亮浅白弹窗与奶白子卡
   CARD_CREAM = rgb(255, 244, 220), CARD_WHITE = rgb(255, 255, 255),
@@ -55,7 +56,7 @@ Tokens.COLOR = {
 -- 已核验资源 URI；所有条目都必须在 ASSET_META 中登记。
 Tokens.ASSET = {
   BLOCK = "official://image/11017", CIRCLE = "official://image/11018",
-  ROUND_RECT = "official://image/11081", SKILL_SLOT = "official://image/11084",
+  ROUND_RECT = "official://image/11081",
   MODAL_MASK = "official://image/14588", MODAL_PANEL = "official://image/31003",
   ICON_PARADISE_COIN = "official://image/15056", ICON_GOLD_BEAN = "official://image/15055",
   ICON_INK_BOMB = "official://image/16577", ICON_FIRE_RING = "official://image/14008",
@@ -70,7 +71,6 @@ Tokens.ASSET_META = {
   [Tokens.ASSET.BLOCK] = { w = 120, h = 120, stretch = { 6, 6, 6, 6 }, free_aspect = true },
   [Tokens.ASSET.CIRCLE] = { w = 120, h = 120, icon = true },
   [Tokens.ASSET.ROUND_RECT] = { w = 157, h = 156, stretch = { 20, 20, 20, 20 }, free_aspect = true },
-  [Tokens.ASSET.SKILL_SLOT] = { w = 100, h = 100, icon = true },
   [Tokens.ASSET.MODAL_MASK] = { w = 104, h = 174, free_aspect = true },
   [Tokens.ASSET.MODAL_PANEL] = { w = 1449, h = 906, stretch = { 60, 60, 60, 60 }, free_aspect = true },
 }

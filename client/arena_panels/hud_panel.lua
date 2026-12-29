@@ -1,7 +1,7 @@
 -- EggyUI HUD 面板：Init 经注入工厂创建并缓存节点句柄，运行期只原地更新文本与布局字段。
 --
 -- 信息密度：左侧冷暗主卡展开 5 行（积分、蛇身节、速度、体型、吸收）+ 下方 6 行状态卡（无激活时整卡隐藏）；
--- 右上头顶技能卡在未持有技能时整卡隐藏，持有技能时显示圆形底槽与图标。
+-- 右下自绘圆形技能施放按钮仅在 HUD 且权威快照持有技能时显示，原地切换 10 技能图标与名称。
 local Kernel = require("common.arena_rules.api")
 local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
@@ -41,7 +41,7 @@ local EMPTY_BUFFS = {
 ---@field _sl table
 ---@field _stat_rows table[]
 ---@field _status_rows table[]
----@field _skill_nodes ClientPanelNode[]
+---@field _skill_cast_nodes ClientPanelNode[]
 local HudPanel = {}
 HudPanel.__index = HudPanel
 PanelBase.bind_runtime(HudPanel)
@@ -59,8 +59,13 @@ local function write_status(entry, def, value)
 end
 
 ---@param factory ClientPanelFactory
+---@param options table?
 ---@return ClientHudPanel
-function HudPanel.new(factory)
+function HudPanel.new(factory, options)
+  local on_cast = type(options) == "table" and options.on_cast_skill or nil
+  if on_cast ~= nil and type(on_cast) ~= "function" then
+    error("HudPanel.new 的 options.on_cast_skill 必须是函数", 3)
+  end
   local backing, attr = PanelBase.new_snake_stats()
   local st = { {}, {}, {}, {}, {}, {} }
   for i, def in ipairs(STATUS_ROWS) do write_status(st[i], def, 0) end
@@ -71,9 +76,11 @@ function HudPanel.new(factory)
   backing.debuffs = PanelBase.readonly({ mud_swamp = PanelBase.readonly(st[5]) })
   backing.protection = PanelBase.readonly(st[6])
   return PanelBase.base(factory, "HudPanel", REQUIRED_METHODS, {
-    _m = { backing = backing, attr = attr, status = st, mask = 0, pulse_rem = { 0, 0, 0, 0, 0, 0 }, pulse_mask = 0 },
+    _m = { backing = backing, attr = attr, status = st, mask = 0, pulse_rem = { 0, 0, 0, 0, 0, 0 }, pulse_mask = 0,
+      on_cast_skill = on_cast },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
-    _sl = { ready = false }, _stat_rows = {}, _stat_vis = {}, _status_rows = {}, _skill_nodes = {},
+    _sl = { ready = false }, _stat_rows = {}, _stat_vis = {}, _status_rows = {}, _skill_cast_nodes = {},
+    _skill_cast_pressed = false,
   }, HudPanel)
 end
 
@@ -128,7 +135,7 @@ function HudPanel:Init()
     local opts = PanelBase.card_opts(nil, C.HUD_SURFACE, Z.HUD_BG, Tokens.STRETCH.HUD_CARD, Tokens.OPACITY.HUD_SURFACE)
     return PanelBase.create_image(self, name, opts, "direct")
   end
-  local card_bg, status_bg, skill_bg = bg("hud_card_bg"), bg("hud_status_bg"), bg("hud_skill_bg")
+  local card_bg, status_bg = bg("hud_card_bg"), bg("hud_status_bg")
   local sv = { card_bg }
   self._card_bg, self._status_bg, self._stat_vis = card_bg, status_bg, sv
   for i, key in ipairs(STAT_ROWS) do
@@ -138,16 +145,39 @@ function HudPanel:Init()
       value = cl(self, p .. "_value", card_bg, vc, true, F.BODY, "right", ZC, EMPTY_TEXT, "direct_text", sv),
     }
   end
-  local sk_cap = cl(self, "skill_caption", skill_bg, C.HUD_ACCENT, true, F.CAPTION, "center", ZC, "头顶技能", "direct")
-  local sk_slot = PanelBase.create_image(self, "skill_slot_bg", {
-    parent = skill_bg, image = Tokens.ASSET.SKILL_SLOT, color = C.HUD_SLOT, z_order = ZC,
+  local sk_btn = PanelBase.create_image(self, "skill_cast_button", {
+    image = Tokens.ASSET.CIRCLE, color = C.HUD_SKILL_RING, touch_enabled = true,
+    swallow_touch = true, z_order = Z.HUD_ACCENT,
   }, "direct")
-  local sk_icon = PanelBase.create_image(self, "skill_icon", {
-    parent = skill_bg, image = EMPTY_TEXT, z_order = Z.HUD_ACCENT,
+  if sk_btn.set_disabled ~= nil then sk_btn:set_disabled(true) end
+  local sk_icon = PanelBase.create_image(self, "skill_cast_icon", {
+    parent = sk_btn, image = EMPTY_TEXT, color = C.TINT_WHITE, z_order = Z.HUD_ACCENT,
   }, "direct")
   if sk_icon.set_image ~= nil then sk_icon:set_image(EMPTY_TEXT) end
-  local sk_name = cl(self, "skill_name", skill_bg, C.HUD_TEXT, true, F.CAPTION, "center", ZC, EMPTY_TEXT, "direct_text")
-  self._skill_icon, self._skill_nodes = sk_icon, { skill_bg, sk_cap, sk_slot, sk_name }
+  local sk_cap = cl(self, "skill_cast_caption", sk_btn, C.HUD_TEXT, true, F.CAPTION, "center", Z.HUD_ACCENT,
+    EMPTY_TEXT, "direct_text")
+  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap }
+  local function cast_ready()
+    return not self._disposed and self._visible:now() == true and self._view.held_skill ~= nil
+  end
+  local function set_pressed(pressed)
+    if self._disposed or self._skill_cast_pressed == pressed then return end
+    self._skill_cast_pressed = pressed
+    if sk_btn.set_rgba ~= nil then
+      sk_btn:set_rgba(pressed and C.HUD_SKILL_RING_PRESS or C.HUD_SKILL_RING)
+    end
+  end
+  if sk_btn.on_click == nil or not sk_btn:on_click(function()
+    if not cast_ready() then return end
+    local cb = self._m.on_cast_skill
+    if cb ~= nil then cb() end
+  end) then error("UI 工厂绑定技能释放按钮失败: skill_cast_button", 2) end
+  if sk_btn.on_touch_began == nil or not sk_btn:on_touch_began(function()
+    if cast_ready() then set_pressed(true) end
+  end) then error("UI 工厂绑定技能按钮按下态失败: skill_cast_button", 2) end
+  if sk_btn.on_touch_ended == nil or not sk_btn:on_touch_ended(function() set_pressed(false) end) then
+    error("UI 工厂绑定技能按钮抬起态失败: skill_cast_button", 2)
+  end
 
   for i, key in ipairs(STATUS_ROWS) do
     local p, img = "status_" .. key.id, key.icon or EMPTY_TEXT
@@ -197,18 +227,18 @@ local function layout_nodes(self, sw, sh)
   sl.x, sl.y, sl.w, sl.full_h, sl.pad, sl.row_h, sl.gap = st.x, st.y, st.w, st.h, s_pad, s_h, s_gap
   sl.icon_off, sl.name_x, sl.time_x, sl.ready = icon_off, name_x, time_x, true
 
-  local sk, sn = f.hud_skill, self._skill_nodes
-  place(self, sn[1], sk.x, sk.y, sk.w, sk.h, nil, sh)
-  local lbl_h, igap = s4(32, scale, cap_f + 4), s4(8, scale, 4)
-  local sk_w = assert(math.tointeger(max1(sk.w - pad * 2)))
-  local max_slot = assert(math.tointeger(math.min(sk_w, sk.h - pad * 2 - lbl_h * 2 - igap * 2)))
-  local slot_sz = math.max(28, math.min(round4(76 * scale), max_slot))
-  local sicon_sz, slot_x, slot_y = math.max(16, slot_sz - 8), math.floor((sk.w - slot_sz) * 0.5), pad + lbl_h + igap
-  local ioff = math.floor((slot_sz - sicon_sz) * 0.5)
-  place(self, sn[2], pad, pad, sk_w, lbl_h, cap_f)
-  place(self, sn[3], slot_x, slot_y, slot_sz, slot_sz)
-  place(self, self._skill_icon, slot_x + ioff, slot_y + ioff, sicon_sz, sicon_sz)
-  place(self, sn[4], pad, slot_y + slot_sz + igap, sk_w, lbl_h, cap_f)
+  local sb, sn = f.skill_button, self._skill_cast_nodes
+  local btn, icon, cap = sn[1], sn[2], sn[3]
+  place(self, btn, sb.x, sb.y, sb.w, sb.h, nil, sh)
+  local side = math.min(sb.w, sb.h)
+  local cap_h, pad_x, pad_y, igap = s4(32, scale, cap_f + 4), s4(8, scale, 4), s4(4, scale, 4), s4(4, scale, 4)
+  local cap_y = side - cap_h - pad_y
+  local avail_h = cap_y - igap - pad_y
+  local skill_icon_sz = math.max(16, math.min(side - pad_x * 2, avail_h))
+  local icon_x = math.floor((side - skill_icon_sz) * 0.5)
+  local icon_y = pad_y + math.floor((avail_h - skill_icon_sz) * 0.5)
+  place(self, icon, icon_x, icon_y, skill_icon_sz, skill_icon_sz)
+  place(self, cap, pad_x, cap_y, side - pad_x * 2, cap_h, cap_f)
 end
 
 local function project(self, width, height, visible, mask)
@@ -234,13 +264,17 @@ local function project(self, width, height, visible, mask)
     place(self, self._status_bg, sl.x, sl.y, sl.w, box_h, nil, self._layout_height)
     sl.mask = mask
   end
-  local view, stat_rows, sn = self._view, self._stat_rows, self._skill_nodes
+  local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
   local icon, skill_shown = SKILL_ICONS[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
   set_visible_list(self, sn, skill_shown)
-  expect(self, self._skill_icon, "set_visible", skill_shown and icon ~= nil and icon ~= EMPTY_TEXT)
-  expect(self, sn[4], "set_text", view.held_skill_name or EMPTY_TEXT)
-  expect(self, self._skill_icon, "set_image", icon or EMPTY_TEXT)
+  if not skill_shown and self._skill_cast_pressed then
+    self._skill_cast_pressed = false
+    if sn[1].set_rgba ~= nil then sn[1]:set_rgba(Tokens.COLOR.HUD_SKILL_RING) end
+  end
+  if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown) end
+  expect(self, sn[2], "set_image", icon or EMPTY_TEXT)
+  expect(self, sn[3], "set_text", view.held_skill_name or EMPTY_TEXT)
 
   local shown_mask = visible and mask or 0
   expect(self, self._status_bg, "set_visible", visible and shown_mask ~= 0)
@@ -268,7 +302,7 @@ local function project(self, width, height, visible, mask)
     local sk_bit = 1 << 5
     local sk_on = (pmask & sk_bit) ~= 0
     if sk_on ~= ((prev & sk_bit) ~= 0) then
-      expect(self, sn[4], "set_text_color", sk_on and C.HUD_ACCENT or C.HUD_TEXT)
+      expect(self, sn[3], "set_text_color", sk_on and C.HUD_ACCENT or C.HUD_TEXT)
     end
     self._last_pulse_mask = pmask
   end
@@ -309,6 +343,18 @@ end
 ---@param visible boolean
 ---@return boolean
 function HudPanel:set_visible(visible) return PanelBase.set_visible(self, "HudPanel", visible, project) end
+
+-- 释放时先隐藏整按钮并关闭触控，再沿用基座停投与释放自持树，保证旧句柄不可见且不可触发。
+function HudPanel:dispose()
+  if self._disposed then return end
+  local sn = self._skill_cast_nodes
+  self._skill_cast_pressed = false
+  if sn[1] ~= nil and sn[1].set_disabled ~= nil then pcall(sn[1].set_disabled, sn[1], true) end
+  for i = 1, #sn do
+    if sn[i].set_visible ~= nil then pcall(sn[i].set_visible, sn[i], false) end
+  end
+  PanelBase.dispose(self)
+end
 
 ---@param sw number
 ---@param sh number

@@ -167,7 +167,7 @@ _Avoid_: 宿主文件夹、工作区
 _Avoid_: 驱动层、driver
 
 **Native action button / 原生动作按钮**：
-由 **Host** CoreGui 提供的内置触控动作按钮（如 `JumpButton`），仅支持开关显隐并经 `UserInputService.ClickEggy*` 发出单次点击脉冲，不可自定义图标、文案或位置。
+由 **Host** CoreGui 提供的内置触控动作按钮（如 `JumpButton`），仅支持开关显隐并经 `UserInputService.ClickEggy*` 发出单次点击脉冲，不可自定义图标、文案或位置。本玩法将全部原生动作按钮纳入全模式永久禁用列表，技能释放改由 **HUD** 右下自绘 **SkillCastButton / 技能施放按钮** 承担。
 _Avoid_: 原生 action 按键、动作键、原生技能 UI
 
 **InputAction / 输入动作**：
