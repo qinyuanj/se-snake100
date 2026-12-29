@@ -206,6 +206,176 @@ describe("真实桌面指针抽检编排", function()
     assert.are.equal(0, report.summary.warningCount)
   end)
 
+  it("--editor-instance 按 status.map_id 锁定唯一 PID，probe 与动作携带同一 PID/HWND", function()
+    local deps, calls = make_pointer_fake({
+      initial_status = {
+        in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+        map_name = "目标地图", map_id = "map-target",
+      },
+      editor_instances = { ok = true, instances = {
+        { pid = 5056, http_port = 19858, map_id = "map-target", map_name = "目标地图" },
+        { pid = 53252, http_port = 19857, map_id = "map-other", map_name = "其他地图" },
+      } },
+      pointer_probe = {
+        ok = true, visible = true, minimized = false, hwnd = 654321, pid = 5056,
+        viewport_screen = { left = 100, top = 60, width = 1280, height = 720 },
+        virtual_screen = { left = 0, top = 0, width = 1920, height = 1080 },
+        dpi_scale_x = 1, dpi_scale_y = 1, viewport_source = "child_client",
+      },
+    })
+    local opts = assert(smoke.parse_args({ "--tier", "pointer", "--editor-instance", "19858", "--timeout", "5" }))
+    assert.are.equal(0, smoke.run(deps, opts))
+    local list_argv, probe_argv
+    for _, argv in ipairs(calls.argv) do
+      if fake.has_arg(argv, "editor-instances") then list_argv = argv end
+    end
+    assert.is_table(list_argv)
+    assert.is_true(fake.has_arg(list_argv, "list"))
+    assert.is_true(fake.has_arg(list_argv, "--json"))
+    assert.are.equal("19858", fake.arg_value(list_argv, "--editor-instance"))
+    assert.is_true(#calls.pointer_calls >= 5)
+    for _, argv in ipairs(calls.pointer_calls) do
+      if fake.has_arg(argv, "probe") then probe_argv = argv end
+      assert.are.equal("5056", fake.arg_value(argv, "-TargetPid"), "指针子进程必须约束目标 PID")
+    end
+    assert.is_table(probe_argv)
+    assert.is_false(fake.has_arg(probe_argv, "-Hwnd"))
+    for _, event in ipairs(calls.pointer_events) do
+      assert.are.equal("654321", fake.arg_value(event.argv, "-Hwnd"), "指针动作必须使用命中的 HWND：" .. event.action)
+      assert.are.equal("5056", fake.arg_value(event.argv, "-TargetPid"), "指针动作必须约束目标 PID：" .. event.action)
+    end
+    assert.is_true(#calls.pointer_events >= 4)
+  end)
+
+  it("未指定 --editor-instance 时按 status.map_id 从多实例中锁定唯一进程", function()
+    local deps, calls = make_pointer_fake({
+      initial_status = {
+        in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+        map_name = "目标地图", map_id = "map-target",
+      },
+      editor_instances = { ok = true, instances = {
+        { pid = 53252, http_port = 19857, map_id = "map-other", map_name = "其他地图" },
+        { pid = 5056, http_port = 19858, map_id = "map-target", map_name = "目标地图" },
+      } },
+      pointer_probe = {
+        ok = true, visible = true, minimized = false, hwnd = 654321, pid = 5056,
+        viewport_screen = { left = 100, top = 60, width = 1280, height = 720 },
+        virtual_screen = { left = 0, top = 0, width = 1920, height = 1080 },
+        dpi_scale_x = 1, dpi_scale_y = 1, viewport_source = "child_client",
+      },
+    })
+    assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+    local probe_argv
+    for _, argv in ipairs(calls.pointer_calls) do
+      assert.are.equal("5056", fake.arg_value(argv, "-TargetPid"))
+      if fake.has_arg(argv, "probe") then probe_argv = argv end
+    end
+    assert.is_table(probe_argv)
+    for _, event in ipairs(calls.pointer_events) do
+      assert.are.equal("654321", fake.arg_value(event.argv, "-Hwnd"))
+    end
+  end)
+
+  it("指定端口的实例与 status.map_id 不符时拒绝且不回退", function()
+    local deps, calls = make_pointer_fake({
+      initial_status = {
+        in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+        map_name = "目标地图", map_id = "map-target",
+      },
+      editor_instances = { ok = true, instances = {
+        { pid = 5056, http_port = 19858, map_id = "map-other", map_name = "其他地图" },
+        { pid = 53252, http_port = 19857, map_id = "map-target", map_name = "目标地图" },
+      } },
+    })
+    local opts = assert(smoke.parse_args({ "--tier", "pointer", "--editor-instance", "19858", "--timeout", "3" }))
+    assert.are.equal(1, smoke.run(deps, opts))
+    local report = report_of(calls)
+    assert.are.equal("failed", report.pointer.status)
+    assert.are.equal("TARGET_INSTANCE_UNRESOLVED", report.pointer.diagnostic)
+    assert.are.equal(0, #calls.pointer_calls)
+    assert.are.equal(0, #calls.pointer_events)
+    assert.are.equal(0, calls.plays)
+  end)
+
+  it("目标实例不唯一时显式失败并停止，不探测也不回退到其他窗口", function()
+    local deps, calls = make_pointer_fake({
+      initial_status = {
+        in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+        map_name = "重复地图", map_id = "same-map",
+      },
+      editor_instances = { ok = true, instances = {
+        { pid = 5056, http_port = 19858, map_id = "same-map", map_name = "重复地图" },
+        { pid = 53252, http_port = 19859, map_id = "same-map", map_name = "重复地图" },
+      } },
+    })
+    local opts = assert(smoke.parse_args({ "--tier", "pointer", "--editor-instance", "重复地图", "--timeout", "3" }))
+    assert.are.equal(1, smoke.run(deps, opts))
+    local report = report_of(calls)
+    assert.is_false(report.ok)
+    assert.are.equal("failed", report.pointer.status)
+    assert.are.equal("TARGET_INSTANCE_AMBIGUOUS", report.pointer.diagnostic)
+    assert.are.equal(0, #calls.pointer_calls)
+    assert.are.equal(0, #calls.pointer_events)
+    assert.are.equal(0, calls.plays)
+  end)
+
+  it("editor-instances list 失败时显式失败并停止，不退回按面积挑选窗口", function()
+    local deps, calls = make_pointer_fake({
+      initial_status = {
+        in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+        map_name = "目标地图", map_id = "map-target",
+      },
+      editor_instances = { ok = false, error = { message = "list failed" } },
+      editor_instances_exit = 1,
+    })
+    local opts = assert(smoke.parse_args({ "--tier", "pointer", "--timeout", "3" }))
+    assert.are.equal(1, smoke.run(deps, opts))
+    local report = report_of(calls)
+    assert.are.equal("failed", report.pointer.status)
+    assert.are.equal("TARGET_INSTANCE_LIST_FAILED", report.pointer.diagnostic)
+    assert.are.equal(0, #calls.pointer_calls)
+    assert.are.equal(0, #calls.pointer_events)
+    assert.are.equal(0, calls.plays)
+  end)
+
+  for _, tc in ipairs({
+    {
+      name = "probe 命中错进程",
+      code = "TARGET_PROCESS_MISMATCH",
+      probe = {
+        ok = true, visible = true, minimized = false, hwnd = 654321, pid = 53252,
+        viewport_screen = { left = 100, top = 60, width = 1280, height = 720 },
+      },
+    },
+    {
+      name = "probe 未返回有效 HWND",
+      code = "TARGET_WINDOW_INVALID",
+      probe = {
+        ok = true, visible = true, minimized = false, hwnd = 0, pid = 5056,
+        viewport_screen = { left = 100, top = 60, width = 1280, height = 720 },
+      },
+    },
+  }) do
+    it(tc.name .. " 时显式失败，零动作零启动", function()
+      local deps, calls = make_pointer_fake({
+        initial_status = {
+          in_game_runtime = false, editor_state = "idle", play_session = "ps-0",
+          map_name = "目标地图", map_id = "map-target",
+        },
+        editor_instances = { ok = true, instances = {
+          { pid = 5056, http_port = 19858, map_id = "map-target", map_name = "目标地图" },
+        } },
+        pointer_probe = tc.probe,
+      })
+      assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+      local report = report_of(calls)
+      assert.are.equal("failed", report.pointer.status)
+      assert.are.equal(tc.code, report.pointer.diagnostic)
+      assert.are.equal(0, #calls.pointer_events)
+      assert.are.equal(0, calls.plays)
+    end)
+  end
+
   for _, tc in ipairs({
     { name = "拖拽后朝向不变", opt = { pointer_drag_no_turn = true }, step = "turn_right" },
     { name = "拖拽后朝向朝反方向偏转", opt = { pointer_drag_wrong_sign = true }, step = "turn_right" },
