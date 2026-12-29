@@ -354,8 +354,8 @@ function Layout.compute_revive_into(sw, sh, out)
   local price_w = math.min(full_price_w, round4(columns_rem * 0.4))
   local other_w = columns_rem - price_w
   local name_w = round4(other_w * 0.32)
-  -- 等级列至少容纳最宽 “当前/上限” 文案，避免最窄画幅截断。
-  local level_w = math.max(round4(other_w * 0.22), round4(body_font * ReviveConfig.SHOP_LEVEL_CHARS))
+  -- 等级列至少容纳最宽 “当前/上限” 文案，按等级实际字阶计算，避免最窄画幅截断。
+  local level_w = math.max(round4(other_w * 0.22), round4(subtitle_font * ReviveConfig.SHOP_LEVEL_CHARS))
   local status_w = other_w - name_w - level_w
   local name_x = card_pad
   local price_x = name_x + name_w + col_gap
