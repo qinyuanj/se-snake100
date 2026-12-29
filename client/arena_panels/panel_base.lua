@@ -20,6 +20,8 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 ---@field set_text_color (fun(self: ClientPanelNode, rgba: table))?
 ---@field set_disabled (fun(self: ClientPanelNode, disabled: boolean))?
 ---@field on_click (fun(self: ClientPanelNode, callback: fun()): boolean?)?
+---@field on_touch_began (fun(self: ClientPanelNode, callback: fun()): boolean?)?
+---@field on_touch_ended (fun(self: ClientPanelNode, callback: fun()): boolean?)?
 
 ---@class ClientPanelFactory
 ---@field create_container (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?

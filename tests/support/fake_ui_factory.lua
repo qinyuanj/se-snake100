@@ -79,6 +79,18 @@ function Node:on_click(callback)
   return true
 end
 
+function Node:on_touch_began(callback)
+  self.OnTouchBegan = self.OnTouchBegan or Signal.new()
+  self.OnTouchBegan:Connect(callback)
+  return true
+end
+
+function Node:on_touch_ended(callback)
+  self.OnTouchEnded = self.OnTouchEnded or Signal.new()
+  self.OnTouchEnded:Connect(callback)
+  return true
+end
+
 function Node:is_effectively_visible()
   local cur = self
   while cur ~= nil do

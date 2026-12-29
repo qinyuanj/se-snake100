@@ -82,7 +82,7 @@ steps[#steps + 1] = { name = "open_and_click_skill", delay = 0.3, fn = function(
 end }
 steps[#steps + 1] = { name = "wait_skill_and_click_score", delay = 1.0, fn = function(r)
   local s = PH.find_local_snake()
-  r:assert("gm_skill_ok", PH.text_has("gm_status", "GoldenBell") and PH.text_has("skill_name", "金钟罩")
+  r:assert("gm_skill_ok", PH.text_has("gm_status", "GoldenBell") and PH.text_has("skill_cast_caption", "金钟罩")
     and s ~= nil and s.held_skill == Protocol.SKILLS.GOLDEN_BELL)
   r:assertVisible("gm_drawer_open", TF.findNode("gm_drawer"))
   r.shared.sc0, r.shared.sg0 = s and s.score or 0, s and #(s.segments or {}) or 0
@@ -107,8 +107,13 @@ end }
 steps[#steps + 1] = { name = "verify_hud_and_reopen_gm", delay = 0.6, fn = function(r)
   local s = PH.find_local_snake()
   r:assertNotNil("snake_alive", s)
-  PH.assert_visible_all(r, "hud", nil, { "hud_card_bg", "status_golden_bell_name", "hud_skill_bg" })
-  r:assert("hud_skill_still_bell", PH.text_has("skill_name", "金钟罩"))
+  PH.assert_visible_all(r, "hud", nil, {
+    "hud_card_bg", "status_golden_bell_name", "skill_cast_button", "skill_cast_icon", "skill_cast_caption",
+  })
+  r:assert("hud_skill_still_bell", PH.text_has("skill_cast_caption", "金钟罩")
+    and PH.prop(TF.findNode("skill_cast_icon"), "Image") == "official://image/14095")
+  r:assert("hud_legacy_skill_card_absent", TF.findNode("hud_skill_bg") == nil and TF.findNode("skill_name") == nil)
+  r:assert("hud_jump_button_permanently_disabled", PH.core_gui_enabled("JumpButton") == false)
   if s ~= nil then
     check_ints(r, {
       { "hud_score", "stat_score_value", s.score }, { "hud_segments", "stat_segments_value", #s.segments },

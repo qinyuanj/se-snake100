@@ -38,10 +38,9 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field status_row_gap number
 ---@field hud_card ClientUiRect
 ---@field hud_status ClientUiRect
----@field hud_skill ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
 ---@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
----@field skill_button ClientUiRect -- 右下原生技能键预留禁区（供 GM 抽屉避让与布局契约校验）
+---@field skill_button ClientUiRect -- 右下自绘技能按钮区（几何真源并供 GM 抽屉避让与布局契约校验）
 ---@field gm_drawer ClientUiRect
 ---@field gm_toggle ClientUiRect
 ---@field core_top_left ClientUiRect
@@ -79,7 +78,6 @@ local Layout = {
   -- 战斗区设计尺寸（基准 1920x1080，适配统一高档受控字阶 24/28）。
   HUD_WIDTH = 348, HUD_STAT_ROWS = 5, HUD_PAD = 16, HUD_ROW_HEIGHT = 36, HUD_ROW_GAP = 8,
   HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 36, HUD_STATUS_GAP = 4,
-  SKILL_CARD_WIDTH = 208, SKILL_CARD_HEIGHT = 184, SKILL_CARD_MIN_WIDTH = 120, SKILL_CARD_MIN_HEIGHT = 124,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
   JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
   GM_WIDTH = 440, GM_PORTRAIT_MIN_WIDTH = 280, GM_HEIGHT = 580,
@@ -125,7 +123,7 @@ function Layout.new_frame()
     modal_top = 0, modal_avail_width = 0, modal_avail_height = 0,
     hud_top = 0, hud_pad = 12, hud_row_height = 28, hud_row_gap = 8,
     status_pad = 12, status_row_height = 28, status_row_gap = 4,
-    hud_card = Layout.new_rect(), hud_status = Layout.new_rect(), hud_skill = Layout.new_rect(),
+    hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
     leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
     gm_drawer = Layout.new_rect(), gm_toggle = Layout.new_rect(),
     core_top_left = Layout.new_rect(), core_top_right = Layout.new_rect(),
@@ -156,7 +154,7 @@ function Layout.compute_into(sw, sh, frame)
   frame.modal_top = math.max(tl, tr) + ipad
   frame.modal_avail_width, frame.modal_avail_height = sw - margin * 2, sh - frame.modal_top - bmargin
 
-  -- 左侧核心 HUD（5 行常驻数值 + 6 行状态卡）与右上榜单开关/头顶技能卡（避免无技能隐藏时按钮位移）。
+  -- 左侧核心 HUD（5 行常驻数值 + 6 行状态卡）与右上榜单开关（头顶技能卡已移除）。
   local hud_top, hud_w, hpad = tl + ipad, round4(Layout.HUD_WIDTH * scale), s4(Layout.HUD_PAD, scale, 8)
   local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 20), s4(Layout.HUD_ROW_GAP, scale, 4)
   local core_h = hpad * 2 + Layout.HUD_STAT_ROWS * rh + (Layout.HUD_STAT_ROWS - 1) * rgap
@@ -171,18 +169,15 @@ function Layout.compute_into(sw, sh, frame)
   local L, rtop = Layout, tr + ipad
   local tw, th = s4(L.TOGGLE_WIDTH, scale, L.TOGGLE_MIN_WIDTH), s4(L.TOGGLE_HEIGHT, scale, L.TOGGLE_MIN_HEIGHT)
   set_rect(frame.leaderboard_toggle, sw - margin - tw, rtop, tw, th)
-  local skw = s4(L.SKILL_CARD_WIDTH, scale, L.SKILL_CARD_MIN_WIDTH)
-  local skh = s4(L.SKILL_CARD_HEIGHT, scale, L.SKILL_CARD_MIN_HEIGHT)
-  set_rect(frame.hud_skill, sw - margin - skw, rtop + th + gap, skw, skh)
 
-  -- 左下原生摇杆与右下原生技能键预留禁区（供 GM 抽屉避让与布局契约校验）、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
+  -- 左下原生摇杆预留禁区与右下自绘技能按钮区（供 GM 抽屉避让与布局契约校验）、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
   local joy = round4(math.max(L.JOYSTICK_MIN_SIZE, L.JOYSTICK_SIZE * scale))
   local sbtn = round4(math.max(L.SKILL_BUTTON_MIN_SIZE, L.SKILL_BUTTON_SIZE * core_scale))
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
   set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
 
   local gm_x = round4(L.rect_right(frame.hud_card) + gap)
-  local avail = math.min(frame.leaderboard_toggle.x, frame.hud_skill.x) - gap - gm_x
+  local avail = frame.leaderboard_toggle.x - gap - gm_x
   local gm_w
   if is_portrait then
     local upper = math.max(L.GM_PORTRAIT_MIN_WIDTH, math.min(avail, sw - margin * 2))
