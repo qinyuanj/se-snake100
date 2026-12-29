@@ -49,17 +49,16 @@ end
 
 local function sync_summary(panel, compare)
   local m = panel._m
-  local out, b, n = compare and m.after_sum or m.before_sum, m.backing, 6
-  out[1], out[2], out[3], out[4], out[5], out[6] = b.visible, b.countdown_text, b.feedback_text,
-    b.remaining_ticks, b.total_ticks, b.session_revive_count
+  local out, b, n = compare and m.after_sum or m.before_sum, m.backing, 3
+  out[1], out[2], out[3] = b.visible, b.countdown_text, b.feedback_text
   for i = 1, #MODE_ROWS do
     local e = m.modes[MODE_ROWS[i].id]
-    out[n + 1], out[n + 2], out[n + 3], n = e.available, e.enabled, e.status_text, n + 3
+    out[n + 1], out[n + 2], n = e.enabled, e.status_text, n + 2
   end
   for i = 1, #SHOP_ROWS do
     local e = m.shops[SHOP_ROWS[i].id]
-    out[n + 1], out[n + 2], out[n + 3], out[n + 4], out[n + 5], out[n + 6], n =
-      e.level, e.price_text, e.level_text, e.status_text, e.enabled, e.unavailable, n + 6
+    out[n + 1], out[n + 2], out[n + 3], out[n + 4], n =
+      e.price_text, e.level_text, e.status_text, e.enabled, n + 4
   end
   out.count = n
   if not compare then return end

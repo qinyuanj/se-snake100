@@ -493,4 +493,113 @@ describe("client.arena_panels HUD 面板", function()
     assert.is_true(score.Text == "20" and not tree.is_detached)
     tree:dispose()
   end)
+
+  it("出生保护与临时 Buff 同文案拍数波动同步刷新只读视图且手动树零待决零写入，展示变化精准置待决", function()
+    local f, p, n, tree = boot_hud(true, 1920, 1080)
+    local init_cnt = f.create_count
+
+    local function counts()
+      local out = {}
+      for name, nd in pairs(n) do
+        out[name] = {
+          nd.set_text_calls, nd.set_visible_calls, nd.set_position_calls,
+          nd.set_size_calls, nd.set_font_size_calls, nd.set_image_calls,
+        }
+      end
+      return out
+    end
+
+    local src = vsnake({
+      score = 19,
+      buffs = {
+        speed_boots_ticks = 30, giantize_ticks = 60, vacuum_ticks = 90,
+        golden_bell_ticks = 120, protection_ticks = 90, mud_slowed = false,
+      },
+    })
+    p:Update(src)
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert.are.equal("3.0s", n.status_protection_time.Text)
+    assert.are.equal("1.0s", n.status_speed_boots_time.Text)
+    local base = counts()
+
+    -- 5 行计时状态在 0.1s 同一展示区间内拍数递减：只读视图立即更新，手动树零待决、全量节点零写入。
+    for _, step in ipairs({
+      { sb = 29, gi = 59, va = 89, gb = 119, pr = 89, label = "全部 5 行计时同文案 -1 拍" },
+      { sb = 28, gi = 58, va = 88, gb = 118, pr = 88, label = "全部 5 行计时同文案 -2 拍" },
+    }) do
+      local buffs = src.snakes[1].buffs
+      buffs.speed_boots_ticks, buffs.giantize_ticks = step.sb, step.gi
+      buffs.vacuum_ticks, buffs.golden_bell_ticks = step.va, step.gb
+      buffs.protection_ticks = step.pr
+      local view = p:Update(src)
+      assert.is_false(tree:has_pending(), step.label)
+      assert.are.same(base, counts(), step.label)
+      H.assert_fields(view.protection, {
+        active = true, remaining_ticks = step.pr, remaining_s = H.near(step.pr * TICK_S), text = "3.0s",
+      }, step.label .. " protection")
+      H.assert_fields(view.buffs.speed_boots, {
+        active = true, remaining_ticks = step.sb, remaining_s = H.near(step.sb * TICK_S), text = "1.0s",
+      }, step.label .. " speed_boots")
+      H.assert_fields(view.buffs.giantize, {
+        active = true, remaining_ticks = step.gi, remaining_s = H.near(step.gi * TICK_S), text = "2.0s",
+      }, step.label .. " giantize")
+      H.assert_fields(view.buffs.vacuum, {
+        active = true, remaining_ticks = step.va, remaining_s = H.near(step.va * TICK_S), text = "3.0s",
+      }, step.label .. " vacuum")
+      H.assert_fields(view.buffs.golden_bell, {
+        active = true, remaining_ticks = step.gb, remaining_s = H.near(step.gb * TICK_S), text = "4.0s",
+      }, step.label .. " golden_bell")
+    end
+
+    -- 仅 SpawnProtection 跨 0.1s 边界（88 -> 87，"3.0s" -> "2.9s"）：置待决，冲刷后仅更新出生保护时间标签。
+    src.snakes[1].buffs.protection_ticks = 87
+    local pv = p:Update(src)
+    assert.are.equal(87, pv.protection.remaining_ticks)
+    assert.are.equal("2.9s", pv.protection.text)
+    assert.is_true(tree:has_pending())
+    assert.are.same(base, counts())
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert.are.equal("2.9s", n.status_protection_time.Text)
+    base.status_protection_time[1] = base.status_protection_time[1] + 1
+    assert.are.same(base, counts())
+
+    -- 仅临时 Buff（飞毛腿）跨 0.1s 边界（28 -> 27，"1.0s" -> "0.9s"）：仅更新飞毛腿时间标签。
+    src.snakes[1].buffs.speed_boots_ticks = 27
+    p:Update(src)
+    assert.is_true(tree:has_pending())
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert.are.equal("0.9s", n.status_speed_boots_time.Text)
+    base.status_speed_boots_time[1] = base.status_speed_boots_time[1] + 1
+    assert.are.same(base, counts())
+
+    -- SpawnProtection 失效（active: true -> false）：置待决，隐藏该行并收紧状态卡；随后非正拍数抖动保持零待决。
+    local prev_h = n.hud_status_bg.Size.height
+    src.snakes[1].buffs.protection_ticks = 0
+    p:Update(src)
+    assert.is_false(p:view().protection.active)
+    assert.is_true(tree:has_pending())
+    tree:flush()
+    assert.is_nil(tree.fault)
+    assert.is_false(tree:has_pending())
+    assert_vis(f, { "hud_status_bg", "speed_boots_time" }, { "protection_name", "protection_time" })
+    assert.is_true(n.hud_status_bg.Size.height < prev_h)
+    base = counts()
+
+    src.snakes[1].buffs.protection_ticks = -3
+    p:Update(src)
+    assert.is_false(p:view().protection.active)
+    assert.are.equal(0, p:view().protection.remaining_ticks)
+    assert.is_false(tree:has_pending())
+    assert.are.same(base, counts())
+
+    assert.are.equal(init_cnt, f.create_count)
+    p:dispose()
+    tree:dispose()
+  end)
 end)

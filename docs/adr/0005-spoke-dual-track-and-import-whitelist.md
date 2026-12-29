@@ -10,6 +10,7 @@ status: accepted
 
 - **高频数据面保持零分配直通**：服务端 30 Hz 固定十阶段权威模拟、NPC 决策、空间网格与 10 Hz 流式裁剪快照编码，以及客户端 60 Hz 快照插值、逐实体渲染描述同步与相机目标更新，继续直接操作预分配缓冲与标量，不为逐实体建立 `State` / `Effect` / `Dock`，不在每拍或每帧无条件冲刷树。ADR-0002 的节拍、裁剪与热路径零新增分配基线不变。
 - **低频控制面使用手动驱动的 `SpokeTree` 或显式串行队列**：宿主会话生命周期、按账号或 UI 槽位托管的 `Dock`、面板模型派生的互斥显隐与档案/榜单事务状态机，使用手动树（`SpokeTree.spawn_manual`；需要 Init 失败回滚时用 `SpokeTree.create`）与响应式原语编排；宿主回调先完成数据面推进，仅在 `tree:has_pending()` 为真时于回调出口经宿主自有重入守卫收口一次冲刷，`fault` 由宿主显式观察并转为既有失败码或错误记录。低频购买事务（`server/gate/purchase.lua`）因同一账号严格串行且状态机由单账号聚合包显式承载，改用每账号显式 FIFO 工作队列与纯 Lua `bind_player(account_id, builder)`（挂载到宿主 `OnlinePlayer` `Epoch` 的 `on_cleanup`）完全退出 Spoke；若后续给 `purchase.lua` 引入新的响应式状态依赖，须重新评估恢复手动 `SpokeTree`。
+- **低频控制面面板仅按可投影展示状态置脏**：面板在 `Update` 中仅当会影响实际 UI 节点投影输出的状态（如可见性、格式化倒计时/状态文案、启用或禁用态、等级与价格文案、反馈文案、活跃状态位掩码等）发生变化时，才置脏响应式状态并触发手动 `SpokeTree` 冲刷。非投影原始拍数与计数字段（如 `RevivePanel` 的 `remaining_ticks`、`total_ticks`、`session_revive_count`，以及 `HudPanel` 计时状态行的 `remaining_ticks`、`remaining_s`）须同步写入只读视图供 `panel:view()` 实时读取，但不得单独触发无意义的 `flush`。
 - **对外深模块接口不泄漏 Spoke**：`server/gate/api.lua` 与 `client/gate/api.lua` 等公开门面继续不导出 `SpokeTree`、`Epoch`、`State`、`Signal`、`Trigger` 或插件钩子；调用方与公开行为测试仍零 Spoke 认知。两端既有 `StaticScope` 公开导出已拆除，不随本 ADR 恢复。
 
 ## Spoke 导入白名单
@@ -34,7 +35,9 @@ status: accepted
 
 ## 上游 `dacaae8` 契约要点
 
-- **Tick builder 封存（#53/#58）**：`Epoch`、`Effect`、`Reaction`、`Phase`、`Memo` 在每个 Tick 窗口新建独立 builder，窗口正常或异常结束后封存；旧 builder 引用即使到后续 Tick 仍报 `sealed for further changes`，不得缓存，稍后请求 Tick 只能捕获 `s:ports()`。嵌套 Tick（depth > 1）使用独立 builder，退出时恢复外层的 `_frame_handle`。取消复用后手动 `flush()` 仍有固定开销：纯无待决场景本仓实测约 0.148 KB/op，冒烟用例按 0.2 KB/op 验收；单 `Reaction` 每次触发再手动 `flush()` 会重建 builder，本仓实测约 0.445 KB/op，按 0.5 KB/op 验收；后续低分配优化不得重新破坏跨 Tick 封存。
+- **Tick builder 封存（#53/#58）**：`Epoch`、`Effect`、`Reaction`、`Phase`、`Memo` 在每个 Tick 窗口新建独立 builder，窗口正常或异常结束后封存；旧 builder 引用即使到后续 Tick 仍报 `sealed for further changes`，不得缓存，稍后请求 Tick 只能捕获 `s:ports()`。嵌套 Tick（depth > 1）使用独立 builder，退出时恢复外层的 `_frame_handle`。取消复用后按两类堆分配口径独立验收：
+  - **零冲刷稳态门禁（`<= 0.5 KB`，`0` 次 `flush`）**：600 个 60 Hz 零脏帧、100 份 10 Hz 标量不变稳态快照，以及 100 份 10 Hz 复活倒计时同文案快照（原始拍数波动但可投影展示文案未变，零 `flush`、零 UI 写入）均执行 `<= 0.5 KB` 残余堆增长上限。
+  - **主动 `flush` 每拍 builder 分配现行基线**：无待决手动 `flush()` 按 `<= 0.2 KB/op`（本仓实测约 `0.148 KB/op`）验收；单 `Reaction` 触发并手动 `flush()` 按 `<= 0.5 KB/op`（本仓实测约 `0.399–0.445 KB/op`）验收；100 份 10 Hz 复活倒计时真实文案变化端到端冲刷（100 次 `flush`、仅倒计时文本节点 100 次写入、零颜色构造）按残余堆增长 `<= 50 KB` 验收。若未来上游在不破坏跨 Tick 永久密封前提下实现更低分配，再另行收紧主动 `flush` 基线。
 - **Dock 槽位上限可观测性（#54）**：每层打包坐标可编码 256 个直接子槽位（零基索引 `0..255`），第 257 个槽位起使用 `INVALID` 并沿父链查找顺序回退；单个 `Dock` 首次超过容量时经最近作用域 `logger.log`（缺省走默认日志）一次性告警名称、槽位数与活子节点数，压缩或清空回落到不超过 256 槽位后下一次溢出会再次告警。超过 255 规模的动态实体集合（拾取物、蛇身节、百人以上扇出）不得装入单个 `Dock`，需要固定数量分片并留出墓碑余量。
 - **`rollback_on_error` 事务回滚（#56）**：选项位于 `SpokeTree.create(config)` 的 `config.options`（形状 `{ rollback_on_error: boolean? }`）；`config` 是包含 `name?` / `root` / `mode?` / `layer?` / `services?` / `options?` 的单一配置表。`SpokeTree.new`、`spawn`、`spawn_eager`、`spawn_manual` 保持原位置签名，不接收尾部 `options`；`services = require("...")` 等跨调用冷加载只保留第一个返回值。`create` 在 bootstrap 前校验 `config` 与 `options` 类型，非 table 抛参数类型错误，未知字段（含顶层 `rollback_on_error`）也会拒绝。仅 `rollback_on_error == true` 启用回滚：逃逸出 root `Init` 的错误（含未被用户 `pcall` 捕获的嵌套 `s:call` 子 `Epoch` Init 错误）在 `Bootstrap` 与 `Init` 虚拟帧弹出、帧栈深度恢复后记日志并写入 `tree.fault`，随后执行一次 `tree:dispose()` 且不重抛；构造函数返回 `tree, err`，`err == tree.fault`，此时 `tree.is_detached` 与 `tree.main.is_detached` 为真，已注册的 `s:use` 与 `on_cleanup` 按 LIFO 各执行一次（`dispose` / `child.detach` 的方法查找抛错也被隔离，不会截断后续清理），重复 `tree:dispose()` 幂等。bootstrap 成功只返回单个 `tree`（第二返回值为 `nil`）；被用户 `pcall` 吞掉的 Init 错误不回滚；Tick 故障（含 Auto 树首次同步 Tick）不触发 bootstrap 回滚，调用方使用新树前仍应检查 `tree.fault`。缺省或 `rollback_on_error` 非 `true` 时保持原行为：返回单个 `tree`、树仍挂载、部分挂载资源留待显式 `dispose`。
 - **`Reaction` 静态触发器契约（#55）**：`Reaction` 是禁用首次自动 arm 的 `Effect`，挂载时只安装静态 trigger 订阅，block 在 trigger 触发前不执行，Manual 树的 `tree:flush()` 也不会强制未 armed 的 `Reaction` 首跑。纯动态 `s:d` 读取且未传静态 trigger 的 `Reaction` 永远不会执行，也不会注册动态订阅；纯动态副作用监听应改用 `Effect`。需要保留 `Reaction` 语义时，必须显式绑定静态 boot `Trigger`（`s:reaction(block, boot_trigger)` 或 `s:reaction(name, block, boot_trigger)`）并在挂载后调用 `boot_trigger:invoke()` 触发首跑：Auto 树在 `invoke` 内同步首跑并追踪 `s:d`；Manual 树先在 `spawn_manual` 后 `tree:flush()` 挂载父节点与 `Reaction`，再 `boot_trigger:invoke()`，下一次 `tree:flush()` 完成首跑，之后动态依赖正常追踪。
@@ -52,5 +55,6 @@ status: accepted
 
 - `tests/native/repo_contracts_test.lua` 的 `is_spoke_importer` 与正负例按本 ADR 白名单精确实现；`tests/unit/snake/ui_contract_guard_test.lua` 的面板源码守卫允许经 `common.packages.spoke.api` 导入，同时继续拦截任何非公开门面引用并保留节点注入与原地重排契约。
 - `tests/unit/snake/bootstrap_smoke_test.lua` 不再依赖已拆除的 `StaticScope`，直接经公开门面验证 `SpokeTree.create` 的 `rollback_on_error` 事务回滚与 `options` 校验、跨 Tick builder 封存、纯无待决手动冲刷的 0.2 KB/op 预算及单 `Reaction` 触发场景的 0.5 KB/op 预算。
+- `tests/unit/snake/real_engine_adapter_test.lua` 对 10 Hz 快照区分零冲刷稳态（标量不变与复活同文案稳态均为 `0` 次 `flush`、`0` 次 UI 写入、残余堆增长 `<= 0.5 KB`）与真实文案变化主动冲刷（100 次 `flush`、仅倒计时文本节点 100 次精准写入、零颜色构造、残余堆增长 `<= 50 KB`）双基线验收。
 - 升级 `common/packages/spoke/` 只能按上游提交整体替换镜像、重算 `docs/spoke_vendor_manifest.json` 并通过逐字节与 SHA-256 校验，禁止手工修改镜像内部源码。
 - 新增白名单目录或文件必须先修订本 ADR 并同步机械门禁、正负例与架构文档；`.luacheckrc` 的引擎全局文件白名单不随之扩大。
