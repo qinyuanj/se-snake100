@@ -36,10 +36,13 @@ local function u2(p, dx, dz)
 end
 local u, c, wd, sg = sv('UserInputService'), sv('CameraService'), sv('World'), sv('StarterGui')
 local cam = wd and wd.CurrentCamera
-local function u2s(o)
-  return u and sf(function() return u:ConvertUIToScreenPosition(o:GetWorldPosition()) end)
+local function button_center(n)
+  return u and sf(function()
+    local w, h = xy(n.Size)
+    local center = n:ConvertToWorldPosition(Vector2.New(w * 0.5, h * 0.5))
+    return u:ConvertUIToScreenPosition(center)
+  end)
 end
-local d0x, d0y = xy(u2s(r))
 local rw, rh = xy(r.Size)
 local vw, vh = xy((c and c.ViewportSize) or (cam and cam.ViewportSize))
 local function gm(n)
@@ -56,10 +59,10 @@ local function gm(n)
     cy = cy + (py - ay * h + h * m) * sy
     sx, sy, cur = sx * (sc and tn(sc.x) or 1), sy * (sc and tn(sc.y) or 1), pr(cur, 'Parent')
   end
-  local cv = vw > 0 and vh > 0 and u2s(n) or nil
+  local cv = vw > 0 and vh > 0 and button_center(n) or nil
   local ux, uy = xy(cv)
   return { cx = cx, cy = cy, w = (xy(n.Size)), visible = vis and cur == r and pr(r, 'Visible') == true,
-    ui_fx = cv and (ux - d0x) / vw or nil, ui_fy = cv and (d0y - uy) / vh or nil }
+    ui_fx = cv and ux / vw or nil, ui_fy = cv and uy / vh or nil }
 end
 local s
 for _, it in ipairs(type(v.snakes) == 'table' and v.snakes or {}) do

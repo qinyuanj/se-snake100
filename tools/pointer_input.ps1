@@ -246,6 +246,15 @@ function Resolve-TargetWindow {
   return [pscustomobject]@{ ok = $true; hwnd = $h }
 }
 
+function Assert-InputTarget([IntPtr]$Window) {
+  if ([SeSnakePointerNative]::GetForegroundWindow() -ne $Window) {
+    throw "目标窗口已失去前台焦点"
+  }
+  if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($Window) -ne $TargetPid) {
+    throw "目标窗口进程已改变"
+  }
+}
+
 try {
   if ($Action -eq 'release') {
     $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
@@ -276,49 +285,54 @@ try {
     Finish-Json ([pscustomobject]@{ ok = $false; code = "INVALID_POINTS"; reason = "缺少有效屏幕坐标点" }) 1
   }
 
-  $moveOk = $true
-  $moveErr = ""
-  if ($Action -eq 'click') {
-    $m0 = [SeSnakePointerNative]::MoveNorm($norm[0].dx, $norm[0].dy)
-    if (-not $m0) { $moveOk = $false; $moveErr = "click 初始 MoveNorm SendInput 返回 0（可能被 UIPI/桌面权限拦截）" }
+  $pressed = $false
+  $held = $false
+  $released = $false
+  $reason = ""
+  $moveOk = [SeSnakePointerNative]::MoveNorm($norm[0].dx, $norm[0].dy)
+  try {
+    if (-not $moveOk) { throw "$Action 起点 MoveNorm SendInput 返回 0" }
     Start-Sleep -Milliseconds 20
-    $down = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
+    Assert-InputTarget $targetHwnd
+    $pressed = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
+    if (-not $pressed) { throw "$Action LEFTDOWN 注入失败" }
     Start-Sleep -Milliseconds ([int][Math]::Max(10, $HoldMs))
-    $up = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
-    $okClick = $moveOk -and $down -and $up
-    $reason = $(if ($okClick) { '' } elseif (-not $moveOk) { $moveErr } else { 'LeftButton SendInput 注入失败' })
-    Finish-Json ([pscustomobject]@{ ok = $okClick; action = "click"; move_ok = $moveOk; reason = $reason }) $(if ($okClick) { 0 } else { 1 })
-  }
 
-  $first = $norm[0]
-  $mFirst = [SeSnakePointerNative]::MoveNorm($first.dx, $first.dy)
-  if (-not $mFirst) { $moveOk = $false; $moveErr = "drag 起点 MoveNorm SendInput 返回 0" }
-  Start-Sleep -Milliseconds 20
-  $pressed = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTDOWN)
-  Start-Sleep -Milliseconds ([int][Math]::Max(10, $HoldMs))
-  $stepsCount = [Math]::Max(1, $SubSteps)
-  for ($i = 1; $i -lt $norm.Count; $i++) {
-    $prev = $norm[$i - 1]; $curr = $norm[$i]
-    for ($s = 1; $s -le $stepsCount; $s++) {
-      $t = $s / $stepsCount
-      $dx = Clamp-Int ($prev.dx + ($curr.dx - $prev.dx) * $t) 0 65535
-      $dy = Clamp-Int ($prev.dy + ($curr.dy - $prev.dy) * $t) 0 65535
-      $mStep = [SeSnakePointerNative]::MoveNorm($dx, $dy)
-      if (-not $mStep) {
-        $moveOk = $false
-        if ($moveErr -eq "") { $moveErr = "drag 路径第 " + $i + " 段插值 MoveNorm SendInput 返回 0" }
+    if ($Action -eq 'drag') {
+      $stepsCount = [Math]::Max(1, $SubSteps)
+      for ($i = 1; $i -lt $norm.Count; $i++) {
+        $prev = $norm[$i - 1]
+        $curr = $norm[$i]
+        for ($s = 1; $s -le $stepsCount; $s++) {
+          $t = $s / $stepsCount
+          $dx = Clamp-Int ($prev.dx + ($curr.dx - $prev.dx) * $t) 0 65535
+          $dy = Clamp-Int ($prev.dy + ($curr.dy - $prev.dy) * $t) 0 65535
+          Assert-InputTarget $targetHwnd
+          $moveOk = [SeSnakePointerNative]::MoveNorm($dx, $dy)
+          if (-not $moveOk) { throw "drag 路径第 $i 段插值 MoveNorm SendInput 返回 0" }
+          Start-Sleep -Milliseconds ([int][Math]::Max(1, $StepMs))
+        }
       }
-      Start-Sleep -Milliseconds ([int][Math]::Max(1, $StepMs))
+      Start-Sleep -Milliseconds ([int][Math]::Max(0, $HoldMs))
+    }
+    Assert-InputTarget $targetHwnd
+    $held = $Action -eq 'drag' -and $NoRelease
+  } catch {
+    $reason = $_.Exception.Message
+  } finally {
+    if ($pressed -and -not $held) {
+      $released = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+      if (-not $released -and $reason -eq "") { $reason = "$Action LEFTUP 注入失败" }
     }
   }
-  Start-Sleep -Milliseconds ([int][Math]::Max(0, $HoldMs))
-  $released = $false
-  if (-not $NoRelease) {
-    $released = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+
+  $result = [ordered]@{ ok = ($reason -eq ""); action = $Action; move_ok = $moveOk; reason = $reason }
+  if ($Action -eq 'drag') {
+    $result.released = $released
+    $result.held = $held
+    $result.points = $norm.Count
   }
-  $ok = $moveOk -and $pressed -and ($NoRelease -or $released)
-  $reason = $(if ($ok) { "" } elseif (-not $moveOk) { $moveErr } elseif (-not $pressed) { "drag LEFTDOWN 注入失败" } else { "drag LEFTUP 注入失败" })
-  Finish-Json ([pscustomobject]@{ ok = $ok; action = "drag"; move_ok = $moveOk; released = $released; held = [bool]$NoRelease; points = $norm.Count; reason = $reason }) $(if ($ok) { 0 } else { 1 })
+  Finish-Json $result $(if ($result.ok) { 0 } else { 1 })
 } catch {
   Finish-Json ([pscustomobject]@{ ok = $false; code = "POINTER_SCRIPT_ERROR"; reason = $_.Exception.Message }) 1
 }
