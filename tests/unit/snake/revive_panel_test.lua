@@ -333,7 +333,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     local card_btn, body_btn = g("shop_REVIVE_TIME_CARD_button"), g("shop_SNAKE_BODY_button")
     local coin_btn, keep_btn = g("mode_paradise_coin_button"), g("mode_keep_revive_button")
     local speed_btn = g("shop_SPEED_button")
-    for _, nd in ipairs(f.order) do assert.is_true(nd:is_effectively_visible(), nd.name) end
+    for _, nd in ipairs(f.order) do
+      if nd.name ~= "revive_death_cause" then assert.is_true(nd:is_effectively_visible(), nd.name) end
+    end
     local wv = p:view()
     assert.is_true(wv.remaining_ticks == 180 and wv.total_ticks == 240 and #wv.modes == 2
       and wv.modes[1].id == "paradise_coin" and wv.modes[2].id == "keep_revive" and #wv.shop == #SHOP_ORDER
@@ -627,7 +629,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           and tf >= UiKit.Layout.MIN_FONT_SIZE and bf >= UiKit.Layout.MIN_FONT_SIZE
           and btf >= UiKit.Layout.MIN_FONT_SIZE and cf >= UiKit.Layout.MIN_FONT_SIZE)
         for _, nd in ipairs(f.order) do
-          if nd.kind == "EUITextLabel" or nd.name:match("_price_icon$") then
+          if (nd.kind == "EUITextLabel" or nd.name:match("_price_icon$")) and nd.name ~= "revive_death_cause" then
             local r = chk_rect(nd, sh, bg_r, texts)
             assert.is_true(r.x >= 0 and r.y >= 0 and r.x + r.w <= sw and r.y + r.h <= sh
               and not nd.TouchEnabled, nd.name)

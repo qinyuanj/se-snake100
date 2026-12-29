@@ -461,13 +461,16 @@ describe("server.arena 公开门面：碰撞、边界与击杀归属", function(
     end
   end)
 
-  it("头身接触计入被撞蛇身所属方的永久与拾取体型并遵循闭边界，且排除头头相交", function()
+  it("头身接触计入被撞蛇身所属方的永久与拾取体型并遵循 0.92 闭边界，且排除头头相交", function()
     local spawns = { { account_id = "acc-owner", color_index = 2 }, { account_id = "acc-attacker", color_index = 6 } }
+    local scale = Config.SNAKE.COLLISION_HITBOX_SCALE
     for _, c in ipairs({
-      { "基础 1.00 m 闭边界命中", 0, false, 1.0, true, true }, { "基础 1.01 m 略外安全穿过", 0, false, 1.01, false },
-      { "被撞方 SIZE=5+1 拾取 1.30 m 闭边界命中", 5, true, 1.3, true, true },
-      { "被撞方 SIZE=5+1 拾取 1.25 m 内侧命中", 5, true, 1.25, true, false },
-      { "被撞方 SIZE=5+1 拾取 1.35 m 外侧安全穿过", 5, true, 1.35, false },
+      { "基础 0.92 m 闭边界命中", 0, false, 1.0 * scale, true, true },
+      { "基础 0.98 m 擦边安全穿过", 0, false, 0.98, false },
+      { "基础 1.01 m 略外安全穿过", 0, false, 1.01, false },
+      { "被撞方 SIZE=5+1 拾取 1.196 m 闭边界命中", 5, true, 1.3 * scale, true, true },
+      { "被撞方 SIZE=5+1 拾取 1.15 m 内侧命中", 5, true, 1.15, true, false },
+      { "被撞方 SIZE=5+1 拾取 1.25 m 外侧安全穿过", 5, true, 1.25, false },
     }) do
       local px, gain, o_lvl = c[3] and 3.0 or nil, c[3] and 1 or 0, { SPEED = 5, SIZE = c[2], SNAKE_BODY = 5 }
       local ref = new_sim({ spawns[1] }, {
@@ -479,13 +482,13 @@ describe("server.arena 公开门面：碰撞、边界与击杀归属", function(
         { 0.0, 0.0, 0.0, 0.0, rsegs[#rsegs].x_m - 95, c[4] }, px, spawns,
         { ["acc-owner"] = o_lvl, ["acc-attacker"] = { SPEED = 20 } }, 96, "acc-owner", c[2] + gain, c[1]
       )
-      local thr = BASE_R + Formulas.effectiveDiameterM(c[2], gain, false) / 2
+      local thr = (BASE_R + Formulas.effectiveDiameterM(c[2], gain, false) / 2) * scale
       if c[5] then
         local oa = assert(H.find_snake(sim:snapshot(), "acc-owner"))
         local tail = oa.segments[#oa.segments]
         assert.is_true(H.find_snake(sim:snapshot(), "acc-attacker") == nil and #deaths == 1
           and H.distance_between(deaths[1], oa) > thr + 1.0
-          and (not c[6] or dist_sq(tail, deaths[1]) == thr * thr), c[1])
+          and (not c[6] or math.abs(dist_sq(tail, deaths[1]) - thr * thr) < 1e-12), c[1])
         H.assert_fields(deaths[1], {
           cause = CAUSES.SNAKE_BODY, entity_id = ab.entity_id, killer_id = ob.entity_id,
         }, c[1])
@@ -496,13 +499,14 @@ describe("server.arena 公开门面：碰撞、边界与击杀归属", function(
     end
   end)
 
-  it("双头缩放接触遵循精确等号闭边界与外侧负控，命中时仅触发 HEAD_ON_HEAD 并相互归因", function()
+  it("双头缩放接触遵循 0.92 闭边界与外侧负控，命中时仅触发 HEAD_ON_HEAD 并相互归因", function()
     local spawns = { { account_id = "acc-first", color_index = 1 }, { account_id = "acc-second", color_index = 2 } }
+    local scale = Config.SNAKE.COLLISION_HITBOX_SCALE
     for _, c in ipairs({
-      { "SIZE=10 对基础 1.50 m 精确接触", 10, false, 1.5, 0.0, true, true },
-      { "SIZE=10 对基础 1.51 m 外侧安全交错", 10, false, 0.0, 1.51, false },
-      { "SIZE=5+1 拾取对基础 1.25 m 内侧接触", 5, true, 0.0, 1.25, true, false },
-      { "SIZE=5+1 拾取对基础 1.35 m 外侧安全交错", 5, true, 0.0, 1.35, false },
+      { "SIZE=10 对基础 1.38 m 精确接触", 10, false, 1.5 * scale - 1e-13, 0.0, true, true },
+      { "SIZE=10 对基础 1.45 m 擦边安全交错", 10, false, 0.0, 1.45, false },
+      { "SIZE=5+1 拾取对基础 1.15 m 内侧接触", 5, true, 0.0, 1.15, true, false },
+      { "SIZE=5+1 拾取对基础 1.25 m 外侧安全交错", 5, true, 0.0, 1.25, false },
     }) do
       local gain = c[3] and 1 or 0
       local sim, fb, sb, deaths = stage_exact_contact(
@@ -510,7 +514,7 @@ describe("server.arena 公开门面：碰撞、边界与击杀归属", function(
         { ["acc-first"] = { SPEED = 5, SIZE = c[2] }, ["acc-second"] = { SPEED = 5 } },
         96, "acc-first", c[2] + gain, c[1]
       )
-      local thr = Formulas.effectiveDiameterM(c[2], gain, false) / 2 + BASE_R
+      local thr = (Formulas.effectiveDiameterM(c[2], gain, false) / 2 + BASE_R) * scale
       if c[6] then
         local by_id = {}
         assert.are.same({ 0, 2 }, { #sim:snapshot().snakes, #deaths }, c[1])
@@ -519,7 +523,7 @@ describe("server.arena 公开门面：碰撞、边界与击杀归属", function(
           by_id[d.entity_id] = d
         end
         assert.is_true(by_id[fb.entity_id].killer_id == sb.entity_id and by_id[sb.entity_id].killer_id == fb.entity_id
-          and (not c[7] or dist_sq(by_id[fb.entity_id], by_id[sb.entity_id]) == thr * thr), c[1])
+          and (not c[7] or math.abs(dist_sq(by_id[fb.entity_id], by_id[sb.entity_id]) - thr * thr) < 1e-12), c[1])
       else
         assert_overtake(sim, deaths, 97, 120, "acc-first", "acc-second", c[1])
       end
@@ -611,7 +615,7 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
     ["acc-a"] = { 0, 0, 0 }, ["acc-b"] = { 0.3, 0.8, -math.pi / 2 }, ["acc-c"] = { -0.1, -0.8, math.pi / 2 },
   }
   local TIED_SPECS = {
-    ["acc-a"] = { 0, 0, 0 }, ["acc-b"] = { 0.5, 0.8, -math.pi / 2 }, ["acc-c"] = { 0.5, -0.8, math.pi / 2 },
+    ["acc-a"] = { 0, 0, 0 }, ["acc-b"] = { 0.4, 0.8, -math.pi / 2 }, ["acc-c"] = { 0.4, -0.8, math.pi / 2 },
   }
 
   local function verify_cluster(sim, events, acc_of, exp_k, exp_d, next_t, lbl)
@@ -756,8 +760,8 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
 
   it("多来源距离仅差 1e-10 时不算平距，严格更近者压过更低实体 ID", function()
     local specs = {
-      ["acc-a"] = { 0, 0, 0 }, ["acc-b"] = { 0.5, 0.8, -math.pi / 2 },
-      ["acc-c"] = { 0.5, -(0.8 + 1e-10), math.pi / 2 },
+      ["acc-a"] = { 0, 0, 0 }, ["acc-b"] = { 0.4, 0.8, -math.pi / 2 },
+      ["acc-c"] = { 0.4, -(0.8 + 1e-10), math.pi / 2 },
     }
     local _, _, _, pos, id_of = run_cluster(specs, { "acc-c", "acc-a", "acc-b" }, nil,
       { ["acc-a"] = "acc-b", ["acc-b"] = "acc-a", ["acc-c"] = "acc-a" }, { ["acc-a"] = 2, ["acc-b"] = 1 })

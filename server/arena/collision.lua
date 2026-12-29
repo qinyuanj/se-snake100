@@ -12,6 +12,7 @@ local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGH
 local CELL_SIZE_M, GRID_COLS, GRID_ROWS = SpatialGrid.CELL_SIZE_M, SpatialGrid.GRID_COLS, SpatialGrid.GRID_ROWS
 local SEGMENT_STRIDE = SpatialGrid.SEGMENT_STRIDE
 local MAX_HEAD_RADIUS_M = Config.ATTRIBUTES.SIZE.TEMP_MAX_DIAMETER_M / 2
+local SNAKE_HITBOX_SCALE = Config.SNAKE.COLLISION_HITBOX_SCALE
 local MAX_SNAKES = assert(math.tointeger(Protocol.LIMITS.MAX_SNAKES))
 local KILL_DISTANCE_TIE_EPSILON_SQ = 1e-12
 
@@ -113,7 +114,7 @@ local function scan_head_contacts(grid, snakes, capacity, choose_killers)
             local slot = candidates[idx] or 0
             local second = snakes[slot]
             if second ~= nil and second.pending_death_cause == nil then
-              local radius_sum = (first_r or 0) + (cached_radius[slot] or 0)
+              local radius_sum = ((first_r or 0) + (cached_radius[slot] or 0)) * SNAKE_HITBOX_SCALE
               local dx, dy = fx - second.x_m, fy - second.y_m
               local dist_sq = dx * dx + dy * dy
               if dist_sq <= radius_sum * radius_sum then
@@ -204,7 +205,7 @@ function Collision.step(state)
                 local seg_x, seg_y = owner.segment_x_m, owner.segment_y_m
                 local sx, sy = seg_x and seg_x[seg_idx] or nil, seg_y and seg_y[seg_idx] or nil
                 if sx ~= nil and sy ~= nil then
-                  local threshold_m = head_r + (cached_radius[owner_slot] or 0)
+                  local threshold_m = (head_r + (cached_radius[owner_slot] or 0)) * SNAKE_HITBOX_SCALE
                   local dx, dy = sx - hx, sy - hy
                   if dx * dx + dy * dy <= threshold_m * threshold_m then
                     best_owner_slot, best_owner = owner_slot, owner

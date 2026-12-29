@@ -834,7 +834,7 @@ describe("真实引擎宿主接入与入口启动", function()
       ok_t(vf.scale >= UiLayout.MIN_SCALE and vf.scale <= UiLayout.MAX_SCALE and vf.is_portrait == portrait)
       for i = 1, #rects, 2 do rect(engine:find(rects[i]), vf[rects[i + 1]], sh, rects[i]) end
       local cap = req("stat_score_caption")
-      ok_t(cap.FontSize == font and req("revive_countdown_caption").FontSize >= UiKit.Layout.MIN_FONT_SIZE)
+      ok_t(cap.FontSize == font and req("revive_countdown_caption").FontSize >= UiLayout.MIN_FONT_SIZE)
       ok_t(math.abs(rect(cap).x - (vf.hud_card.x + vf.hud_pad)) <= 0.51)
       for i = 1, #inside, 2 do
         local a, b = rect(req(inside[i])), rect(req(inside[i + 1]))
@@ -873,7 +873,7 @@ describe("真实引擎宿主接入与入口启动", function()
         "hud_status_bg", true,
         "status_protection_name", true, "status_protection_time", true } },
       { "c", "btn_toggle_leaderboard", false, DT }, { "u", { "leaderboard_title", true } },
-      { "r" }, { "a" },
+      { "r" }, { "a", 0.36 },
       { "u", { "revive_countdown_caption", true, "leaderboard_title", false,
         "btn_toggle_leaderboard", false, "revive_shop_SNAKE_BODY_button", { TouchEnabled = true } } },
       { "c", "revive_shop_SNAKE_BODY_button", false, "snap" },

@@ -25,6 +25,7 @@ local STATUS_MAX_LEVEL, STATUS_PURCHASE_OK, STATUS_REVIVE_OK =
   ReviveConfig.STATUS_MAX_LEVEL, ReviveConfig.STATUS_PURCHASE_OK, ReviveConfig.STATUS_REVIVE_OK
 local STATUS_PURCHASE_FAILED, STATUS_REVIVE_FAILED = ReviveConfig.STATUS_PURCHASE_FAILED, ReviveConfig.STATUS_REVIVE_FAILED
 local PURCHASE_FAIL_TEXT, REVIVE_FAIL_TEXT = ReviveConfig.PURCHASE_FAIL_TEXT, ReviveConfig.REVIVE_FAIL_TEXT
+local DEATH_CAUSE_TEXT = ReviveConfig.DEATH_CAUSE_TEXT
 
 local function price_text(price)
   return PanelBase.number_text(assert(math.tointeger(price)))
@@ -49,8 +50,8 @@ end
 
 local function sync_summary(panel, compare)
   local m = panel._m
-  local out, b, n = compare and m.after_sum or m.before_sum, m.backing, 3
-  out[1], out[2], out[3] = b.visible, b.countdown_text, b.feedback_text
+  local out, b, n = compare and m.after_sum or m.before_sum, m.backing, 4
+  out[1], out[2], out[3], out[4] = b.visible, b.countdown_text, b.feedback_text, b.death_cause_text
   for i = 1, #MODE_ROWS do
     local e = m.modes[MODE_ROWS[i].id]
     out[n + 1], out[n + 2], n = e.enabled, e.status_text, n + 2
@@ -148,6 +149,7 @@ function RevivePanel.new(factory, options)
     visible = false, session_revive_count = 0, remaining_ticks = 0, total_ticks = 0,
     countdown_text = PanelBase.ticks_text(0, TICK_RATE, MAX_WAIT_TENTHS),
     countdown_effect_text = COUNTDOWN_EFFECT_TEXT, feedback_text = EMPTY_TEXT,
+    death_cause = nil, death_cause_text = EMPTY_TEXT,
     modes = PanelBase.readonly(mode_list), modes_by_id = PanelBase.readonly(mode_v),
     shop = PanelBase.readonly(shop_list), shop_by_id = PanelBase.readonly(shop_v),
   }
@@ -209,6 +211,8 @@ function RevivePanel:Init()
   m.cd_card = card("revive_countdown_card", bg)
   m.cd_cap = lbl("revive_countdown_caption", m.cd_card, C.TEXT_DARK, true, F.HEADING, "left", ReviveConfig.COUNTDOWN_CAPTION)
   m.cd_val = lbl("revive_countdown_value", m.cd_card, C.TEXT_GOLD, true, F.HEADING, "left", nil, true)
+  m.cd_cause = PanelBase.create_label(self, "revive_death_cause", m.cd_card, C.TEXT_DANGER, true, F.CAPTION, "right",
+    Z.MODAL_LABEL, EMPTY_TEXT, "slot")
   m.cd_eff = lbl("revive_countdown_effect", m.cd_card, C.TEXT_DARK, false, F.CAPTION, "left", COUNTDOWN_EFFECT_TEXT)
   for i, row in ipairs(MODE_ROWS) do
     local id = row.id
@@ -270,6 +274,7 @@ local function layout_nodes(self, sw, sh)
   place_rect(self, m.cd_card, frame.countdown_card)
   place_rect(self, m.cd_cap, frame.countdown_caption, frame.title_font)
   place_rect(self, m.cd_val, frame.countdown_value, frame.title_font)
+  place_rect(self, m.cd_cause, frame.countdown_cause, frame.caption_font)
   place_rect(self, m.cd_eff, frame.countdown_effect, frame.caption_font)
   for i, row in ipairs(m.mode_rows) do
     local rects = frame.mode_rows[i]
@@ -292,6 +297,9 @@ local function project(panel, width, height, visible)
   end
   PanelBase.apply_layout(panel, width, height, layout_nodes)
   set_visible_list(panel, m.vis, visible)
+  local cause_txt = view.death_cause_text or EMPTY_TEXT
+  expect(panel, m.cd_cause, "set_visible", visible and cause_txt ~= EMPTY_TEXT)
+  expect(panel, m.cd_cause, "set_text", cause_txt)
   expect(panel, m.cd_val, "set_text", view.countdown_text)
   local fb = (not view.visible and view.feedback_text ~= STATUS_REVIVE_OK) and EMPTY_TEXT or view.feedback_text
   expect(panel, m.fb_text, "set_text", fb)
@@ -326,6 +334,7 @@ function RevivePanel:Update(source)
   if type(lp) ~= "table" then
     if not revive_prot then
       m.revive_tick, b.session_revive_count = nil, 0
+      b.death_cause, b.death_cause_text = nil, EMPTY_TEXT
       if was_vis then b.feedback_text = EMPTY_TEXT end
       reset_waiting(m, true)
       sync_summary(self, true)
@@ -333,10 +342,14 @@ function RevivePanel:Update(source)
     PanelBase.sync(self, project)
     return self._view
   end
+  local ld = has_src and source.local_death or nil
+  local dc = (type(ld) == "table" and ld.active == true) and ld.cause or nil
+  local dc_text = dc ~= nil and DEATH_CAUSE_TEXT[dc] or nil
   if not revive_prot then
     m.revive_tick = nil
     local revive, rc = lp.revive, lp.session_revive_count
     if type(revive) == "table" then
+      b.death_cause, b.death_cause_text = dc, dc_text or EMPTY_TEXT
       if not m.waiting or (rc ~= nil and m.session_rc ~= nil and rc ~= m.session_rc) then
         clear_pending(m, true)
         m.episode, m.waiting, b.feedback_text = m.episode + 1, true, EMPTY_TEXT
@@ -546,5 +559,7 @@ function RevivePanel:attach_spoke(builder)
       effect:d(panel._mode_visible) ~= false and panel._view.visible == true)
   end)
 end
+
+RevivePanel.DEATH_CAUSE_TEXT = DEATH_CAUSE_TEXT
 
 return RevivePanel

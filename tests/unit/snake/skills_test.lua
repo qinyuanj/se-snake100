@@ -304,11 +304,12 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
       return { death = nil, min_seg = min_d }
     end
 
-    local inside, outside, ctrl = run_body(2.85, true), run_body(3.15, true), run_body(2.85, false)
+    -- 蛇-蛇致命碰撞按 COLLISION_HITBOX_SCALE(0.92) 微缩受击盒：合半径 3.0 m * 0.92 = 2.76 m。
+    local inside, outside, ctrl = run_body(2.65, true), run_body(2.90, true), run_body(2.65, false)
     assert_fields(inside.death, { cause = Protocol.DEATH_CAUSES.SNAKE_BODY, killer_id = inside.owner_id })
-    assert.is_true(inside.min_seg < 3.0 and inside.min_seg > 2.7)
-    assert.is_true(outside.death == nil and outside.min_seg > 3.0 and outside.min_seg < 3.3)
-    assert.is_true(ctrl.death == nil and ctrl.min_seg > 2.5 and ctrl.min_seg < 2.95)
+    assert.is_true(inside.min_seg < 2.76 and inside.min_seg > 2.45)
+    assert.is_true(outside.death == nil and outside.min_seg > 2.76 and outside.min_seg < 3.15)
+    assert.is_true(ctrl.death == nil and ctrl.min_seg > 2.3 and ctrl.min_seg < 2.85)
   end)
 
   it("未持有、错配与未知技能释放均由服务端拒绝且不消耗", function()

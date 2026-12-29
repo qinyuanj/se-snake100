@@ -183,7 +183,7 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
     return sim, face.npc_id, face.ox, face.oy, lure.entity_id
   end
 
-  it("高速 NPC 主动回场仍触及东墙时沿墙转向，下一拍继续回场", function()
+  it("高速 NPC 主动回场仍触及边界时沿墙转向，下一拍继续回场", function()
     local rng = FakeRng.scripted({ float_default = 0.99, int_default = FOOD1_ROLL })
     local sim = Core.Simulation.new({ seed = 20261222, rng = rng })
     spawn_player_at(sim, rng, "observer", 1, -89, -89, 0)
@@ -192,7 +192,7 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
     local natural_max_x_m = HALF_W - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
     local natural_max_y_m = HALF_H - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
     -- 前两次刷新提供金钟罩、飞毛腿，之后在前方两拍处放速度道具。
-    for tick = 2, 464 do
+    for tick = 2, 636 do
       if tick % 6 == 0 then
         local npc = snk(sim, npc_id)
         local step_m = Kernel.Formulas.effectiveSpeedMps(
@@ -210,17 +210,17 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
     end
     local before = snk(sim, npc_id)
     assert.are.equal(Protocol.ENTITY_KINDS.NPC, before.kind)
-    assert.are.equal(24, before.attributes.speed_tier)
+    assert.are.equal(30, before.attributes.speed_tier)
     assert.is_true(before.buffs.speed_boots_ticks > 0)
-    assert.is_true(before.x_m > 95 and before.x_m < 99.5)
+    assert.is_true(before.y_m > 95 and before.y_m < 99.5)
     sim:step()
     local contact = snk(sim, npc_id)
-    assert.is_near(99.5, contact.x_m, 1e-9)
-    assert.is_near(-math.pi / 2, contact.heading_rad, 1e-9)
+    assert.is_near(99.5, contact.y_m, 1e-9)
+    assert.is_near(math.pi, contact.heading_rad, 1e-9)
     sim:step()
     local inside = snk(sim, npc_id)
-    assert.is_near(math.rad(-102), inside.heading_rad, 1e-9)
-    assert.is_near(99.5 - 44 / 30 * math.sin(math.rad(12)), inside.x_m, 1e-9)
+    assert.is_near(math.rad(-168), inside.heading_rad, 1e-9)
+    assert.is_near(99.5 - 50 / 30 * math.sin(math.rad(12)), inside.y_m, 1e-9)
   end)
 
   for _, face in ipairs(WALL_FACES) do

@@ -131,4 +131,18 @@ for reason, label in pairs(REASON_LABELS) do
   ReviveConfig.REVIVE_FAIL_TEXT[reason] = ReviveConfig.STATUS_REVIVE_FAILED .. ": " .. label
 end
 
+-- 全部 9 种协议死因的静态中文归因文案（模块加载期预分配，Update 热路径零拼接）。
+local DC = Protocol.DEATH_CAUSES
+ReviveConfig.DEATH_CAUSE_TEXT = {
+  [DC.WALL] = "阵亡原因：撞到战场边界",
+  [DC.SNAKE_BODY] = "阵亡原因：撞上敌方蛇身",
+  [DC.HEAD_ON_HEAD] = "阵亡原因：与对手迎面对撞",
+  [DC.SCORE_DEPLETED] = "阵亡原因：积分耗尽阵亡",
+  [DC.INK_BOMB] = "阵亡原因：被墨汁炸弹炸飞",
+  [DC.FIRE_RING] = "阵亡原因：被火环灼烧淘汰",
+  [DC.AUTO_TURRET] = "阵亡原因：被自动炮台击毁",
+  [DC.SCALPEL] = "阵亡原因：被手术刀斩杀",
+  [DC.DISGUISE_MINE] = "阵亡原因：误踩伪装地雷引爆",
+}
+
 return ReviveConfig
