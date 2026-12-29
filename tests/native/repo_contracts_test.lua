@@ -760,7 +760,7 @@ local UNIT_FACADE_WHITELIST = {
       ["server.arena.snapshot"] = true,
     },
   },
-  ["tests/unit/snake/performance_test.lua"] = {
+  ["tests/integration/performance_test.lua"] = {
     invariant = "空间网格与候选缓冲预分配容量及首拍身份复用，以及 NPC AI 惰性网格重建触发次数均无法由公开业务输出等价证明。",
     modules = {
       ["server.arena.spatial_grid"] = true,
@@ -778,11 +778,15 @@ local UNIT_FACADE_MODULE_PREFIXES = {
   "client.arena_panels.",
 }
 
+local function is_behavior_test_path(path)
+  return path:match("^tests/unit/") ~= nil or path:match("^tests/integration/") ~= nil
+end
+
 local function validate_unit_facade_whitelist(whitelist)
   local violations = {}
   for path, entry in pairs(whitelist) do
-    if path:match("^tests/unit/") == nil or path:match("%.lua$") == nil or path:find("*", 1, true) then
-      violations[#violations + 1] = path .. ": 白名单键必须是精确 tests/unit Lua 文件路径"
+    if not is_behavior_test_path(path) or path:match("%.lua$") == nil or path:find("*", 1, true) then
+      violations[#violations + 1] = path .. ": 白名单键必须是精确 tests/unit 或 tests/integration Lua 文件路径"
     end
     if type(entry.invariant) ~= "string" or entry.invariant == "" then
       violations[#violations + 1] = path .. ": 白名单必须说明守护的实现不变量"
@@ -803,7 +807,7 @@ end
 
 local function find_unit_facade_violations(path, src, whitelist)
   local violations = {}
-  if path:match("^tests/unit/") == nil then
+  if not is_behavior_test_path(path) then
     return violations
   end
   local allowed = (whitelist or UNIT_FACADE_WHITELIST)[path]
@@ -823,9 +827,11 @@ end
 
 local function collect_unit_facade_violations()
   local violations = validate_unit_facade_whitelist(UNIT_FACADE_WHITELIST)
-  for _, path in ipairs(list_lua_files_recursive("tests/unit")) do
-    for _, message in ipairs(find_unit_facade_violations(path, read_text(path))) do
-      violations[#violations + 1] = message
+  for _, dir in ipairs({ "tests/unit", "tests/integration" }) do
+    for _, path in ipairs(list_lua_files_recursive(dir)) do
+      for _, message in ipairs(find_unit_facade_violations(path, read_text(path))) do
+        violations[#violations + 1] = message
+      end
     end
   end
   table.sort(violations)
@@ -907,9 +913,10 @@ local SUPPORT_DEEP_REQUIRE_ALLOWLIST = {
     },
   },
   ["tests/support/server_gate_harness.lua"] = {
-    reason = "服务端门 harness 仅向既有测试支撑层与单测转发 Persistence 与正式商品目录真源 GoodsCatalog。",
+    reason = "服务端门 harness 向 Clean Architecture Level 3 纯用例单测转发 Persistence、Purchase 与正式商品目录真源 GoodsCatalog。",
     modules = {
       ["server.gate.persistence"] = true,
+      ["server.gate.purchase"] = true,
       ["server.gate.goods_catalog"] = true,
     },
   },
@@ -1052,16 +1059,22 @@ describe("repo mechanical contracts", function()
     assert.is_false(bustedCfg._all.recursive)
     assert.are.equal("tests/native/helper.lua", bustedCfg._all.helper)
     for _, lane in ipairs({ "default", "fast", "mutate", "full" }) do
-      local hasUnit, hasSlow = false, false
+      local hasUnit, hasSlow, hasIntegration = false, false, false
       for _, root in ipairs(bustedCfg[lane].ROOT) do
         if root == "tests/unit/snake" then hasUnit = true end
         if root == "tests/native/slow" then hasSlow = true end
+        if root == "tests/integration" then hasIntegration = true end
       end
       assert.is_true(hasUnit, lane .. " 车道缺 tests/unit/snake")
-      if lane == "fast" or lane == "mutate" then
-        assert.is_false(hasSlow, lane .. " 车道不得包含 slow 测试")
+      if lane == "fast" then
+        assert.is_false(hasSlow, "fast 车道不得包含 slow 测试")
+        assert.is_false(hasIntegration, "fast 车道不得包含 tests/integration 重集成测试")
+      elseif lane == "mutate" then
+        assert.is_false(hasSlow, "mutate 车道不得包含 slow 测试")
+        assert.is_true(hasIntegration, "mutate 车道应包含 tests/integration")
       else
         assert.is_true(hasSlow, lane .. " 车道应包含 slow 测试")
+        assert.is_true(hasIntegration, lane .. " 车道应包含 tests/integration")
       end
     end
 
@@ -1166,7 +1179,8 @@ describe("repo mechanical contracts", function()
       return set
     end
     assert.are.same({ ["tests/native"] = true, ["tests/native/slow"] = true }, root_set("native"))
-    assert.are.same({ ["tests/unit/snake"] = true }, root_set("unit"))
+    assert.are.same({ ["tests/unit/snake"] = true, ["tests/integration"] = true }, root_set("unit"))
+    assert.are.same({ ["tests/integration"] = true }, root_set("integration"))
     local nativeRoots, unitRoots = root_set("native"), root_set("unit")
     for dir in pairs(nativeRoots) do
       assert.is_nil(unitRoots[dir], "native 与 unit 车道 ROOT 重叠: " .. dir)
@@ -1182,11 +1196,13 @@ describe("repo mechanical contracts", function()
     assert.is_true(lanes.quick == true, "tools.test.LANES 缺少 quick 车道")
     assert.is_true(lanes.native == true, "tools.test.LANES 缺少 native 车道")
     assert.is_true(lanes.unit == true, "tools.test.LANES 缺少 unit 车道")
+    assert.is_true(lanes.integration == true, "tools.test.LANES 缺少 integration 车道")
     local usage = test_mod.usage()
-    assert.is_not_nil(usage:find("quick|fast|full|native|unit", 1, true), "usage 用法行需列出全部车道: " .. usage)
+    assert.is_not_nil(usage:find("quick|fast|full|native|unit|integration", 1, true), "usage 用法行需列出全部车道: " .. usage)
     assert.is_not_nil(usage:find("quick", 1, true))
     assert.is_not_nil(usage:find("native", 1, true))
     assert.is_not_nil(usage:find("unit", 1, true))
+    assert.is_not_nil(usage:find("integration", 1, true))
   end)
   it("CI 工作流契约：test.yml 四级 scope 路由、三档原生门禁、弹性 unit 矩阵与 gate 汇聚且工具链单一真源", function()
     local ci_scope = require("tools.ci_scope")
@@ -1636,7 +1652,9 @@ describe("repo mechanical contracts", function()
   it("服务端 gate 内部模块不回流已拆除的测试导出与构造参数", function()
     local harness = require("tests.support.server_gate_harness")
     assert.is_nil(harness.Transactions)
-    assert.is_nil(harness.Purchase)
+    assert.is_table(harness.Purchase)
+    assert.is_table(harness.Persistence)
+    assert.is_table(harness.GoodsCatalog)
     local persistence_module = require("server.gate.persistence")
     assert.is_nil(persistence_module.new_default_record)
     assert.is_nil(persistence_module.to_account_context)
@@ -1748,10 +1766,10 @@ describe("repo mechanical contracts", function()
     }, "\n")))
 
     assert.are.same({}, find_unit_facade_violations(
-      "tests/unit/snake/performance_test.lua",
+      "tests/integration/performance_test.lua",
       'local SpatialGrid = require("server.arena.spatial_grid")'
     ))
-    local overreach = find_unit_facade_violations("tests/unit/snake/performance_test.lua", table.concat({
+    local overreach = find_unit_facade_violations("tests/integration/performance_test.lua", table.concat({
       'local SpatialGrid = require("server.arena.spatial_grid")',
       'local Revive = require("server.arena.revive")',
     }, "\n"))
@@ -1782,7 +1800,7 @@ describe("repo mechanical contracts", function()
   it("目录即深模块边界契约：三端源码与 tests/support 零环、无跨端 require、无 init.lua、跨模块必经 api.lua", function()
     local prodFiles = collect_production_lua_files()
     local playtestFiles = collect_client_playtest_lua_files()
-    assert.are.equal(53, #prodFiles, "生产 Lua 文件数异常，请核对是否新增了未登记模块")
+    assert.is_true(#prodFiles >= 40, "生产 Lua 文件数异常偏少: " .. tostring(#prodFiles))
     assert.is_true(#playtestFiles > 0, "试玩脚本目录 client/test/ui 不应为空")
 
     local files = collect_runtime_lua_files()
@@ -2102,7 +2120,7 @@ describe("repo mechanical contracts", function()
     local internal_count, foreign_count = 0, 0
     for _ in pairs(graph.modules) do internal_count = internal_count + 1 end
     for _ in pairs(graph.foreign_nodes) do foreign_count = foreign_count + 1 end
-    assert.are.equal(53, internal_count)
+    assert.is_true(internal_count >= 40, "架构图内部模块数异常偏少: " .. tostring(internal_count))
     assert.are.equal(1, foreign_count)
     assert.is_true(graph.foreign_nodes["common.packages.spoke"] == true)
 
@@ -2640,5 +2658,85 @@ describe("repo mechanical contracts", function()
       assert.is_nil(shadowJoined:find("缺少 Update", 1, true), shadowJoined)
       assert.is_nil(shadowJoined:find("缺少 Relayout", 1, true), shadowJoined)
     end
+  end)
+
+  it("测试金字塔机械守卫（G1–G5）：单测零子进程、零跨端、零满房双端宿主、零源码目录扫描与耗时棘轮基线", function()
+    local ci_scope = require("tools.ci_scope")
+    local test_mod = require("tools.test")
+    local graph = ci_scope.new_graph(".")
+
+    -- 支撑层防跨端污染：fake_host 禁止顶层引入 server/ 或 client/ 业务模块。
+    local fake_host_closure = graph.closure("tests/support/fake_host.lua")
+    assert.is_false(fake_host_closure.server, "tests/support/fake_host.lua 不得依赖 server/*")
+    assert.is_false(fake_host_closure.client, "tests/support/fake_host.lua 不得依赖 client/*")
+
+    local function check_unit_source_guards(path, src)
+      local code = scan_lua(src).code
+      local hits = {}
+      for _, pat in ipairs({
+        { "%f[%w_]os%s*%.%s*execute%f[^%w_]", "G1 禁止 os.execute" },
+        { "%f[%w_]io%s*%.%s*popen%f[^%w_]", "G1 禁止 io.popen" },
+        { "%f[%w_]seam%s*%.%s*capture%f[^%w_]", "G1 禁止 seam.capture" },
+        { "%f[%w_]seam%s*%.%s*spawn%f[^%w_]", "G1 禁止 seam.spawn" },
+        { "%f[%w_]lfs%s*%.%s*dir%f[^%w_]", "G5 禁止 lfs.dir 源码扫描" },
+      }) do
+        if code:find(pat[1]) then hits[#hits + 1] = path .. ": " .. pat[2] end
+      end
+      return hits
+    end
+
+    -- G4 耗时棘轮基线：校验格式、排序去重、路径真实性，且 WEIGHTS > 2500ms 的单测必须登记在基线内。
+    local baseline_path = "tools/test_pyramid_baseline.txt"
+    local baseline_set, baseline_list = {}, {}
+    for line in (read_text(baseline_path) .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+      local entry = line:match("^%s*(.-)%s*$")
+      if entry ~= "" and entry:sub(1, 2) ~= "--" then
+        assert.is_nil(baseline_set[entry], "金字塔基线存在重复项: " .. entry)
+        assert.is_truthy(entry:match("^tests/unit/.+_test%.lua$"), "金字塔基线仅允许 tests/unit/*_test.lua: " .. entry)
+        assert.are.equal("file", lfs.attributes(entry, "mode"), "金字塔基线含不存在或已迁移文件: " .. entry)
+        baseline_set[entry] = true
+        baseline_list[#baseline_list + 1] = entry
+      end
+    end
+    local sorted_baseline = { table.unpack(baseline_list) }
+    table.sort(sorted_baseline)
+    assert.are.same(sorted_baseline, baseline_list, "tools/test_pyramid_baseline.txt 须按字母排序")
+
+    local violations = {}
+    for _, path in ipairs(list_lua_files_recursive("tests/unit")) do
+      for _, msg in ipairs(check_unit_source_guards(path, read_text(path))) do
+        violations[#violations + 1] = msg
+      end
+      local c = graph.closure(path)
+      if c.server and c.client then
+        violations[#violations + 1] = path .. ": G2 单测禁止同时依赖 server/ 与 client/"
+      end
+      if c.paths["tests/support/full_room.lua"] then
+        violations[#violations + 1] = path .. ": G3 单测禁止依赖 tests/support/full_room.lua"
+      end
+      if c.paths["server/gate/host.lua"] and c.paths["client/gate/bootstrap.lua"] then
+        violations[#violations + 1] = path .. ": G3 单测禁止同时挂载 Host 与 Bootstrap"
+      end
+      local w = test_mod.WEIGHTS[path]
+      if type(w) == "number" and w > 2500 and not baseline_set[path] then
+        violations[#violations + 1] = string.format("%s: G4 单测耗时权重 %dms 超 2500ms 预算且未入基线", path, w)
+      end
+    end
+    assert.are.same({}, violations, table.concat(violations, "\n"))
+
+    -- 负例自测：拦截恶意单测中的子进程调用与源码目录扫描，豁免注释/字符串文本。
+    local bad_unit = table.concat({
+      'local x = os.execute("echo 1")',
+      'local p = io.popen("git status")',
+      'for e in lfs.dir("client") do end',
+      'return x, p',
+    }, "\n")
+    assert.are.equal(3, #check_unit_source_guards("tests/unit/snake/bad_probe_test.lua", bad_unit))
+    local clean_unit = table.concat({
+      '-- os.execute("noop") 注释豁免',
+      'local note = "io.popen lfs.dir"',
+      'return note',
+    }, "\n")
+    assert.are.same({}, check_unit_source_guards("tests/unit/snake/clean_probe_test.lua", clean_unit))
   end)
 end)

@@ -559,4 +559,25 @@ describe("全态 UI 几何与 Token 守卫", function()
     assert.is_not_nil(f)
     f:close()
   end)
+
+  it("各面板与 bootstrap 复用布局工具，复活面板仅投影共享布局", function()
+    local consumers = {
+      { "client/arena_panels/color_panel.lua", "Layout.Util" },
+      { "client/arena_panels/hud_panel.lua", "Layout.Util" },
+      { "client/arena_panels/leaderboard_panel.lua", "Layout.Util" },
+      { "client/arena_panels/revive_panel.lua", "Layout.compute_revive_into(" },
+      { "client/gate/bootstrap.lua", "LayoutUtil" },
+    }
+    for _, consumer in ipairs(consumers) do
+      local path, source = consumer[1], read_text(consumer[1])
+      assert.is_truthy(source:find(consumer[2], 1, true), path)
+      if path == "client/arena_panels/revive_panel.lua" then
+        assert.is_nil(source:find("Layout.Util", 1, true), path)
+        assert.is_nil(source:find("LayoutUtil", 1, true), path)
+      end
+      for _, fn in ipairs({ "valid_resolution", "round", "scaled_font" }) do
+        assert.is_nil(source:find("local function " .. fn, 1, true), path)
+      end
+    end
+  end)
 end)

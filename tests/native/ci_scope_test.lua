@@ -66,27 +66,42 @@ describe("ci_scope 四级 Fail-Closed 改动范围分类", function()
       "T2b", "gate", true, "native-only", { 1, 2 })
     expect_tier("pull_request", { "server/arena/npc.lua", "tests/unit/snake/collision_test.lua" },
       "T2c", "arena", true, "native-only", { 1, 2, 3 })
-    expect_tier("pull_request", { "tests/unit/snake/npc_test.lua" },
+    expect_tier("pull_request", { "tests/integration/npc_test.lua" },
       "T2c", "arena", true, "native-only", { 1, 2, 3 })
+    -- 解耦 fake_host 后，客户端宿主测试与 goods_catalog_test 无需手工白名单即可由静态闭包精准归入 T2。
+    expect_tier("pull_request", { "tests/unit/snake/revive_host_test.lua", "tests/unit/snake/hud_host_test.lua" },
+      "T2a", "client", true, "native-only", { 1, 2 })
+    expect_tier("pull_request", { "tests/unit/snake/goods_catalog_test.lua" },
+      "T2b", "gate", true, "native-only", { 1, 2 })
   end)
 
-  it("未入显式白名单的单测及沙箱内新增跨端引用的白名单单测均兜底 T3", function()
+  it("纯静态依赖图自动路由：纯单端新测试自动归 T2，跨端、动态或仅 common 均 Fail-Closed 兜底 T3", function()
     local sb = REPO .. "/tmp/ci-scope-allowlist-" .. PROC_TAG
     fs.rmrf(sb)
     fs.write_file(sb .. "/client/v.lua", "return {}\n")
     fs.write_file(sb .. "/server/gate/g.lua", "return {}\n")
-    fs.write_file(sb .. "/tests/unit/snake/unlisted_pure_client_test.lua", 'require("client.v")\n')
+    fs.write_file(sb .. "/common/arena_rules/r.lua", "return {}\n")
+    fs.write_file(sb .. "/tests/unit/snake/new_pure_client_test.lua", 'require("client.v")\n')
+    fs.write_file(sb .. "/tests/integration/new_pure_gate_test.lua", 'require("server.gate.g")\n')
     fs.write_file(sb .. "/tests/unit/snake/hud_panel_test.lua", 'require("client.v")\nrequire("server.gate.g")\n')
-    local r_unlisted = ci_scope.classify("pull_request", { "tests/unit/snake/unlisted_pure_client_test.lua" }, { root = sb })
+    fs.write_file(sb .. "/tests/unit/snake/dyn_test.lua", 'local m = "client.v"; require(m .. "")\n')
+    fs.write_file(sb .. "/tests/unit/snake/common_only_test.lua", 'require("common.arena_rules.r")\n')
+    local r_client = ci_scope.classify("pull_request", { "tests/unit/snake/new_pure_client_test.lua" }, { root = sb })
+    local r_gate = ci_scope.classify("pull_request", { "tests/integration/new_pure_gate_test.lua" }, { root = sb })
     local r_drift = ci_scope.classify("pull_request", { "tests/unit/snake/hud_panel_test.lua" }, { root = sb })
+    local r_dyn = ci_scope.classify("pull_request", { "tests/unit/snake/dyn_test.lua" }, { root = sb })
+    local r_common = ci_scope.classify("pull_request", { "tests/unit/snake/common_only_test.lua" }, { root = sb })
     fs.rmrf(sb)
-    assert.are.equal("T3", r_unlisted.tier, "未入静态白名单的纯端单测不得降级 T2: " .. tostring(r_unlisted.reason))
-    assert.are.equal("T3", r_drift.tier, "白名单单测新增跨端引用必须升级 T3: " .. tostring(r_drift.reason))
+    assert.are.equal("T2a", r_client.tier, "纯单端 client 新测试应免白名单自动归 T2a: " .. tostring(r_client.reason))
+    assert.are.equal("T2b", r_gate.tier, "纯单端 gate 集成测试应免白名单自动归 T2b: " .. tostring(r_gate.reason))
+    assert.are.equal("T3", r_drift.tier, "新增跨端引用必须升级 T3: " .. tostring(r_drift.reason))
+    assert.are.equal("T3", r_dyn.tier, "动态加载必须 Fail-Closed 升级 T3: " .. tostring(r_dyn.reason))
+    assert.are.equal("T3", r_common.tier, "仅依赖 common 的单测必须兜底 T3: " .. tostring(r_common.reason))
   end)
 
   it("跨端归属单测与混合改动、共享目录、配置与白名单外路径统一兜底 T3", function()
     local t3_lists = {
-      { "tests/unit/snake/real_engine_adapter_test.lua" },
+      { "tests/integration/real_engine_adapter_test.lua" },
       { "client/a.lua", "server/arena/npc.lua" },
       { "client/a.lua", "server/gate/host.lua" },
       { "server/gate/host.lua", "server/arena/npc.lua" },
@@ -156,11 +171,13 @@ describe("ci_scope 静态依赖闭包与 matches_scope", function()
     assert.is_false(ci_scope.matches_scope(pure_gate, "client"))
   end)
 
-  it("真实仓库 unit 测试闭包：client/gate/arena 各取所需且不串纯端", function()
+  it("真实仓库 unit 与 integration 测试闭包：client/gate/arena 各取所需且不串纯端", function()
     local unit_files = {}
-    for _, entry in ipairs(seam.list_entries(REPO .. "/tests/unit/snake")) do
-      if not entry.dir and entry.name:match("_test%.lua$") then
-        unit_files[#unit_files + 1] = "tests/unit/snake/" .. entry.name
+    for _, dir in ipairs({ "tests/unit/snake", "tests/integration" }) do
+      for _, entry in ipairs(seam.list_entries(REPO .. "/" .. dir)) do
+        if not entry.dir and entry.name:match("_test%.lua$") then
+          unit_files[#unit_files + 1] = dir .. "/" .. entry.name
+        end
       end
     end
     table.sort(unit_files)
@@ -610,7 +627,7 @@ describe("tools/ci_scope.lua 命令行入口", function()
   end)
 
   it("client 与 gate 闭包均选中拆分后的客户端购买回执测试", function()
-    local files = { "tests/unit/snake/host_purchase_receipt_test.lua" }
+    local files = { "tests/integration/host_purchase_receipt_test.lua" }
     local graph = get_repo_graph()
     assert.are.same(files, assert(ci_scope.filter_files(files, "client", { root = REPO, graph = graph })))
     assert.are.same(files, assert(ci_scope.filter_files(files, "gate", { root = REPO, graph = graph })))

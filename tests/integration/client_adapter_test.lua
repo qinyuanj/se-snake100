@@ -1,4 +1,4 @@
-local FakeHost = require("tests.support.fake_host")
+local HH = require("tests.support.host_test_helpers")
 local FakeWorld = require("tests.support.fake_world")
 local ArenaHelpers = require("tests.support.arena_test_helpers")
 local Kernel = require("common.arena_rules.api")
@@ -64,7 +64,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
   end
 
   before_each(function()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
   end)
 

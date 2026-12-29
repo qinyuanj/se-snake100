@@ -3,7 +3,6 @@ local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local ClientApp = require("client.gate.api")
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local HH = require("tests.support.host_test_helpers")
 
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
@@ -42,7 +41,7 @@ describe("server.gate Host 宿主适配", function()
       ClientApp.Bootstrap.dispose()
       fake:uninstall()
     end
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
   end
 

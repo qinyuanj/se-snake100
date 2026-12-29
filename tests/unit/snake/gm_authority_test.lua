@@ -1,6 +1,5 @@
 -- 开发期 GM 权威与传输防伪单测：Tick 内改写回显、生产关闭忽略、独立 GM 通道校验与 R1 事件分包。
 local Core = require("tests.support.player_core")
-local FakeHost = require("tests.support.fake_host")
 local H = require("tests.support.arena_test_helpers")
 local HostH = require("tests.support.host_test_helpers")
 local Kernel = require("common.arena_rules.api")
@@ -151,7 +150,7 @@ describe("GM 传输层防伪造", function()
 
   before_each(function()
     ServerApp.Host.dispose()
-    fake = FakeHost.new()
+    fake = HostH.new_fake_host()
     fake:install()
   end)
 
@@ -221,7 +220,7 @@ describe("R1事件：权威事件队列与广播分包不丢事件", function()
   end)
 
   it("R1事件：宿主把单拍超过 128 条事件拆成多条合法 EVENT 消息并递增 seq", function()
-    local fake = FakeHost.new()
+    local fake = HostH.new_fake_host()
     ServerApp.Host.dispose()
     fake:install()
     local ok, err = pcall(H.with_gm_enabled, function()

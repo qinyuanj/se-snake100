@@ -329,4 +329,33 @@ return {
     assert.are.equal(0, c6, out6)
     assert.are.same({ 0, 1 }, { u6, t6 })
   end)
+
+  it("worktree 形态下 .git 文件指向绝对路径 index 时依赖缓存正常命中且变更即失效", function()
+    local wt_gitdir = SANDBOX .. "/fake-gitdir"
+    local wt_index = wt_gitdir .. "/index"
+    fs.write_file(wt_index, "idx-v1\n")
+    fs.write_file(SANDBOX .. "/tests/wt_test.lua", "assert(true)\n")
+
+    local cache = test_cache.load(SANDBOX)
+    test_cache.update_from_report(SANDBOX, cache, {
+      {
+        file = "tests/wt_test.lua",
+        successes = 1,
+        failures = 0,
+        errors = 0,
+        pending = 0,
+        ms = 18.0,
+        uncacheable = false,
+        deps = { "tests/wt_test.lua", wt_index },
+        scan_dirs = {},
+      },
+    })
+    test_cache.save(SANDBOX, cache)
+
+    local reloaded = test_cache.load(SANDBOX)
+    assert.is_not_nil(test_cache.check_hit(SANDBOX, reloaded, "tests/wt_test.lua", {}, {}))
+
+    fs.write_file(wt_index, "idx-v2-changed\n")
+    assert.is_nil(test_cache.check_hit(SANDBOX, reloaded, "tests/wt_test.lua", {}, {}))
+  end)
 end)

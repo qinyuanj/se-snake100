@@ -52,12 +52,27 @@ end
 
 -- 外部进程调用默认标不可缓存；仅两个可证明防假绿的只读例外显式挂接依赖：
 -- 1. tools/cli.lua --help：挂接 tools/*.lua、tools 目录与 .busted；
--- 2. git ls-files -z（无自定义 GIT_* 环境变量且标准仓存在 .git/index）：挂接 .git/index
---    （跟踪清单增删改必改写 index，已跟踪文件内容变更由后续 io.open 追踪；worktree 下 .git 非目录自动回退不可缓存）。
+-- 2. git ls-files -z（无自定义 GIT_* 环境变量）：标准仓挂接 .git/index，worktree 解析 .git 的 gitdir/index
+--    （跟踪清单增删改必改写 index，已跟踪文件内容变更由后续 io.open 追踪；无法解析时自动回退不可缓存）。
 local function is_git_index_ls_files(cmd)
   if type(cmd) ~= "string" then return false end
   return cmd:match("^git%s+ls%-files%s+%-z%s*2>%s*[/\\a-zA-Z0-9_%-%.]+%s*$") ~= nil
     or cmd:match("^git%s+ls%-files%s+%-z%s*$") ~= nil
+end
+
+local function resolve_git_index_path()
+  if lfs.attributes(".git/index", "mode") == "file" then return ".git/index" end
+  if lfs.attributes(".git", "mode") ~= "file" then return nil end
+  local f = io.open(".git", "rb")
+  if not f then return nil end
+  local line = f:read("*l") or ""
+  f:close()
+  local gdir = line:match("^gitdir:%s*(.-)%s*$")
+  if not gdir or gdir == "" then return nil end
+  gdir = norm_path(gdir):gsub("/+$", "")
+  local idx = gdir .. "/index"
+  if lfs.attributes(idx, "mode") == "file" then return idx end
+  return nil
 end
 
 local function on_exec(cmd)
@@ -81,10 +96,12 @@ local function on_exec(cmd)
     and (os.getenv("GIT_INDEX_FILE") or "") == ""
     and (os.getenv("GIT_DIR") or "") == ""
     and (os.getenv("GIT_WORK_TREE") or "") == ""
-    and lfs.attributes(".git/index", "mode") == "file"
   then
-    node_of("f:" .. af).reads[".git/index"] = true
-    return
+    local idx_path = resolve_git_index_path()
+    if idx_path then
+      node_of("f:" .. af).reads[idx_path] = true
+      return
+    end
   end
   tracker.uncacheable[af] = true
 end

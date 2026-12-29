@@ -2,7 +2,6 @@ local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
@@ -60,7 +59,7 @@ describe("正式商品 RawId 单一真源契约", function()
   end)
 
   it("FakeHost 预注册及经 Host 发起 7 项购买均与真源 RawId 完全一致", function()
-    local fake = FakeHost.new()
+    local fake = HH.new_fake_host()
     assert.is_nil(fake.goods_raw_id, "FakeHost 不再暴露 goods_raw_id 自证方法")
     for _, p in ipairs(PRODUCTS) do
       local info = assert(fake.commodity_service:GetGoodsInfo(RAW_IDS[p]), "FakeHost 未预注册商品: " .. p)

@@ -2,7 +2,6 @@
 local Core = require("tests.support.player_core")
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
-local FakeHost = require("tests.support.fake_host")
 local Helpers = require("tests.support.host_test_helpers")
 local ClientApp = require("client.gate.api")
 local ServerApp = require("server.gate.api")
@@ -194,7 +193,7 @@ describe("蛇体移动与操控：宿主适配链路", function()
   local fake
 
   before_each(function()
-    fake = FakeHost.new()
+    fake = Helpers.new_fake_host()
     fake:install()
   end)
 

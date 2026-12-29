@@ -1,0 +1,7 @@
+-- 测试金字塔单测耗时预算棘轮基线（G4）：tests/unit/ 单文件默认预算 <= 2500ms（L2 纯规则 <= 300ms）。
+-- 逐行格式：相对路径（按字母排序、无重复；只允许随热点优化逐条删除，禁止新增存量豁免）。
+tests/unit/snake/collision_test.lua
+tests/unit/snake/drop_pool_test.lua
+tests/unit/snake/mud_swamp_test.lua
+tests/unit/snake/npc_ai_test.lua
+tests/unit/snake/revive_shop_test.lua

@@ -31,7 +31,6 @@ local M = {
     T2c = route("T2c", "arena", true, "native-only", { 1, 2, 3 }),
     T3 = route("T3", "full", true, "native-with-slow", { 1, 2, 3, 4 }),
   },
-  T2_UNIT_TEST_ALLOWLIST = {},
 }
 local VALID_SCOPES = {}
 for _, sc in ipairs(M.SCOPES) do VALID_SCOPES[sc] = true end
@@ -53,18 +52,7 @@ local EXTERNAL_MODS = {
   luassert = true, ["luassert.util"] = true, system = true,
 }
 
--- 显式可审查的 T2 纯单端单测白名单（41 条）：未列入或跨端单测一律走 T3。
-for owner, list in pairs({
-  client = "arena_view_projection arena_view_session client_input color_host color_panel gm_panel "
-    .. "hud_host hud_panel layout_util leaderboard_host leaderboard_panel revive_host revive_panel "
-    .. "ui_contract_guard visual_feedback",
-  gate = "gm_authority host_persistence_queue host_purchase_timeout host_session persistence purchase",
-  arena = "absorption area_skills attributes auto_turret collision disguise_mine drop_pool mud_swamp "
-    .. "natural_spawn npc_ai npc r5_phase_boundary r6_phase_boundary r7_phase_boundary revive_shop "
-    .. "revive scalpel server_core skills tick_timers",
-}) do
-  for name in list:gmatch("%S+") do M.T2_UNIT_TEST_ALLOWLIST["tests/unit/snake/" .. name .. "_test.lua"] = owner end
-end
+-- 单端单测与集成测试由静态 require 依赖闭包自动推导归属（Fail-Closed：uncertain / 跨端 / 纯 common 一律 T3）。
 
 local scan_lua, skip_space, read_str = lua_scan.scan, lua_scan.skip_space, lua_scan.read_string_literal
 local function uncertain_dep(msg) return { deps = {}, uncertain = true, reason = msg } end
@@ -273,12 +261,13 @@ local function t2_file_target(graph, rel)
   if starts(rel, "client/") and #rel > 7 then return "client" end
   if (starts(rel, "server/gate/") and #rel > 12) or rel == "server/main.lua" then return "gate" end
   if starts(rel, "server/arena/") and #rel > 13 then return "arena" end
-  local owner = M.T2_UNIT_TEST_ALLOWLIST[rel]
-  local c = owner and graph.closure(rel) or nil
+  if not ((starts(rel, "tests/unit/") or starts(rel, "tests/integration/")) and rel:match("_test%.lua$")) then
+    return nil
+  end
+  local c = graph.closure(rel)
   if not c or c.uncertain then return nil end
-  local actual = (c.client and not c.server and "client") or (c.gate and not c.client and "gate")
+  return (c.client and not c.server and "client") or (c.gate and not c.client and "gate")
     or (c.arena and not c.gate and not c.client and "arena") or nil
-  return actual == owner and owner or nil
 end
 
 local function make_result(plan, reason)

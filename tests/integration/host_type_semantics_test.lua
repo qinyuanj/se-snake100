@@ -3,7 +3,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local ServerApp = require("server.gate.api")
 local ClientApp = require("client.gate.api")
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
+local HH = require("tests.support.host_test_helpers")
 local FakeWorld = require("tests.support.fake_world")
 
 local eq, same, ok_t = assert.are.equal, assert.are.same, assert.is_true
@@ -15,7 +15,7 @@ describe("宿主引擎 type() 语义回归", function()
   before_each(function()
     SH.dispose()
     CB.dispose()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     orig_type, orig_cframe = _G.type, _G.CFrame
   end)

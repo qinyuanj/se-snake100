@@ -5,7 +5,6 @@ local Core = require("server.arena.api")
 local ServerApp = require("server.gate.api")
 local ClientApp = require("client.gate.api")
 local ArenaViewApi = require("client.arena_view.api")
-local FakeHost = require("tests.support.fake_host")
 local FakeWorld = require("tests.support.fake_world")
 local FakeVisualFactory = require("tests.support.fake_visual_factory")
 local NoAllocVisualFactory = require("tests.support.no_alloc_visual_factory")
@@ -30,7 +29,7 @@ describe("延迟优化：出生单播、AOI 迟滞、Dead Reckoning、输入缓�
   local fake, restore_engine
 
   before_each(function()
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
   end)
 
@@ -367,7 +366,7 @@ describe("Split Timeline：本地预测和解、远端 Jitter Buffer 与转向�
   end)
 
   it("SnakeHead 压弯旋转绕局部前进轴侧倾且对象池跨类型复用清零残留旋转", function()
-    local local_fake = FakeHost.new()
+    local local_fake = HH.new_fake_host()
     local_fake:install()
     local _, restore_w = FakeWorld.install(local_fake)
     local ok, err = pcall(function()

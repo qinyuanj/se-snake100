@@ -2,7 +2,6 @@ local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Host = require("server.gate.api").Host
 local H = require("tests.support.arena_test_helpers")
-local FakeHost = require("tests.support.fake_host")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
@@ -35,7 +34,7 @@ describe("server.gate Host 购买超时补发与持久化异常恢复", function
   local function reset()
     cleanup()
     orig_gm = DevConfig.GM_ENABLED
-    fake = FakeHost.new()
+    fake = HH.new_fake_host()
     fake:install()
     store, com = fake:account_store(), fake.commodity_service
   end
