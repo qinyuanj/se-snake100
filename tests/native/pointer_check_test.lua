@@ -385,6 +385,22 @@ describe("真实桌面指针抽检编排", function()
     assert.is_true(first_click.points[1].x > 100 and first_click.points[1].y > 60)
   end)
 
+  for _, tc in ipairs({
+    { name = "官方投影按按钮局部中心换算左上原点屏幕坐标", world = { x = 1022, y = 488 }, x = 842, y = 440 },
+    { name = "缺少转换接口时按父链回退到按钮中心", x = 198, y = 757 },
+  }) do
+    it(tc.name, function()
+      local deps, calls = make_pointer_fake({
+        view_width = 1280, view_height = 720,
+        pointer_button = { x = 56, y = 12, w = 181, h = 44, world = tc.world },
+      })
+      assert.are.equal(0, smoke.run(deps, { tier = "pointer", timeout = 5 }))
+      local click = calls.pointer_events[1]
+      assert.are.equal("click", click.action)
+      assert.are.same({ x = tc.x, y = tc.y }, click.points[1])
+    end)
+  end
+
   it("C1：POINTER_STATE_CODE 暴露倒计时剩余 tick、读取原生摇杆状态且不再依赖旧节点", function()
     local path = lfs.currentdir() .. "/tools/playtest_pointer.lua"
     local f = assert(io.open(path, "rb"))

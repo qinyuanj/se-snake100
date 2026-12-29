@@ -170,7 +170,8 @@ function M.make(state)
     return n
   end
   make_node("color_modal_bg", 500, 250, 900, 580)
-  make_node("color_3_button", 420, 380, 140, 56)
+  local color = state.pointer_button or {}
+  local button = make_node("color_3_button", color.x or 420, color.y or 380, color.w or 140, color.h or 56)
   make_node("color_1_button", 560, 380, 140, 56)
   make_node("hud_card_bg", 24, 780, 240, 280)
   make_node("revive_root", 0, 0, root_w, root_h)
@@ -315,6 +316,16 @@ function M.make(state)
   end
   function user_input_service:GetJoystickMoveLength()
     return prod_state.joy_len
+  end
+  if color.world then
+    function ui_root:GetWorldPosition() return self.Position end
+    function button:GetWorldPosition() return color.world end
+    function button:ConvertToWorldPosition(point)
+      return { x = color.world.x + point.x, y = color.world.y + point.y }
+    end
+    function user_input_service:ConvertUIToScreenPosition(point)
+      return { x = point.x * view_w / root_w, y = (root_h - point.y) * view_h / root_h }
+    end
   end
 
   local game = {
@@ -513,6 +524,7 @@ function M.make(state)
       require = sandbox_require(state, platform, bootstrap),
       game = game, RemoteEvent = remote_event,
       editor = { GetService = function(_, name) return game:GetService(name) end },
+      Vector2 = { New = function(x, y) return { x = x, y = y } end },
       Enums = {
         GameViewRatio = { Ratio4X3 = "Ratio4X3", Free = "Free" },
         CoreGuiType = { Joystick = 1 },
