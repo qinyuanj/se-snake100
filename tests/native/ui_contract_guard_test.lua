@@ -408,7 +408,17 @@ describe("全态 UI 几何与 Token 守卫", function()
       local nodes = factory.nodes
       local countdown = nodes.revive_countdown_card:world_rect()
       local title = nodes.revive_shop_title:world_rect()
-      assert.is_true(countdown.y >= frame.modal_top and countdown.y + countdown.h < title.y)
+      local shop = nodes.revive_shop_card:world_rect()
+      local feedback = nodes.revive_feedback_text:world_rect()
+      assert.is_true(countdown.y == frame.modal_top and countdown.y + countdown.h < title.y)
+      for _, rect in ipairs({ countdown, title, shop, feedback }) do
+        assert.are.equal(rect.x, sw - rect.x - rect.w, sw .. "x" .. sh .. " 左右安全边距对称")
+        assert.is_true(rect.x >= frame.margin, sw .. "x" .. sh)
+      end
+      local left_card = nodes.revive_mode_paradise_coin_card:world_rect()
+      local right_card = nodes.revive_mode_keep_revive_card:world_rect()
+      assert.are.equal(left_card.x, countdown.x, sw .. "x" .. sh .. " 左 revive 卡与内容左缘对齐")
+      assert.are.equal(right_card.x + right_card.w, countdown.x + countdown.w, sw .. "x" .. sh .. " 右 revive 卡与内容右缘对齐")
       assert.are.equal("1000000000", nodes.revive_shop_SNAKE_BODY_price.Text)
       local count = 0
       for _, icon in ipairs(factory.order) do
@@ -558,6 +568,52 @@ describe("全态 UI 几何与 Token 守卫", function()
     local f = io.open("client/arena_panels/api.lua", "rb")
     assert.is_not_nil(f)
     f:close()
+  end)
+
+  it("复活界面文本映射取自受控字阶，左右对称与顶对齐契约覆盖八档画幅", function()
+    local expected_fonts = {
+      ["1920x1080"] = { 40, 32, 28, 32, 24 }, ["720x1280"] = { 22, 18, 16, 18, 16 },
+      ["1280x720"] = { 27, 21, 19, 21, 16 },
+    }
+    for _, vp in ipairs({ { 1920, 1080 }, { 720, 1280 }, { 1280, 720 } }) do
+      local sw, sh = vp[1], vp[2]
+      local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local panel = UiKit.RevivePanel.new(factory):Init()
+      assert.is_true(panel:Relayout(sw, sh))
+      panel:Update(full_revive_snap())
+      local n, tag = factory.nodes, sw .. "x" .. sh
+      local exp = expected_fonts[tag]
+      local cd = n.revive_countdown_card:world_rect()
+      assert.are.equal(frame.modal_top, cd.y, tag)
+      assert.are.equal(cd.x, sw - cd.x - cd.w, tag)
+      assert.is_true(n.revive_countdown_caption.FontSize == exp[1] and n.revive_countdown_value.FontSize == exp[1]
+        and n.revive_shop_title.FontSize == exp[1], tag)
+      assert.is_true(n.revive_shop_SNAKE_BODY_name.FontSize == exp[2]
+        and n.revive_shop_SNAKE_BODY_price.FontSize == exp[2] and n.revive_shop_SNAKE_BODY_level.FontSize == exp[2]
+        and n.revive_mode_paradise_coin_label.FontSize == exp[2] and n.revive_mode_paradise_coin_price.FontSize == exp[2],
+        tag)
+      assert.is_true(n.revive_countdown_effect.FontSize == exp[3] and n.revive_shop_SNAKE_BODY_status.FontSize == exp[3]
+        and n.revive_mode_keep_revive_effect.FontSize == exp[3] and n.revive_feedback_text.FontSize == exp[3], tag)
+      assert.is_true(n.revive_shop_SNAKE_BODY_button._label.FontSize == exp[4]
+        and n.revive_mode_keep_revive_button._label.FontSize == exp[4], tag)
+      assert.is_true(n.revive_death_cause.FontSize == exp[5] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
+        tag)
+      panel:dispose()
+    end
+  end)
+
+  it("HTML 视觉预览真源与 ADR-0004 字阶描述和 Tokens.FONT_SIZE 保持一致", function()
+    local html, tokens = read_text("client/arena_panels/ui-design-mock.html"), UiKit.Tokens.FONT_SIZE
+    for _, name in ipairs({ "TITLE", "HEADING", "SUBTITLE", "BUTTON", "BODY", "CAPTION" }) do
+      local var = "--font-" .. name:lower()
+      assert.is_truthy(html:find(var .. ": " .. tokens[name] .. "px;", 1, true), var)
+    end
+    local adr = read_text("docs/adr/0004-ui-mixed-theme-and-dev-gm-boundary.md")
+    assert.is_truthy(adr:find("标题 40、次级标题 36、副标题 32、按钮/正文 28、说明 24", 1, true), "ADR-0004 字阶")
+    assert.is_nil(adr:find("标题 32、副标题 24、按钮/正文 20、说明 16", 1, true), "ADR-0004 旧字阶")
+    assert.is_truthy(adr:find("左右水平安全边距", 1, true), "ADR-0004 复活安全边距")
+    assert.is_truthy(adr:find("取消剩余高度的二次垂直居中", 1, true), "ADR-0004 复活顶对齐")
   end)
 
   it("各面板与 bootstrap 复用布局工具，复活面板仅投影共享布局", function()

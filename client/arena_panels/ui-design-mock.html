@@ -30,10 +30,12 @@
   --coin-fill: #ffdc5b;
   --bean-fill: #ffba26;
   --currency-glint: #fff6b1;
-  --font-title: 32px;
-  --font-subtitle: 24px;
-  --font-body: 20px;
-  --font-caption: 16px;
+  --font-title: 40px;
+  --font-heading: 36px;
+  --font-subtitle: 32px;
+  --font-button: 28px;
+  --font-body: 28px;
+  --font-caption: 24px;
   --font-micro: 12px;
   --stage-w: 1920px;
   --stage-h: 1080px;
@@ -524,7 +526,7 @@ button { font: inherit; cursor: pointer; }
   font-size: var(--font-body);
 }
 
-.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: 36px 56px; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: 204px 144px 24px; display: flex; flex-direction: column; justify-content: flex-start; gap: 16px; }
 .revive-price {
   display: inline-flex;
   align-items: center;
@@ -552,9 +554,10 @@ button { font: inherit; cursor: pointer; }
   gap: 6px;
 }
 .revive-modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-.mode-card { text-align: center; font-size: var(--font-title); background: var(--ui-card-bg); border-radius: 20px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.mode-card { text-align: center; font-size: var(--font-subtitle); background: var(--ui-card-bg); border-radius: 20px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
 .mode-card .revive-price { align-self: center; }
-.revive-effect { color: var(--ui-text-secondary); font-size: var(--font-subtitle); }
+.revive-effect { color: var(--ui-text-secondary); font-size: var(--font-body); }
+.revive-modal button { font-size: var(--font-subtitle); }
 .shop-row button { height: 44px; }
 .shop-list { display: flex; flex-direction: column; gap: var(--grid); padding: 12px; background: var(--ui-card-bg); border-radius: 16px; }
 .shop-row {
@@ -567,12 +570,12 @@ button { font: inherit; cursor: pointer; }
 #view-revive { container-type: inline-size; }
 #view-revive .modal-mask { padding: 0; }
 @container (width < 1000px) {
-  .revive-modal { padding: 16px; }
+  .revive-modal { padding: 236px 20px 12px; }
   .shop-row { grid-template-columns: 1.3fr 1fr 1fr 2fr 120px; gap: 4px; }
   .shop-row, .revive-price { font-size: var(--font-caption); }
   .currency { width: 20px; }
-  .mode-card { font-size: var(--font-body); padding: 12px; }
-  .revive-effect { font-size: var(--font-caption); }
+  .mode-card { font-size: var(--font-subtitle); padding: 12px; }
+  .revive-effect { font-size: var(--font-body); }
   .shop-row button { padding: 0 var(--grid); }
 }
 
