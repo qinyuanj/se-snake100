@@ -194,7 +194,7 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
       and player.revive.available_modes or nil
     r:assert("live_available_modes_present", type(modes) == "table")
     if type(modes) ~= "table" then return end
-    -- 本轮真实阵亡后未发起付费请求，待确认及其对另一按钮的互斥由手动实例覆盖。
+    -- 本轮真实阵亡后未发起付费请求，付费复活组待确认及双卡禁用由手动实例覆盖。
     for _, def in ipairs(MODE_DEFS) do
       local is_ready = false
       for _, mode in ipairs(modes) do
@@ -254,7 +254,9 @@ local steps = PH.enter_arena_steps(0.6, 1.2, { check_nodes = { "hud_card_bg" } }
     local request_id = "revive-playtest-keep"
     r:assert("manual_keep_started", manual_panel:begin_revive(KEEP_MODE, request_id), "保级复活请求被拒绝")
     assert_mode(r, manual_nodes, MODE_DEFS[2], "待确认", false)
-    assert_mode(r, manual_nodes, MODE_DEFS[1], "", false)
+    assert_mode(r, manual_nodes, MODE_DEFS[1], "待确认", false)
+    r:assertText("manual_pending_feedback", node(manual_nodes, "revive_feedback_text"),
+      "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品")
     r:assert("manual_keep_rejected", manual_panel:apply_revive_result({
       mode = KEEP_MODE, request_id = request_id, ok = false, reason = Protocol.REJECTION_REASONS.INSUFFICIENT_FUNDS,
     }), "保级复活失败回执未生效")

@@ -269,8 +269,11 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     eq("dead", coroutine.status(co))
     run(p2, {
       { "pe", "prompt_purchase", "failed-size" }, { "c", 3, 2 }, { "r", CH.SHOP, 2, { request_id = "failed-size" } },
-      { "b", 6, "blocked-by-speed", UP.MAGNET }, { "p", UP.SIZE }, { "p", UP.SPEED },
-      { "r", CH.SHOP, 3, { reason = RS.CONFLICT } }, { "c", 3, nil, nil, { "original-size", "active-speed" } },
+      { "b", 6, "blocked-by-speed", UP.SPEED }, { "p", UP.SIZE }, { "p", UP.SPEED },
+      { "r", CH.SHOP, 3, { request_id = "blocked-by-speed", reason = RS.CONFLICT } },
+      { "r", CH.SHOP, 4, { request_id = "original-size", ok = true } },
+      { "r", CH.SHOP, 5, { request_id = "active-speed", ok = true } },
+      { "c", 3, nil, nil, { "original-size", "active-speed" } },
     })
   end)
 
@@ -278,8 +281,8 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     local _, p = HH.spawn_waiting_player(fake, 0, 0)
     run(p, { { "b", 3, "timeout-body", UP.SNAKE_BODY }, { "c", 1 } })
     run(p, {
-      { "a", com.prompt_calls[1].show_time + 4 }, { "b", 4, "within-grace", UP.SPEED }, { "c", 1, 1 },
-      { "r", CH.SHOP, 1, { reason = RS.CONFLICT } }, { "a", 1.1 }, { "w" },
+      { "a", com.prompt_calls[1].show_time + 4 }, { "b", 4, "within-grace", UP.SNAKE_BODY }, { "c", 1, 1 },
+      { "r", CH.SHOP, 1, { request_id = "within-grace", reason = RS.CONFLICT } }, { "a", 1.1 }, { "w" },
       { "b", 5, "after-timeout", UP.SPEED }, { "c", 2 }, { "rg", 2, UP.SPEED },
     })
 
@@ -297,7 +300,8 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
       { "bt", kb, false }, { "rg", 2, MD.KEEP_REVIVE }, { "p", UP.SNAKE_BODY, 2 },
       { "c", 2, 2, { SNAKE_BODY = 1 }, { rid_b } },
       { "r", CH.SHOP, 2, { request_id = rid_b, ok = true } },
-      { "fb", "购买成功" }, { "a", 15.05 }, { "w" }, { "bt", kb, true }, { "fb", "复活失败: 付款已超时" },
+      { "fb", "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品" },
+      { "a", 15.05 }, { "w" }, { "bt", kb, true }, { "fb", "复活失败: 付款已超时" },
       { "r", CH.REVIVE, 1, { request_id = rid_k, mode = MD.KEEP_REVIVE, ok = false, reason = RS.PURCHASE_TIMEOUT } },
       { "br", MD.PARADISE_COIN, "coin-after-timeout" }, { "v", MD.PARADISE_COIN, 5, "coin-after-timeout" },
       { "p", MD.PARADISE_COIN }, { "c", 3 }, { "rg", 3, MD.PARADISE_COIN },
