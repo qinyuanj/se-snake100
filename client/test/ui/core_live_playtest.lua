@@ -65,7 +65,7 @@ local function hud_ok()
 end
 
 -- 遍历世界渲染单位并安全提取字段，避免单属性异常导致整单位丢失。
-local function scan_units(before_ids, fn)
+local function scan_units(visible_before, fn)
   local children, count, skin_zero = prop(world_service, "GetChildren") and world_service:GetChildren() or nil, 0, 0
   for _, u in ipairs(type(children) == "table" and children or {}) do
     local mesh = prop(u, "RenderMeshId")
@@ -78,7 +78,7 @@ local function scan_units(before_ids, fn)
         local key = uid ~= nil and tostring(uid) or tostring(u)
         fn({ key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
           r = prop(c, "r"), g = prop(c, "g"), b = prop(c, "b"), x = prop(p, "x") or 0, z = prop(p, "z") or 0,
-          sx = prop(s, "x") or 0, is_new = before_ids == nil or not before_ids[key] })
+          sx = prop(s, "x") or 0, newly_visible = visible_before == nil or not visible_before[key] })
       end
     end
   end
@@ -100,7 +100,7 @@ local function find_unit_near(x_m, y_m, max_d2, mesh_id, req_skin)
 end
 
 ---@type any
-local watch = { active = false, skill = nil, before_ids = {} }
+local watch = { active = false, skill = nil, visible_before = {} }
 
 local function mc(i, id, rgb, tol) return i.mesh == "official://mesh/" .. id and color3_near(i, rgb, tol or 12) end
 
@@ -130,8 +130,8 @@ end
 local function scan_watch_world()
   if not watch.active or watch.skill == nil then return end
   local counts, ch, sh = {}, math.cos(watch.heading_rad), math.sin(watch.heading_rad)
-  local _, sz = scan_units(watch.before_ids, function(i)
-    local tag = i.is_new and match_world(watch.skill, i, i.x - watch.origin_x, i.z - watch.origin_y, ch, sh) or nil
+  local _, sz = scan_units(watch.visible_before, function(i)
+    local tag = i.newly_visible and match_world(watch.skill, i, i.x - watch.origin_x, i.z - watch.origin_y, ch, sh) or nil
     if tag ~= nil then counts[tag], watch.obs[tag .. "_sample"] = (counts[tag] or 0) + 1, i end
   end)
   for tag, n in pairs(counts) do watch.obs[tag .. "_max"] = math.max(watch.obs[tag .. "_max"] or 0, n) end
@@ -295,8 +295,8 @@ for _, skill in ipairs(SKILL_ORDER) do
     if exp_m ~= nil then r:assert(skill .. "_ov", ov ~= nil and ov.mesh == exp_m and ov.skin ~= PLACEHOLDER_SKIN) end
     watch = { active = true, skill = skill, local_entity_id = s and s.entity_id or nil,
       origin_x = s and s.x_m or 0, origin_y = s and s.y_m or 0, heading_rad = tonumber(s and s.heading_rad) or 0,
-      before_ids = {}, cast_seen = false, snap = { owner_ok = false }, obs = { scan_count = 0, max_skin_zero = 0 } }
-    scan_units(nil, function(i) watch.before_ids[i.key] = true end)
+      visible_before = {}, cast_seen = false, snap = { owner_ok = false }, obs = { scan_count = 0, max_skin_zero = 0 } }
+    scan_units(nil, function(i) watch.visible_before[i.key] = true end)
     if skill == "Giantize" and s ~= nil then
       local hb = find_unit_near(s.x_m, s.y_m, 25, HEAD_MESH_ID, false)
       c.g_sx, c.g_cam = hb and hb.sx, cam_dist(Bootstrap.view())
@@ -343,7 +343,7 @@ for _, skill in ipairs(SKILL_ORDER) do
         and (not sp.min or (obs[sp.min[1] .. "_max"] or 0) >= sp.min[2])
         and (not sp.dims or (near_val(snap.length_m, sp.dims[1]) and near_val(snap.width_m, sp.dims[2])))
         and (not sp.disguise or snap.disguise_as == sp.disguise)
-        and (not sp.unit or (u ~= nil and u.is_new and u.mesh == sp.unit[2] and u.skin ~= PLACEHOLDER_SKIN
+        and (not sp.unit or (u ~= nil and u.newly_visible and u.mesh == sp.unit[2] and u.skin ~= PLACEHOLDER_SKIN
           and snap.x_m ~= nil and dist2(u.x, u.z, snap.x_m, snap.y_m) <= 25
           and (not sp.unit[3] or color3_near(u, VisualConfig.PALETTE[ctx.color_index].rgb, 8))))
         and type(snap.rem) == "number" and snap.rem > 0 and snap.rem <= mt
