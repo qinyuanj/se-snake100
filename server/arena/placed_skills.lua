@@ -12,7 +12,7 @@ local Events, clamp = State.Events, State.clamp
 local TICK_RATE = Config.TICK_RATE
 local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
 local MAX_HEAD_RADIUS_M = Config.ATTRIBUTES.SIZE.TEMP_MAX_DIAMETER_M / 2
-local GRID_COLS, SEGMENT_STRIDE = SpatialGrid.GRID_COLS, SpatialGrid.SEGMENT_STRIDE
+local GRID_COLS = SpatialGrid.GRID_COLS
 local PLACED_KINDS, SKILLS = Protocol.PLACED_KINDS, Protocol.SKILLS
 local MUD_KIND, TURRET_KIND, MINE_KIND = PLACED_KINDS.MUD_SWAMP, PLACED_KINDS.AUTO_TURRET, PLACED_KINDS.DISGUISE_MINE
 local MUD_SKILL, TURRET_SKILL, MINE_SKILL = SKILLS.MUD_SWAMP, SKILLS.AUTO_TURRET, SKILLS.DISGUISE_MINE
@@ -233,10 +233,8 @@ local function find_turret_target(state, entity, grid)
     for col = min_col, max_col do
       local entry = segment_head[row_offset + col] or 0
       while entry ~= 0 do
-        local slot, seg_idx = (entry - 1) // SEGMENT_STRIDE + 1, (entry - 1) % SEGMENT_STRIDE + 1
+        local slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
         local snake = snakes[slot]
-        local seg_next = snake ~= nil and snake.segment_grid_next or nil
-        local next_entry = seg_next ~= nil and (seg_next[seg_idx] or 0) or 0
         if snake ~= nil and is_enemy_snake(entity, snake) and seg_idx <= (snake.segment_count or 0) then
           local sx = snake.segment_x_m and snake.segment_x_m[seg_idx] or nil
           local sy = snake.segment_y_m and snake.segment_y_m[seg_idx] or nil

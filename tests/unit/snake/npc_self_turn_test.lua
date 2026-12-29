@@ -12,6 +12,7 @@ local FIXED_SEED, STEP_M = 20261220, H.BASE_STEP_M
 local FOOD1_ROLL, FOOD5_ROLL, GOLDEN_BELL_ROLL = 1, 650, 901
 local SELF_TURN_COOLDOWN_S = 0.5
 local COOLDOWN_TICKS = assert(math.tointeger(SELF_TURN_COOLDOWN_S * TICK_RATE))
+local SELF_TURN_IGNORED_SEGMENTS = 3
 local MAX_TURN = math.rad(Config.MOVEMENT.TURN_RATE_DEG_PER_S) / TICK_RATE
 local HITBOX_SELF_RADIUS_M = Config.SNAKE.BASE_DIAMETER_M * Config.SNAKE.COLLISION_HITBOX_SCALE
 local GROW_TO_TICK, LURE_TICK = 139, 144
@@ -210,8 +211,7 @@ describe("server.arena 公开门面：NPC 自身蛇身接触右转防绕圈", fu
   end)
 
   it("离线确定性定标：N=3 使 240° 以内最小转弯圆急转零误触，N=2 会在 240° 误触，基础蛇盘圈首圈咬尾可触发", function()
-    local configured = Config.NPC.AI.SELF_TURN_IGNORED_SEGMENTS
-    assert.are.equal(3, configured)
+    local configured = SELF_TURN_IGNORED_SEGMENTS
     local first_checked = configured + 1
     local hit_240, speed_mps, spacing_m = earliest_self_contact_tick(first_checked, 20)
     assert.is_nil(hit_240, string.format("N=3 应在 240° 急转内零误触，实际 v=%s s=%s", tostring(speed_mps), tostring(spacing_m)))

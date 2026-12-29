@@ -106,21 +106,23 @@ local function defer_req(m, req)
   if #m.deferred > MAX_TRACKED_REQUESTS then table.remove(m.deferred, 1) end
 end
 
-local function clear_pending(m, include_revive)
+local function has_pending(m)
+  if m.pending_revive ~= nil then return true end
   for i = 1, #SHOP_ROWS do
-    local id = SHOP_ROWS[i].id
-    if m.pending_purchases[id] ~= nil then
-      defer_req(m, m.pending_purchases[id])
-      m.pending_purchases[id] = nil
-    end
+    if m.pending_purchases[SHOP_ROWS[i].id] ~= nil then return true end
   end
-  if include_revive then
-    m.waiting, m.remaining_tick = false, nil
-    if m.pending_revive ~= nil then
-      defer_req(m, m.pending_revive)
-      m.pending_revive = nil
-    end
-  end
+  return false
+end
+
+local function refresh_feedback(m)
+  m.backing.feedback_text = has_pending(m) and PENDING_HINT_TEXT or m.terminal_text
+end
+
+-- 同一会话的待确认状态跨面板与等待轮次保留；只有会话结束或切换账号才清理。
+local function clear_session_pending(m)
+  for i = 1, #SHOP_ROWS do m.pending_purchases[SHOP_ROWS[i].id] = nil end
+  m.pending_revive = nil
+  for i = 1, #m.deferred do m.deferred[i] = nil end
 end
 
 ---@param factory ClientPanelFactory
@@ -159,6 +161,7 @@ function RevivePanel.new(factory, options)
     _m = {
       backing = backing, modes = modes, allowed = allowed, shops = shops,
       pending_purchases = {}, deferred = {}, episode = 0, waiting = false, req_order = 0, fb_order = 0,
+      terminal_text = EMPTY_TEXT, session_account = nil,
       shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, mode_rows = {}, shop_rows = {},
       on_revive = o and o.on_revive or nil, on_purchase = o and o.on_purchase or nil,
     },
@@ -336,12 +339,24 @@ function RevivePanel:Update(source)
     if not revive_prot then
       m.revive_tick, b.session_revive_count = nil, 0
       b.death_cause, b.death_cause_text = nil, EMPTY_TEXT
-      if was_vis then b.feedback_text = EMPTY_TEXT end
+      clear_session_pending(m)
+      m.session_account, m.terminal_text, m.fb_order = nil, EMPTY_TEXT, 0
       reset_waiting(m, true)
+      refresh_feedback(m)
       sync_summary(self, true)
     end
     PanelBase.sync(self, project)
     return self._view
+  end
+  local lp_account = lp.account_id
+  if lp_account ~= nil then
+    if m.session_account ~= nil and m.session_account ~= lp_account then
+      clear_session_pending(m)
+      m.terminal_text, m.fb_order = EMPTY_TEXT, 0
+      m.waiting, m.session_rc, m.remaining_tick = false, nil, nil
+      reset_waiting(m, true)
+    end
+    m.session_account = lp_account
   end
   local ld = has_src and source.local_death or nil
   local dc = (type(ld) == "table" and ld.active == true) and ld.cause or nil
@@ -352,8 +367,7 @@ function RevivePanel:Update(source)
     if type(revive) == "table" then
       b.death_cause, b.death_cause_text = dc, dc_text or EMPTY_TEXT
       if not m.waiting or (rc ~= nil and m.session_rc ~= nil and rc ~= m.session_rc) then
-        clear_pending(m, true)
-        m.episode, m.waiting, b.feedback_text = m.episode + 1, true, EMPTY_TEXT
+        m.episode, m.waiting, m.terminal_text = m.episode + 1, true, EMPTY_TEXT
       end
       b.visible, b.total_ticks = true, revive.total_ticks or 0
       if m.remaining_tick == nil or (tick ~= nil and tick > m.remaining_tick) then
@@ -374,7 +388,7 @@ function RevivePanel:Update(source)
         m.allowed[id] = found
       end
     else
-      clear_pending(m, true)
+      m.waiting, m.remaining_tick = false, nil
       reset_waiting(m, false)
     end
     m.session_rc, b.session_revive_count = rc, rc or 0
@@ -399,7 +413,8 @@ function RevivePanel:Update(source)
     refresh_shop_one(m, id)
   end
   refresh_modes(m)
-  if was_vis and not b.visible then b.feedback_text = EMPTY_TEXT end
+  if was_vis and not b.visible then m.terminal_text = EMPTY_TEXT end
+  refresh_feedback(m)
   sync_summary(self, true)
   PanelBase.sync(self, project)
   return self._view
@@ -411,8 +426,8 @@ local function commit(panel)
   return true
 end
 
-local function set_fb(m, req, text)
-  if req.order >= m.fb_order then m.fb_order, m.backing.feedback_text = req.order, text end
+local function set_terminal_fb(m, req, text)
+  if req.order >= m.fb_order then m.fb_order, m.terminal_text = req.order, text end
 end
 
 local function begin_action(panel, is_revive, key, rid)
@@ -431,7 +446,8 @@ local function begin_action(panel, is_revive, key, rid)
     m.pending_purchases[key] = req
     refresh_shop_one(m, key)
   end
-  set_fb(m, req, PENDING_HINT_TEXT)
+  m.fb_order = req.order
+  refresh_feedback(m)
   return commit(panel)
 end
 
@@ -482,17 +498,23 @@ local function take_receipt(panel, receipt, is_revive, key_field)
   return nil, nil
 end
 
+local function failure_text(is_revive, reason)
+  return (is_revive and REVIVE_FAIL_TEXT or PURCHASE_FAIL_TEXT)[reason]
+    or (is_revive and STATUS_REVIVE_FAILED or STATUS_PURCHASE_FAILED)
+end
+
 local function apply_result(panel, receipt, is_revive)
   local req, key = take_receipt(panel, receipt, is_revive, is_revive and "mode" or "product")
   if req == nil or receipt == nil then return false end
   local m = panel._m
   local b, cur_ep, tick = m.backing, m.waiting and req.episode == m.episode, m.last_tick or -1
-  if is_revive and not cur_ep then return commit(panel) end
+  if is_revive and not cur_ep then
+    if receipt.ok ~= true then set_terminal_fb(m, req, failure_text(true, receipt.reason)) end
+    refresh_feedback(m)
+    return commit(panel)
+  end
   if receipt.ok ~= true then
-    if cur_ep then
-      set_fb(m, req, (is_revive and REVIVE_FAIL_TEXT or PURCHASE_FAIL_TEXT)[receipt.reason]
-        or (is_revive and STATUS_REVIVE_FAILED or STATUS_PURCHASE_FAILED))
-    end
+    set_terminal_fb(m, req, failure_text(is_revive, receipt.reason))
     if is_revive then
       refresh_modes(m)
     else
@@ -500,8 +522,7 @@ local function apply_result(panel, receipt, is_revive)
     end
   elseif is_revive then
     m.revive_tick, m.waiting, m.remaining_tick = tick, false, nil
-    set_fb(m, req, STATUS_REVIVE_OK)
-    clear_pending(m, false)
+    set_terminal_fb(m, req, STATUS_REVIVE_OK)
     reset_waiting(m, true)
   else
     local e = m.shops[key]
@@ -516,9 +537,10 @@ local function apply_result(panel, receipt, is_revive)
       m.remaining_tick = tick
       refresh_modes(m)
     end
-    if cur_ep then set_fb(m, req, STATUS_PURCHASE_OK) end
+    set_terminal_fb(m, req, STATUS_PURCHASE_OK)
     refresh_shop_one(m, key)
   end
+  refresh_feedback(m)
   return commit(panel)
 end
 

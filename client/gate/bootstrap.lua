@@ -1211,6 +1211,24 @@ local function set_core_gui_enabled(gui_key, enabled)
   return ok == true
 end
 
+-- 永久禁用的原生 CoreGui 控件以位掩码记录待同步项；每帧仅在仍有未成功项时重试，失败不静默丢失。
+local function sync_disabled_core_gui(s)
+  local mask = s.disabled_core_gui_mask
+  if mask == 0 then return true end
+  local sg, cgt = get_service("StarterGui"), Enums and Enums.CoreGuiType
+  if sg == nil or type(sg.SetCoreGuiEnabled) ~= "function" or cgt == nil then return false end
+  for i = 1, #DISABLED_CORE_GUI do
+    local bit = 1 << (i - 1)
+    if (mask & bit) ~= 0 then
+      local gui_type = cgt[DISABLED_CORE_GUI[i]]
+      local ok = gui_type == nil or pcall(sg.SetCoreGuiEnabled, sg, gui_type, false)
+      if ok then mask = mask & ~bit end
+    end
+  end
+  s.disabled_core_gui_mask = mask
+  return mask == 0
+end
+
 local function clear_move_input(s)
   local mi = s.move_input
   if mi == nil then return end
@@ -1843,6 +1861,7 @@ end
 ---@field skill_input ClientSkillInput?
 ---@field update_frame integer
 ---@field pending_controls table<table, integer>
+---@field disabled_core_gui_mask integer
 ---@field control_pass integer
 ---@field clock_s number
 ---@field last_input_sample_s number?
@@ -1909,6 +1928,7 @@ local function drive_control(session)
       local p = session[PANEL_SPECS[i][1]]
       if p ~= nil then p:_request_projection_retry() end
     end
+    if session.disabled_core_gui_mask ~= 0 then sync_disabled_core_gui(session) end
   end
   flush_ui(session)
   -- 先投影新状态，再补写上次失败的独立按钮。面板自身由 PanelBase 重试。
@@ -2210,7 +2230,7 @@ function Bootstrap.init(options)
   ---@type ClientBootstrapSession
   local s = {
     channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0,
-    pending_controls = {}, control_pass = 0,
+    pending_controls = {}, control_pass = 0, disabled_core_gui_mask = (1 << #DISABLED_CORE_GUI) - 1,
     clock_s = 0, last_input_throttle_ms = 0, last_input_seq = 0, last_snap_interval_ms = 0,
     snap_recv_count = 0, spawn_create_unit_base = 0, spawn_create_unit_count = 0,
     spawn_track_active = false, spawn_has_pos = false, spawn_prev_x = 0, spawn_prev_y = 0,
@@ -2607,13 +2627,7 @@ install_auto_mount = function(builder, s)
     if remaining > 0 and elapsed >= ui_at then
       local parent = resolve_ui_root()
       if parent ~= nil then
-        local sg, cgt = remaining == #slots and get_service("StarterGui") or nil, Enums and Enums.CoreGuiType
-        if sg ~= nil and type(sg.SetCoreGuiEnabled) == "function" and cgt then
-          for i = 1, #DISABLED_CORE_GUI do
-            local val = cgt[DISABLED_CORE_GUI[i]]
-            if val ~= nil then pcall(sg.SetCoreGuiEnabled, sg, val, false) end
-          end
-        end
+        sync_disabled_core_gui(s)
         pcall(refresh_resolution, s)
         ui_at = elapsed + MOUNT_RETRY_S
         for _, slot in ipairs(slots) do

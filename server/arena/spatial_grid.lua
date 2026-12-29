@@ -60,6 +60,22 @@ function SpatialGrid.cell_index(x_m, y_m)
   return (row - 1) * GRID_COLS + col
 end
 
+-- 蛇身网格条目编码的单一解码/推进接口：返回归属槽位、节索引与同格下一链表条目，全程标量零分配。
+---@param snakes table[]
+---@param entry integer
+---@return integer slot, integer segment_index, integer next_entry
+function SpatialGrid.decode_segment_entry(snakes, entry)
+  ---@type integer
+  local slot = (entry - 1) // MAX_SEGMENTS + 1
+  ---@type integer
+  local seg_idx = (entry - 1) % MAX_SEGMENTS + 1
+  local owner = snakes[slot]
+  local links = owner ~= nil and owner.segment_grid_next or nil
+  ---@type integer
+  local next_entry = (links ~= nil and links[seg_idx] or 0) or 0
+  return slot, seg_idx, next_entry
+end
+
 function SpatialGrid.cell_range(x_m, y_m, radius_m)
   local min_col = floor((x_m - radius_m + HALF_WIDTH_M) / CELL_SIZE_M) + 1
   if min_col < 1 then min_col = 1 elseif min_col > GRID_COLS then min_col = GRID_COLS end

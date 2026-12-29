@@ -10,7 +10,6 @@ local Events, Attributes, Revive = State.Events, State.Attributes, State.Revive
 local floor = math.floor
 local HALF_WIDTH_M, HALF_HEIGHT_M = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
 local CELL_SIZE_M, GRID_COLS, GRID_ROWS = SpatialGrid.CELL_SIZE_M, SpatialGrid.GRID_COLS, SpatialGrid.GRID_ROWS
-local SEGMENT_STRIDE = SpatialGrid.SEGMENT_STRIDE
 local MAX_HEAD_RADIUS_M = Config.ATTRIBUTES.SIZE.TEMP_MAX_DIAMETER_M / 2
 local SNAKE_HITBOX_SCALE = Config.SNAKE.COLLISION_HITBOX_SCALE
 local MAX_SNAKES = assert(math.tointeger(Protocol.LIMITS.MAX_SNAKES))
@@ -193,11 +192,8 @@ function Collision.step(state)
           for col = min_col, max_col do
             local entry = segment_head[row_offset + col] or 0
             while entry ~= 0 do
-              local owner_slot = (entry - 1) // SEGMENT_STRIDE + 1
-              local seg_idx = (entry - 1) % SEGMENT_STRIDE + 1
+              local owner_slot, seg_idx, next_entry = SpatialGrid.decode_segment_entry(snakes, entry)
               local owner = snakes[owner_slot]
-              local owner_next = owner ~= nil and owner.segment_grid_next or nil
-              local next_entry = owner_next ~= nil and (owner_next[seg_idx] or 0) or 0
               if owner_slot ~= i
                 and (best_owner_slot == 0 or owner_slot < best_owner_slot)
                 and cached_vulnerable[owner_slot]

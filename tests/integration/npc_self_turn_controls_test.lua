@@ -5,10 +5,10 @@ local FullRoom = require("tests.support.full_room")
 local H = require("tests.support.arena_test_helpers")
 
 local Config = Kernel.Config
-local AI_CFG = Config.NPC.AI
 local HALF_W = Config.ARENA.WIDTH_M / 2
 local SELF_HITBOX_RADIUS_M = Config.SNAKE.BASE_DIAMETER_M * Config.SNAKE.COLLISION_HITBOX_SCALE
-local COOLDOWN_TICKS = assert(math.tointeger(AI_CFG.SELF_TURN_COOLDOWN_S * Config.TICK_RATE))
+-- 独立固定拍数：0.5s 冷却在 30Hz 下为 15 拍，不依赖被测字段推进循环。
+local COOLDOWN_TICKS = 15
 
 local function new_room_with_npc()
   local room = FullRoom.new({ npc_count = 1 })
@@ -68,6 +68,15 @@ describe("server.arena.npc 白盒不变量：自身接触右转边界", function
     assert.is_near(-math.pi / 2, npc.ai_self_turn_target_rad, 1e-9)
     assert.is_near(math.cos(-math.pi / 2), math.cos(npc.target_heading_rad), 1e-12)
 
+    -- 头部与第 4 节中心距离恰等于双倍头半径阈值仍属闭边界，必须触发。
+    local room3, _, _, npc3 = new_room_with_npc()
+    place_geometry(npc3, head_x, head_y, heading, {
+      near(0.01, 0), near(0.02, 0), near(0.03, 0), near(SELF_HITBOX_RADIUS_M, 0),
+    })
+    room3:step_npc_ai()
+    assert.is_true(npc3.ai_self_turn_active)
+    assert.are.equal(COOLDOWN_TICKS, npc3.ai_self_turn_cooldown_ticks)
+
     local room2, _, _, npc2 = new_room_with_npc()
     place_geometry(npc2, 0, 0, 0, { near(0.01, 0), near(0.02, 0), near(0.03, 0) })
     room2:step_npc_ai()
@@ -121,11 +130,13 @@ describe("server.arena.npc 白盒不变量：自身接触右转边界", function
     room:step_npc_ai()
     assert.is_false(npc.ai_self_turn_active)
     assert.is_false(npc.ai_self_turn_armed)
+    assert.are.equal(COOLDOWN_TICKS - 2, npc.ai_self_turn_cooldown_ticks)
     assert.is_near(locked, npc.target_heading_rad, 1e-9)
-    while npc.ai_self_turn_cooldown_ticks > 0 do
+    for expected = COOLDOWN_TICKS - 3, 0, -1 do
       npc.target_heading_rad = locked
       place_geometry(npc, 0, 0, locked, body_contact_at(0.9, 0))
       room:step_npc_ai()
+      assert.are.equal(expected, npc.ai_self_turn_cooldown_ticks)
       assert.is_false(npc.ai_self_turn_active)
       assert.is_false(npc.ai_self_turn_armed)
     end
@@ -139,6 +150,35 @@ describe("server.arena.npc 白盒不变量：自身接触右转边界", function
     assert.is_true(npc.ai_self_turn_active)
     assert.is_false(npc.ai_self_turn_armed)
     assert.is_near(H.normalize_angle(locked - math.pi / 2), npc.ai_self_turn_target_rad, 1e-9)
+  end)
+
+  it("回场区内脱离接触且满冷却后仍允许重装，回到场内第一拍接触即触发右转且回场转向始终优先", function()
+    local room, _, _, npc = new_room_with_npc()
+    local heading = 0.5
+    place_geometry(npc, 0, 0, heading, body_contact_at(0.9, 0))
+    room:step_npc_ai()
+    assert.is_true(npc.ai_self_turn_active and not npc.ai_self_turn_armed)
+    assert.are.equal(COOLDOWN_TICKS, npc.ai_self_turn_cooldown_ticks)
+
+    -- 在回场区内逐拍冷却：回场方向优先，脱离接触且冷却归零后应重装而非被 not near_boundary 阻止。
+    local bx = HALF_W - 4
+    for i = 1, COOLDOWN_TICKS do
+      place_geometry(npc, bx, 0, heading, body_clear())
+      room:step_npc_ai()
+      assert.are.equal(COOLDOWN_TICKS - i, npc.ai_self_turn_cooldown_ticks)
+      assert.is_false(npc.ai_self_turn_active)
+      assert.is_near(math.pi, npc.target_heading_rad, 1e-9)
+    end
+    assert.is_true(npc.ai_self_turn_armed)
+    assert.are.equal(0, npc.ai_self_turn_cooldown_ticks)
+
+    -- 回到入场内第一拍再次接触蛇身：双门控已满足，应恢复触发右转。
+    place_geometry(npc, 0, 0, heading, body_contact_at(0.9, 0))
+    room:step_npc_ai()
+    assert.is_true(npc.ai_self_turn_active)
+    assert.is_false(npc.ai_self_turn_armed)
+    assert.are.equal(COOLDOWN_TICKS, npc.ai_self_turn_cooldown_ticks)
+    assert.is_near(H.normalize_angle(heading - math.pi / 2), npc.ai_self_turn_target_rad, 1e-9)
   end)
 
   it("释放蛇槽位复位 NPC 运行时完整清理右转与冷却标量状态，新占用槽位恢复初始状态", function()

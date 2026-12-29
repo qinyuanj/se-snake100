@@ -4,6 +4,7 @@ local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 local FakeUiFactory = require("tests.support.fake_ui_factory")
 local H = require("tests.support.arena_test_helpers")
+local SkillUiExpectations = require("tests.support.skill_ui_expectations")
 
 local Layout, Tokens, TICK_S, NIL = UiKit.Layout, UiKit.Tokens, 1 / Kernel.Config.TICK_RATE, H.NIL
 local STAT_IDS = { "score", "segments", "speed", "size", "magnet" }
@@ -637,17 +638,10 @@ describe("client.arena_panels HUD 面板", function()
     assert.is_true(icon.Image == "official://image/14095" and cap.Text == "金钟罩")
     H.assert_fields(p:view(), { held_skill = "GoldenBell", held_skill_name = "金钟罩", held_skill_icon = "official://image/14095" })
 
-    local skills = {
-      { "InkBomb", "墨汁炸弹", "official://image/16577" }, { "FireRing", "火环", "official://image/14008" },
-      { "MudSwamp", "泥巴沼泽", "official://image/21675" }, { "AutoTurret", "自动炮台", "official://image/15178" },
-      { "Scalpel", "手术刀", "official://image/15803" }, { "GoldenBell", "金钟罩", "official://image/14095" },
-      { "Vacuum", "吸尘器", "official://image/14122" }, { "SpeedBoots", "飞毛腿", "official://image/14050" },
-      { "Giantize", "巨大化", "official://image/14202" }, { "DisguiseMine", "伪装地雷", "official://image/14107" },
-    }
-    for _, sp in ipairs(skills) do
-      p:Update(vsnake({ held_skill = sp[1] }))
-      assert.is_true(btn:is_effectively_visible() and btn.TouchEnabled == true, sp[1])
-      assert.is_true(btn.Image == Tokens.ASSET.CIRCLE and icon.Image == sp[3] and cap.Text == sp[2], sp[1])
+    for _, sp in ipairs(SkillUiExpectations.list) do
+      p:Update(vsnake({ held_skill = sp.id }))
+      assert.is_true(btn:is_effectively_visible() and btn.TouchEnabled == true, sp.id)
+      assert.is_true(btn.Image == Tokens.ASSET.CIRCLE and icon.Image == sp.image and cap.Text == sp.label, sp.id)
       assert.is_true(same_rgba(icon.Color, Tokens.COLOR.TINT_WHITE), sp[1])
       assert.are.equal(33, f.create_count)
     end
@@ -697,6 +691,9 @@ describe("client.arena_panels HUD 面板", function()
       local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
       assert.are.same(frame.skill_button, br)
       assert.is_true(br.w == br.h and br.w > 0, vp[1] .. "x" .. vp[2])
+      local fi, fc = frame.skill_button_icon, frame.skill_button_caption
+      assert.are.same({ x = br.x + fi.x, y = br.y + fi.y, w = fi.w, h = fi.h }, ir, "icon 子矩形由布局真源提供")
+      assert.are.same({ x = br.x + fc.x, y = br.y + fc.y, w = fc.w, h = fc.h }, cr, "caption 子矩形由布局真源提供")
       assert.is_true(ir.w == ir.h, "icon 1:1")
       assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, "icon inside")
       assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, "cap inside")
@@ -706,7 +703,9 @@ describe("client.arena_panels HUD 面板", function()
     end
 
     p:dispose()
-    assert.is_false(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible())
+    assert.is_false(btn.Visible)
+    assert.is_false(icon.Visible)
+    assert.is_false(cap.Visible)
     assert.is_false(btn.TouchEnabled)
     btn.OnClicked:Fire()
     assert.are.equal(1, calls)

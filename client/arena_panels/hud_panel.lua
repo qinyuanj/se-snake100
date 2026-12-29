@@ -46,6 +46,8 @@ local HudPanel = {}
 HudPanel.__index = HudPanel
 PanelBase.bind_runtime(HudPanel)
 
+local project
+
 local function write_status(entry, def, value)
   if def.mud then
     local slowed = value == true
@@ -164,8 +166,12 @@ function HudPanel:Init()
     if self._disposed or self._skill_cast_pressed == pressed then return end
     self._skill_cast_pressed = pressed
     if sk_btn.set_rgba ~= nil then
-      sk_btn:set_rgba(pressed and C.HUD_SKILL_RING_PRESS or C.HUD_SKILL_RING)
+      local color = pressed and C.HUD_SKILL_RING_PRESS or C.HUD_SKILL_RING
+      expect(self, sk_btn, "set_rgba", color)
+      sk_btn:set_rgba(color)
     end
+    PanelBase.bump(self._revision)
+    PanelBase.sync(self, project)
   end
   if sk_btn.on_click == nil or not sk_btn:on_click(function()
     if not cast_ready() then return end
@@ -227,21 +233,13 @@ local function layout_nodes(self, sw, sh)
   sl.x, sl.y, sl.w, sl.full_h, sl.pad, sl.row_h, sl.gap = st.x, st.y, st.w, st.h, s_pad, s_h, s_gap
   sl.icon_off, sl.name_x, sl.time_x, sl.ready = icon_off, name_x, time_x, true
 
-  local sb, sn = f.skill_button, self._skill_cast_nodes
-  local btn, icon, cap = sn[1], sn[2], sn[3]
-  place(self, btn, sb.x, sb.y, sb.w, sb.h, nil, sh)
-  local side = math.min(sb.w, sb.h)
-  local cap_h, pad_x, pad_y, igap = s4(32, scale, cap_f + 4), s4(8, scale, 4), s4(4, scale, 4), s4(4, scale, 4)
-  local cap_y = side - cap_h - pad_y
-  local avail_h = cap_y - igap - pad_y
-  local skill_icon_sz = math.max(16, math.min(side - pad_x * 2, avail_h))
-  local icon_x = math.floor((side - skill_icon_sz) * 0.5)
-  local icon_y = pad_y + math.floor((avail_h - skill_icon_sz) * 0.5)
-  place(self, icon, icon_x, icon_y, skill_icon_sz, skill_icon_sz)
-  place(self, cap, pad_x, cap_y, side - pad_x * 2, cap_h, cap_f)
+  local sb, icon_r, cap_r, sn = f.skill_button, f.skill_button_icon, f.skill_button_caption, self._skill_cast_nodes
+  place(self, sn[1], sb.x, sb.y, sb.w, sb.h, nil, sh)
+  place(self, sn[2], icon_r.x, icon_r.y, icon_r.w, icon_r.h)
+  place(self, sn[3], cap_r.x, cap_r.y, cap_r.w, cap_r.h, cap_f)
 end
 
-local function project(self, width, height, visible, mask)
+project = function(self, width, height, visible, mask)
   if width == nil then
     width, height, visible, mask = self._width:now(), self._height:now(), self._visible:now() == true, self._m.mask
   end
@@ -268,9 +266,10 @@ local function project(self, width, height, visible, mask)
   local icon, skill_shown = SKILL_ICONS[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
   set_visible_list(self, sn, skill_shown)
-  if not skill_shown and self._skill_cast_pressed then
-    self._skill_cast_pressed = false
-    if sn[1].set_rgba ~= nil then sn[1]:set_rgba(Tokens.COLOR.HUD_SKILL_RING) end
+  if not skill_shown and self._skill_cast_pressed then self._skill_cast_pressed = false end
+  if sn[1].set_rgba ~= nil then
+    expect(self, sn[1], "set_rgba",
+      (skill_shown and self._skill_cast_pressed) and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
   end
   if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown) end
   expect(self, sn[2], "set_image", icon or EMPTY_TEXT)
