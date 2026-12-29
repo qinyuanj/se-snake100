@@ -37,10 +37,11 @@ M.arg_value = arg_value
 local function default_goods()
   local goods = {}
   for _, entry in ipairs(GOODS_FIXTURE) do
-    goods[entry.raw_id] = { RawId = entry.raw_id, IsForSale = true, Name = entry.product }
+    goods[entry.raw_id] = { RawId = entry.raw_id, IsForSale = true, BatchLimit = 1, Name = entry.product }
   end
   return goods
 end
+M.default_goods = default_goods
 
 local function sandbox_require(state, platform, bootstrap)
   return function(name)

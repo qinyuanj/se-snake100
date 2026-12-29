@@ -93,9 +93,14 @@ for _, e in ipairs(es or {}) do
   local ok, info = pcall(cs.GetGoodsInfo, cs, e.raw_id)
   local r = (not ok and 'GetGoodsInfo 异常: ' .. tostring(info)) or (type(info) ~= 'table' and '不存在')
     or (info.RawId ~= e.raw_id and 'RawId 不匹配: ' .. tostring(info.RawId))
-    or (info.IsForSale ~= true and '未在售') or nil
+    or (info.IsForSale ~= true and '未在售')
+    or (info.BatchLimit ~= 1 and 'BatchLimit 异常: ' .. tostring(info.BatchLimit)) or nil
   if r then all_ok = false end
-  items[#items + 1] = { product = tostring(e.product), raw_id = tostring(e.raw_id), ok = r == nil, reason = r }
+  items[#items + 1] = {
+    product = tostring(e.product), raw_id = tostring(e.raw_id),
+    batch_limit = ok and type(info) == 'table' and info.BatchLimit or nil,
+    ok = r == nil, reason = r,
+  }
 end
 return { ok = all_ok and #items == 7, total = #items, items = items }
 ]]
