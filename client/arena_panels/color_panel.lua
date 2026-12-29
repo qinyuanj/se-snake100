@@ -138,12 +138,12 @@ local function layout_nodes(self, sw, sh)
   local scale = f.scale
   local modal = Layout.modal_frame(f, portrait and 680 or 1080, 600, self._modal_rect)
   local pad, tf, hf = s4(32, scale, 16), font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
-  local bf, th, hh = font(Tokens.FONT_SIZE.BUTTON, scale), s4(44, scale, tf + 8), s4(28, scale, hf + 6)
-  local sth, sgap, cgap, cpad = s4(32, scale, hf + 8), s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
+  local bf, th, hh = font(Tokens.FONT_SIZE.BUTTON, scale), s4(52, scale, tf + 8), s4(36, scale, hf + 6)
+  local sth, sgap, cgap, cpad = s4(36, scale, hf + 8), s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
   local cols = portrait and 3 or 4
   local rows = math.floor((COLOR_COUNT + cols - 1) / cols)
   local fixed_h = pad * 2 + th + hh + sgap * 2 + sth + (rows - 1) * cgap
-  local cell_h = math.min(s4(68, scale, 44), math.max(44, math.floor((f.modal_avail_height - fixed_h) / rows)))
+  local cell_h = math.min(s4(76, scale, 48), math.max(48, math.floor((f.modal_avail_height - fixed_h) / rows)))
   local panel_h, panel_y = fixed_h + rows * cell_h, f.modal_top
   if f.modal_avail_height > panel_h then panel_y = panel_y + round4((f.modal_avail_height - panel_h) * 0.5) end
   expect(self, ch[1], "set_size", sw, sh)
@@ -154,9 +154,9 @@ local function layout_nodes(self, sw, sh)
   place(self, ch[3], pad, pad, inner_w, th, tf)
   place(self, ch[4], pad, pad + th, inner_w, hh, hf)
   local grid_y, cell_w = pad + th + hh + sgap, math.floor((inner_w - cgap * (cols - 1)) / cols)
-  local cin_h = math.max(24, cell_h - cpad * 2)
-  local sw_sz, sw_gap = math.max(20, math.min(round4(40 * scale), cin_h)), s4(8, scale, 4)
-  local btn_h, btn_w = math.max(28, math.min(round4(44 * scale), cin_h)), max1(cell_w - cpad * 2 - sw_sz - sw_gap)
+  local cin_h = math.max(28, cell_h - cpad * 2)
+  local sw_sz, sw_gap = math.max(20, math.min(round4(44 * scale), cin_h)), s4(8, scale, 4)
+  local btn_h, btn_w = math.max(32, math.min(round4(48 * scale), cin_h)), max1(cell_w - cpad * 2 - sw_sz - sw_gap)
   for i = 1, #self._options do
     local opt, col, row = self._options[i], (i - 1) % cols, math.floor((i - 1) / cols)
     place(self, opt.card, pad + col * (cell_w + cgap), grid_y + row * (cell_h + cgap), cell_w, cell_h)

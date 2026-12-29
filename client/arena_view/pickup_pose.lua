@@ -12,6 +12,7 @@ local cos, sin, abs, sqrt, max = math.cos, math.sin, math.abs, math.sqrt, math.m
 
 local MOTION = VisualConfig.PICKUP_MOTION
 local CALIBRATION = VisualConfig.PICKUP_CALIBRATION
+local HALO = VisualConfig.PICKUP_HALO
 
 local YAW_SPEED = MOTION.YAW_SPEED_RAD_S
 local BOB_OMEGA = MOTION.BOB_OMEGA_RAD_S
@@ -66,6 +67,20 @@ function PickupPose.resolve_calibration(kind, appearance_key)
   if kind ~= "Pickup" and kind ~= "DisguiseMine" then return nil end
   if type(appearance_key) ~= "string" then return nil end
   return CALIBRATION[appearance_key]
+end
+
+-- 解析地面轻量辨识光环参数（纯标量/只读引用，零表分配）：
+-- 仅对属性球与技能类地面拾取物生效；食物、放置态伪装地雷、已部署炮台与头顶技能均返回 nil。
+---@param kind string?
+---@param appearance_key string?
+---@return string?, number?, table?, number?, number?, number?
+function PickupPose.resolve_halo(kind, appearance_key)
+  if HALO == nil or kind ~= "Pickup" then return nil end
+  local cal = PickupPose.resolve_calibration(kind, appearance_key)
+  if cal == nil or cal.tier == "food" then return nil end
+  local color = HALO.colors[appearance_key] or HALO.colors[cal.tier]
+  if color == nil then return nil end
+  return HALO.mesh_id, cal.target_diameter_m * HALO.diameter_ratio, color, HALO.height_m, HALO.thickness_m, HALO.alpha
 end
 
 -- 纯标量 12 返回值合成 Translate(anchor) * RotY(yaw) * RotX(pitch) * RotZ(roll) * Translate(-pivot)。

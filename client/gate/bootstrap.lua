@@ -494,6 +494,95 @@ local function try_mesh(unit, id)
   return ok and loaded == true
 end
 
+---@type fun(u: table?): boolean
+local destroy_raw_unit
+---@type fun(fac: ClientWorldRenderFactory, u: table, pos: unknown, scale: unknown, mesh_id: string?, rot_dirty: boolean?): boolean
+local release_unit_to_pool
+---@type fun(fac: ClientWorldRenderFactory, mesh_id: string?): table?
+local acquire_pooled_unit
+
+local function clear_pickup_halo(self, raw_destroy)
+  local hu = self._halo_unit
+  if hu == nil then return true end
+  local ok
+  if raw_destroy then
+    ok = destroy_raw_unit(hu)
+  else
+    ok = release_unit_to_pool(self._factory, hu, self._halo_pos, self._halo_scale, self._halo_mesh_id, self._halo_rot_dirty)
+  end
+  if ok then
+    self._halo_unit, self._halo_pos, self._halo_scale, self._halo_mesh_id = nil, nil, nil, nil
+    self._halo_rot_dirty, self._halo_x, self._halo_z, self._halo_d = false, nil, nil, nil
+    self._halo_r, self._halo_g, self._halo_b, self._halo_alpha = nil, nil, nil, nil
+  end
+  return ok
+end
+
+local function sync_pickup_halo(self, desc, us)
+  local mesh_id, diam_m, color, height_m, thick_m, alpha = PickupPose.resolve_halo(desc.kind, desc.appearance_key)
+  if mesh_id == nil or diam_m == nil or color == nil or height_m == nil or thick_m == nil or alpha == nil then
+    clear_pickup_halo(self, false)
+    return
+  end
+  local specs = ArenaViewApi.Config.MESH_SPECS
+  local spec = (specs ~= nil and specs[mesh_id]) or DEFAULT_MESH_SPEC
+  local sz_t = spec.size
+  local bx, by, bz = pos1(sz_t and sz_t.x), pos1(sz_t and sz_t.y), pos1(sz_t and sz_t.z)
+  local px, py, pz = (desc.x_m or 0) * us, height_m * us, (desc.y_m or 0) * us
+  local sx, sy, sz = diam_m * us / bx, thick_m * us / by, diam_m * us / bz
+  local fac, hu, fresh = self._factory, self._halo_unit, false
+  if hu == nil then
+    local pooled = acquire_pooled_unit(fac, mesh_id)
+    if pooled ~= nil then
+      hu = pooled.unit
+      self._halo_unit, self._halo_pos, self._halo_scale = hu, pooled.pos, pooled.scale
+      self._halo_mesh_id, self._halo_rot_dirty = pooled.mesh_id, pooled.rot_dirty == true
+      fresh = true
+    else
+      local pos, scale = new_vec3(px, py, pz), new_vec3(sx, sy, sz)
+      local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
+        Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = alpha,
+        UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
+      })
+      if not ok or u == nil then return end
+      fac._create_unit_count = (fac._create_unit_count or 0) + 1
+      fac._pool_misses = (fac._pool_misses or 0) + 1
+      if not try_mesh(u, mesh_id) then
+        destroy_raw_unit(u)
+        return
+      end
+      hu = u
+      self._halo_unit, self._halo_pos, self._halo_scale = hu, pos, scale
+      self._halo_mesh_id, self._halo_rot_dirty = mesh_id, false
+      fresh = true
+    end
+  end
+  if fresh or self._halo_r ~= color.r or self._halo_g ~= color.g or self._halo_b ~= color.b then
+    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(color.r, color.g, color.b))
+    self._halo_r, self._halo_g, self._halo_b = color.r, color.g, color.b
+  end
+  if fresh or self._halo_alpha ~= alpha then
+    pcall(write_raw, hu, "ModelAlpha", nil, alpha)
+    self._halo_alpha = alpha
+  end
+  if fresh or self._halo_rot_dirty or self._halo_x ~= px or self._halo_z ~= pz or self._halo_d ~= diam_m then
+    local pos = write_vec3(self._halo_pos, px, py, pz)
+    local scale = write_vec3(self._halo_scale, sx, sy, sz)
+    if pos ~= nil and scale ~= nil then
+      if self._halo_rot_dirty then
+        local cf_new = fac._cframe12_new
+        if cf_new ~= nil and type(hu.PivotTo) == "function" then
+          pcall(hu.PivotTo, hu, cf_new(px, py, pz, 1, 0, 0, 0, 1, 0, 0, 0, 1))
+        end
+        self._halo_rot_dirty = false
+      end
+      hu.Position, hu.Scale = pos, scale
+      self._halo_pos, self._halo_scale = pos, scale
+      self._halo_x, self._halo_z, self._halo_d = px, pz, diam_m
+    end
+  end
+end
+
 local function register_animated(handle)
   if handle._anim_index ~= nil then return end
   local list = handle._factory._animated_handles
@@ -613,9 +702,11 @@ function WorldRenderHandle:update(desc)
     self._anim_cal, self._anim_x, self._anim_z, self._anim_eid = cal, desc.x_m or 0, desc.y_m or 0, desc.entity_id
     register_animated(self)
     self:_apply_pickup_pose(self._factory._anim_time_s or 0)
+    sync_pickup_halo(self, desc, us)
     return
   end
   unregister_animated(self)
+  clear_pickup_halo(self, false)
   self._anim_cal, self._last_anim_time = nil, nil
   spec = spec or DEFAULT_MESH_SPEC
   local sz_t = spec.size
@@ -669,7 +760,7 @@ function WorldRenderHandle:update(desc)
   end
 end
 
-local function destroy_raw_unit(u)
+destroy_raw_unit = function(u)
   if u == nil or u.Destroy == nil then return true end
   local ok, done = pcall(u.Destroy, u)
   return ok and done ~= false
@@ -706,7 +797,7 @@ local function evict_oldest_pooled_unit(fac)
   end
 end
 
-local function release_unit_to_pool(fac, u, pos, scale, mesh_id, rot_dirty)
+release_unit_to_pool = function(fac, u, pos, scale, mesh_id, rot_dirty)
   if fac == nil or fac._disposing == true or type(mesh_id) ~= "string" or mesh_id == "" then
     return destroy_raw_unit(u)
   end
@@ -729,7 +820,7 @@ local function release_unit_to_pool(fac, u, pos, scale, mesh_id, rot_dirty)
   return true
 end
 
-local function acquire_pooled_unit(fac, mesh_id)
+acquire_pooled_unit = function(fac, mesh_id)
   if fac == nil or fac._disposing == true or type(mesh_id) ~= "string" or mesh_id == "" then return nil end
   local buckets = fac._pool_buckets
   local bucket = buckets ~= nil and buckets[mesh_id] or nil
@@ -777,6 +868,7 @@ end
 
 local function destroy_handle_raw(self)
   unregister_animated(self)
+  local halo_ok = clear_pickup_halo(self, true)
   self._anim_cal, self._last_anim_time = nil, nil
   local rem = {}
   for i = 1, #self._units do
@@ -787,11 +879,12 @@ local function destroy_handle_raw(self)
   if #rem == 0 then
     self._positions, self._scales, self._last_transforms, self._unit_meshes, self._pivot_to = {}, {}, {}, {}, nil
   end
-  return #rem == 0
+  return #rem == 0 and halo_ok
 end
 
 function WorldRenderHandle:destroy()
   unregister_animated(self)
+  local halo_ok = clear_pickup_halo(self, false)
   self._anim_cal, self._last_anim_time = nil, nil
   local fac = self._factory
   local unit_meshes, rot_dirty = self._unit_meshes, self._unit_rot_dirty
@@ -815,7 +908,7 @@ function WorldRenderHandle:destroy()
   else
     self._positions, self._scales, self._unit_meshes, self._unit_rot_dirty = rem_pos, rem_scale, rem_mesh, rem_rot
   end
-  return #rem == 0
+  return #rem == 0 and halo_ok
 end
 
 ---@class ClientWorldRenderFactory
@@ -2059,6 +2152,7 @@ local function relayout_slot(slot, frame, w, h)
   slot.fac:set_layout_size(w, h)
   slot.res:set_position(r.x, r.y)
   slot.res:set_size(r.w, r.h)
+  slot.res:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.BUTTON, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
   slot.lw, slot.lh = w, h
 end
 

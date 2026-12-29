@@ -6,7 +6,7 @@ local Layout = require("client.arena_panels.ui_layout")
 
 local LayoutUtil = Layout.Util
 local round4, scaled_font, valid_resolution = LayoutUtil.round4, LayoutUtil.scaled_font, LayoutUtil.valid_resolution
-local freeze, ASSET, RO_PREFIX, MIN_FONT_SIZE = Kernel.freeze, Tokens.ASSET, "只读视图，禁止修改字段: ", 12
+local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，禁止修改字段: "
 
 ---@class ClientPanelNode
 ---@field set_text fun(self: ClientPanelNode, text: string)
@@ -167,7 +167,7 @@ function PanelBase.s4(base, scale, min_v) return math.max(min_v, round4(base * s
 function PanelBase.max1(v) return v < 1 and 1 or v end
 
 ---@return integer
-function PanelBase.font(base, scale) return scaled_font(base, scale, MIN_FONT_SIZE) end
+function PanelBase.font(base, scale) return scaled_font(base, scale, Layout.MIN_FONT_SIZE) end
 
 function PanelBase.bump(state) state:set(state:now() + 1) end
 

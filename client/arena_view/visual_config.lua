@@ -63,7 +63,23 @@ local PICKUP_MOTION = {
   HOVER_CENTER_CLEARANCE_M = 0.24,
   PHASE_GOLDEN_RATIO = 0.6180339887498949,
   NORMALIZATION_MAX_DIM_RATIO = 1.35,
-  TIER_DIAMETERS_M = { food = 0.90, stat = 1.00, skill = 1.10 },
+  -- 2026-12 移动端 6.1" 实机标定：拉大三档梯度（1.15/1.35/1.55 m），避开 2 m 密集簇 1.45x 穿模临界。
+  TIER_DIAMETERS_M = { food = 1.15, stat = 1.35, skill = 1.55 },
+}
+
+-- 地面拾取物轻量辨识光环配置：仅作用于属性球与技能道具；食物与放置态 DisguiseMine 均不加环以维持零穿帮。
+local PICKUP_HALO = {
+  mesh_id = "official://mesh/59269",
+  height_m = 0.04,
+  thickness_m = 0.04,
+  diameter_ratio = 1.18,
+  alpha = 0.65,
+  colors = {
+    SpeedPickup = rgb(64, 176, 255),
+    SizePickup = rgb(80, 230, 128),
+    MagnetPickup = rgb(190, 130, 255),
+    skill = rgb(255, 214, 70),
+  },
 }
 
 local function build_pickup_calibration(rows)
@@ -152,10 +168,17 @@ local VisualConfig = {
     InkBombWarning = "7188", InkBombExplosion = "1530", FireRing = "1290",
     MudSwampLanding = "325", MudSwampPool = "4150", AutoTurret = "5219",
     ScalpelSlash = "2276", GoldenBellShield = "713", SpawnProtection = "3290", DisguiseMine = "326",
+    SpeedBoots = "1648", Giantize = "4134", Vacuum = "6079",
+    Food10Drop = "3414", PickupSpark = "3414", ShieldSpawn = "2126",
+    HitImpact = "2484", DeathBurst = "1530",
   }),
   AUDIO = uri_map("official://audio/", {
     InkBombExplosion = "10745", FireRing = "4881", MudSwamp = "10739", MudSwampLanding = "10739",
     AutoTurretAttack = "5128", ScalpelSlash = "10740", GoldenBellShield = "10741", DisguiseMine = "5078",
+    FoodPickup = "5132", StatPickup = "5095", SkillPickup = "14838",
+    Kill = "5111", Death = "5112", Food10Drop = "5061",
+    SpeedBoots = "5067", Giantize = "10763", Vacuum = "5095",
+    ShieldBreak = "5078", DangerWarning = "5132", SkillTrigger = "14838",
   }),
   ICONS = uri_map("official://image/", {
     InkBomb = "16577", InkBombWarning = "16577", InkBombProjectile = "16577", InkBombExplosion = "16577",
@@ -201,6 +224,7 @@ local VisualConfig = {
     AutoTurretAttackTicks = VISUAL_PULSE_TICKS,
   },
   PICKUP_MOTION = PICKUP_MOTION,
+  PICKUP_HALO = PICKUP_HALO,
   -- 2026-12-27 SE 实机 6 向射线全量标定：覆盖全部 17 种 Protocol.PICKUP_KINDS（DisguiseMine 共享 Food5 条目）。
   -- 仅作用于地面 Pickup 与放置态 DisguiseMine，不改变 SnakeHead、已部署 AutoTurret 与头顶 HeldSkill。
   PICKUP_CALIBRATION = build_pickup_calibration({

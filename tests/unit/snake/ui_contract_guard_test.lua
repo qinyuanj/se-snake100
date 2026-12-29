@@ -105,7 +105,7 @@ local function assert_clean(nodes, sw, sh, label)
       local r, name = nd:world_rect(), tostring(nd.name)
       push(r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5, "越界: " .. name)
       push(r.w <= 0 or r.h <= 0, "零尺寸: " .. name)
-      push(nd.kind == "EUITextLabel" and nd.FontSize < 12, "字号过小: " .. name)
+      push(nd.kind == "EUITextLabel" and nd.FontSize < UiKit.Layout.MIN_FONT_SIZE, "字号过小: " .. name)
       if nd.kind == "EUIImage" and nd.is_button == true then
         push(nd.Disabled ~= true and nd.TouchEnabled ~= true, "可用按钮触控被关: " .. name)
         local lbl = nd.children ~= nil and nd.children[1] or nil
@@ -490,13 +490,13 @@ describe("全态 UI 几何与 Token 守卫", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
-        1, 204, { x = 144, y = 204, w = 264, h = 196 }, { x = 48, y = 896, w = 160, h = 160 }, 420,
+        1, 204, { x = 144, y = 204, w = 348, h = 244 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
       },
       ["2402x1080"] = {
-        1, 204, { x = 180, y = 204, w = 264, h = 196 }, { x = 108, y = 884, w = 160, h = 160 }, 456,
+        1, 204, { x = 180, y = 204, w = 348, h = 244 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
       },
       ["720x1280"] = {
-        0.55, 236, { x = 20, y = 236, w = 144, h = 112 }, { x = 20, y = 1148, w = 120, h = 120 }, 172,
+        0.55, 236, { x = 20, y = 236, w = 192, h = 132 }, { x = 20, y = 1148, w = 120, h = 120 }, 220,
       },
     }
     local zones = {

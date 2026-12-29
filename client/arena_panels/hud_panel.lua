@@ -128,7 +128,7 @@ local function layout_nodes(self, sw, sh)
 
   local card = f.hud_card
   place(self, self._card_bg, card.x, card.y, card.w, card.h, nil, sh)
-  local inner_w, cap_w = card.w - pad * 2, s4(72, scale, 48)
+  local inner_w, cap_w = card.w - pad * 2, s4(104, scale, 64)
   if cap_w > inner_w - vgap - 32 then cap_w = math.max(32, math.floor(inner_w * 0.48)) end
   local val_w = math.tointeger(max1(inner_w - cap_w - vgap))
   for i = 1, #self._stat_rows do
@@ -140,8 +140,8 @@ local function layout_nodes(self, sw, sh)
   local st, sl = f.hud_status, self._sl
   place(self, self._status_bg, st.x, st.y, st.w, st.h, nil, sh)
   local s_pad, s_h, s_gap = f.status_pad, f.status_row_height, f.status_row_gap
-  local s_in_w, icon_sz = st.w - s_pad * 2, math.max(12, math.min(s_h, round4(24 * scale)))
-  local name_w = math.min(s4(88, scale, 48), math.max(36, math.floor((s_in_w - icon_sz - vgap * 2) * 0.56)))
+  local s_in_w, icon_sz = st.w - s_pad * 2, math.max(16, math.min(s_h, round4(32 * scale)))
+  local name_w = math.min(s4(120, scale, 68), math.max(48, math.floor((s_in_w - icon_sz - vgap * 2) * 0.58)))
   local time_w = math.tointeger(max1(s_in_w - icon_sz - name_w - vgap * 2))
   local icon_off, name_x = math.floor((s_h - icon_sz) * 0.5), s_pad + icon_sz + vgap
   local time_x = name_x + name_w + vgap
@@ -156,10 +156,10 @@ local function layout_nodes(self, sw, sh)
 
   local sk, sn = f.hud_skill, self._skill_nodes
   place(self, sn[1], sk.x, sk.y, sk.w, sk.h, nil, sh)
-  local lbl_h, igap = s4(24, scale, 16), s4(8, scale, 4)
+  local lbl_h, igap = s4(32, scale, cap_f + 4), s4(8, scale, 4)
   local sk_w = assert(math.tointeger(max1(sk.w - pad * 2)))
   local max_slot = assert(math.tointeger(math.min(sk_w, sk.h - pad * 2 - lbl_h * 2 - igap * 2)))
-  local slot_sz = math.max(24, math.min(round4(68 * scale), max_slot))
+  local slot_sz = math.max(28, math.min(round4(76 * scale), max_slot))
   local sicon_sz, slot_x, slot_y = math.max(16, slot_sz - 8), math.floor((sk.w - slot_sz) * 0.5), pad + lbl_h + igap
   local ioff = math.floor((slot_sz - sicon_sz) * 0.5)
   place(self, sn[2], pad, pad, sk_w, lbl_h, cap_f)

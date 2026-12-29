@@ -13,8 +13,8 @@ for _, id in ipairs(STATUS_IDS) do
   for _, sfx in ipairs({ "_icon", "_name", "_time" }) do ALL_STATUS[#ALL_STATUS + 1] = "status_" .. id .. sfx end
 end
 local VP_SPECS = {
-  ["1920x1080"] = { 1, 16, 20 }, ["1920x886"] = { 886 / 1080, 13, 16 },
-  ["1280x720"] = { 2 / 3, 12, 13 }, ["720x1280"] = { 0.55, 12, 12 },
+  ["1920x1080"] = { 1, 24, 28 }, ["1920x886"] = { 886 / 1080, 20, 23 },
+  ["1280x720"] = { 2 / 3, 16, 19 }, ["720x1280"] = { 0.55, 16, 16 },
 }
 
 local function segs(cnt)
@@ -89,7 +89,7 @@ local function assert_layout(f, sw, sh, stacks)
       if it.parent ~= nil then assert_in(r, it.parent:world_rect(), it.name) end
       if it.kind == "EUITextLabel" then
         local exp = it.name:match("_value$") and spec[3] or spec[2]
-        assert.is_true(it.FontSize == exp and it.FontSize >= 12 and it.FontSize <= Tokens.FONT_SIZE.BODY, it.name)
+        assert.is_true(it.FontSize == exp and it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.BODY, it.name)
       end
     end
   end
@@ -194,7 +194,7 @@ describe("client.arena_panels HUD 面板", function()
     t:dispose()
 
     for _, c in ipairs({
-      { UiKit.HudPanel, "hud_card_bg", 144, 112 },
+      { UiKit.HudPanel, "hud_card_bg", 192, 132 },
       { UiKit.ColorPanel, "color_modal_mask", 720, 1280, { palette = ArenaViewApi.Config.PALETTE } },
     }) do
       for _, throw_once in ipairs({ false, true }) do
@@ -239,7 +239,7 @@ describe("client.arena_panels HUD 面板", function()
     assert.has_error(function() UiKit.HudPanel.new(nil) end)
     assert.is_true(p:Relayout(1280, 720))
     p:Update(vsnake({ score = 73 }))
-    assert.is_true(card.Size.width == 176 and score.Text == "73" and card.Visible)
+    assert.is_true(card.Size.width == 232 and score.Text == "73" and card.Visible)
     p:dispose()
     p:dispose()
     local lw, tw, vw = card.set_size_calls, score.set_text_calls, card.set_visible_calls
@@ -361,28 +361,28 @@ describe("client.arena_panels HUD 面板", function()
     push_snake(p, tree, full_opts())
     for _, vc in ipairs({
       { 1920, 1080, true, {
-        { nil, nil, { { "hud_card_bg", 144, 204, 264, 196 }, { "hud_status_bg", 144, 412, 264, 212 },
-          { "hud_skill_bg", 1704, 216, 168, 152 } } },
-        { 1704, 216, { { "skill_caption", 12, 12, 144, 24, 16 }, { "skill_slot_bg", 52, 44, 64, 64 },
-          { "skill_icon", 56, 48, 56, 56 }, { "skill_name", 12, 116, 144, 24 } } },
+        { nil, nil, { { "hud_card_bg", 144, 204, 348, 244 }, { "hud_status_bg", 144, 460, 348, 268 },
+          { "hud_skill_bg", 1664, 224, 208, 184 } } },
+        { 1664, 224, { { "skill_caption", 16, 16, 176, 32, 24 }, { "skill_slot_bg", 68, 56, 72, 72 },
+          { "skill_icon", 72, 60, 64, 64 }, { "skill_name", 16, 136, 176, 32 } } },
       }, true },
       { 1920, 886, true, {
-        { nil, nil, { { "hud_card_bg", 144, 168, 216, 168 }, { "hud_status_bg", 144, 344, 216, 180 },
-          { "hud_skill_bg", 1696, 176, 136, 124 } } },
-        { 144, 168, { { "stat_score_caption", 8, 8, 60, 24, 13 }, { "stat_score_value", 76, 8, 132, 24, 16 },
-          { "stat_magnet_caption", 8, 136, 60, 24 }, { "stat_magnet_value", 76, 136, 132, 24 } } },
-        { 1696, 176, { { "skill_caption", 8, 8, 120, 20, 13 }, { "skill_slot_bg", 42, 36, 52, 52 },
-          { "skill_icon", 46, 40, 44, 44 }, { "skill_name", 8, 96, 120, 20 } } },
-        { 144, 344, { { "status_speed_boots_icon", 8, 10, 20, 20 }, { "status_speed_boots_name", 36, 8, 72, 24, 13 },
-          { "status_speed_boots_time", 116, 8, 92, 24 }, { "status_protection_time", 116, 148, 92, 24 } } },
+        { nil, nil, { { "hud_card_bg", 144, 168, 284, 196 }, { "hud_status_bg", 144, 372, 284, 212 },
+          { "hud_skill_bg", 1660, 180, 172, 152 } } },
+        { 144, 168, { { "stat_score_caption", 12, 12, 84, 28, 20 }, { "stat_score_value", 104, 12, 168, 28, 23 },
+          { "stat_magnet_caption", 12, 156, 84, 28 }, { "stat_magnet_value", 104, 156, 168, 28 } } },
+        { 1660, 180, { { "skill_caption", 12, 12, 148, 28, 20 }, { "skill_slot_bg", 58, 48, 56, 56 },
+          { "skill_icon", 62, 52, 48, 48 }, { "skill_name", 12, 112, 148, 28 } } },
+        { 144, 372, { { "status_speed_boots_icon", 12, 12, 28, 28 }, { "status_speed_boots_name", 48, 12, 100, 28, 20 },
+          { "status_speed_boots_time", 156, 12, 116, 28 }, { "status_protection_time", 156, 172, 116, 28 } } },
       } },
       { 1280, 720, false, {
-        { nil, nil, { { "hud_card_bg", 100, 136 }, { "stat_score_value", nil, nil, nil, nil, 13 } } },
-        { 100, 136, { { "stat_score_caption", 8, 8, 48, 20, 12 } } },
+        { nil, nil, { { "hud_card_bg", 100, 136 }, { "stat_score_value", nil, nil, nil, nil, 19 } } },
+        { 100, 136, { { "stat_score_caption", 12, 12, 68, 24, 16 } } },
       } },
       { 720, 1280, false, {
-        { nil, nil, { { "hud_card_bg", 20, 236 }, { "stat_score_caption", nil, nil, nil, nil, 12 },
-          { "stat_score_value", nil, nil, nil, nil, 12 } } },
+        { nil, nil, { { "hud_card_bg", 20, 236 }, { "stat_score_caption", nil, nil, nil, nil, 16 },
+          { "stat_score_value", nil, nil, nil, nil, 16 } } },
       } },
     }) do
       assert.is_true(p:Relayout(vc[1], vc[2]))
@@ -391,16 +391,16 @@ describe("client.arena_panels HUD 面板", function()
 
       if vc[5] then
         for i, id in ipairs(STAT_IDS) do
-          local y = 12 + (i - 1) * 36
+          local y = 16 + (i - 1) * 44
           assert_geom(f, 144, 204, {
-            { "stat_" .. id .. "_caption", 12, y, 72, 28, 16 }, { "stat_" .. id .. "_value", 92, y, 160, 28, 20 },
+            { "stat_" .. id .. "_caption", 16, y, 104, 36, 24 }, { "stat_" .. id .. "_value", 128, y, 204, 36, 28 },
           })
         end
         for i, id in ipairs(STATUS_IDS) do
-          local y = 12 + (i - 1) * 32
-          assert_geom(f, 144, 412, {
-            { "status_" .. id .. "_icon", 12, y + 2, 24, 24 },
-            { "status_" .. id .. "_name", 44, y, 88, 28, 16 }, { "status_" .. id .. "_time", 140, y, 112, 28, 16 },
+          local y = 16 + (i - 1) * 40
+          assert_geom(f, 144, 460, {
+            { "status_" .. id .. "_icon", 16, y + 2, 32, 32 },
+            { "status_" .. id .. "_name", 56, y, 120, 36, 24 }, { "status_" .. id .. "_time", 184, y, 148, 36, 24 },
           })
         end
       end
@@ -411,7 +411,7 @@ describe("client.arena_panels HUD 面板", function()
     tree:flush()
     for _, bad in ipairs({ { 0, 0 }, { -100, 720 } }) do assert.is_false(p:Relayout(bad[1], bad[2])) end
     assert_geom(f, nil, nil, { { "hud_card_bg", 144, 168 } })
-    assert_geom(f, 144, 168, { { "stat_score_caption", 8, 8, 60, 24 } })
+    assert_geom(f, 144, 168, { { "stat_score_caption", 12, 12, 84, 28 } })
     assert.is_true(f.create_count == init_cnt and f.order[1] == first_nd)
     tree:dispose()
   end)
@@ -441,22 +441,22 @@ describe("client.arena_panels HUD 面板", function()
 
     for _, st in ipairs({
       { false, { golden_bell_ticks = 150, protection_ticks = 90 }, nil, nil, ALL_STATUS },
-      { true, nil, 84,
+      { true, nil, 108,
         { "hud_status_bg", "golden_bell_icon", "golden_bell_name", "golden_bell_time",
           "protection_name", "protection_time" },
         { "protection_icon", "speed_boots_name", "giantize_name", "vacuum_name", "mud_swamp_name" },
-        { { "golden_bell_name", nil, 12 }, { "protection_name", nil, 44 } },
+        { { "golden_bell_name", nil, 16 }, { "protection_name", nil, 56 } },
         { { "golden_bell_time", "5.0s" }, { "protection_time", "3.0s" } } },
       { nil, {}, nil, nil, ALL_STATUS },
       { false, { vacuum_ticks = 60 }, nil, nil, { "hud_card_bg", "stat_score_value", "hud_status_bg" } },
-      { true, nil, 52, { "hud_status_bg", "vacuum_icon", "vacuum_name", "vacuum_time" },
+      { true, nil, 68, { "hud_status_bg", "vacuum_icon", "vacuum_name", "vacuum_time" },
         { "golden_bell_icon", "golden_bell_name", "golden_bell_time", "protection_name", "protection_time" },
-        { { "vacuum_name", 44, 12 } } },
+        { { "vacuum_name", 56, 16 } } },
       { false, nil, nil, nil, ALL_STATUS },
-      { true, { vacuum_ticks = 300 }, 52, { "hud_status_bg", "vacuum_name" }, { "speed_boots_name", "giantize_name" },
-        { { "vacuum_name", 44, 12 }, { "vacuum_time", 140, 12 } }, nil, "vacuum_time" },
-      { nil, { golden_bell_ticks = 150, mud_slowed = true }, 84, nil, { "vacuum_name" },
-        { { "golden_bell_name", nil, 12 }, { "golden_bell_time", nil, 12 }, { "mud_swamp_name", nil, 44 } } },
+      { true, { vacuum_ticks = 300 }, 68, { "hud_status_bg", "vacuum_name" }, { "speed_boots_name", "giantize_name" },
+        { { "vacuum_name", 56, 16 }, { "vacuum_time", 184, 16 } }, nil, "vacuum_time" },
+      { nil, { golden_bell_ticks = 150, mud_slowed = true }, 108, nil, { "vacuum_name" },
+        { { "golden_bell_name", nil, 16 }, { "golden_bell_time", nil, 16 }, { "mud_swamp_name", nil, 56 } } },
     }) do
       if st[1] ~= nil then p:set_visible(st[1]) end
       if st[2] ~= nil then push_snake(p, tree, { buffs = st[2] }) end
