@@ -9,6 +9,7 @@ param(
   [double]$StepMs = 18,
   [int]$SubSteps = 4,
   [long]$Hwnd = 0,
+  [int]$TargetPid = 0,
   [double]$VpWidth = 0,
   [double]$VpHeight = 0
 )
@@ -55,6 +56,7 @@ public static class SeSnakePointerNative
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -134,11 +136,13 @@ function Get-VirtualScreen {
   [pscustomobject]@{ left = $vx; top = $vy; width = $vw; height = $vh }
 }
 
-function Find-ClientWindow {
+function Find-ClientWindow([int]$TargetPid = 0) {
   $tops = [SeSnakePointerNative]::TopWindows()
   $visibleTop = 0
   foreach ($h in $tops) { if ([SeSnakePointerNative]::IsWindowVisible($h)) { $visibleTop++ } }
-  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'client' -or $_.ProcessName -eq 'editor' })
+  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    ($_.ProcessName -eq 'client' -or $_.ProcessName -eq 'editor') -and ($TargetPid -le 0 -or [int]$_.Id -eq $TargetPid)
+  })
   $pidSet = @{}
   foreach ($p in $procs) { $pidSet[[int]$p.Id] = $true }
   if ($procs.Count -eq 0) {
@@ -230,32 +234,44 @@ function ConvertTo-NormPoints {
   return $norm
 }
 
-function Select-TargetHwnd {
-  if ($Hwnd -gt 0 -and [SeSnakePointerNative]::IsWindow([IntPtr][long]$Hwnd)) { return [IntPtr][long]$Hwnd }
-  $found = Find-ClientWindow
-  if (-not $found.ok) { return [IntPtr]::Zero }
-  return [IntPtr]$found.hwnd
+function Resolve-TargetWindow {
+  if ($Hwnd -gt 0) {
+    $h = [IntPtr][long]$Hwnd
+    if (-not [SeSnakePointerNative]::IsWindow($h)) {
+      return [pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_INVALID"; diagnostic = "TARGET_WINDOW_INVALID"; reason = "目标窗口句柄已失效" }
+    }
+    if ($TargetPid -gt 0 -and [int][SeSnakePointerNative]::GetPid($h) -ne $TargetPid) {
+      return [pscustomobject]@{ ok = $false; code = "TARGET_PROCESS_MISMATCH"; diagnostic = "TARGET_PROCESS_MISMATCH"; reason = "目标窗口不属于指定编辑器 PID" }
+    }
+    return [pscustomobject]@{ ok = $true; hwnd = $h }
+  }
+  $found = Find-ClientWindow -TargetPid $TargetPid
+  if (-not $found.ok) { return $found }
+  return [pscustomobject]@{ ok = $true; hwnd = [IntPtr]$found.hwnd }
 }
 
 try {
+  if ($Action -eq 'release') {
+    $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
+    Finish-Json ([pscustomobject]@{ ok = $okUp; action = "release" }) $(if ($okUp) { 0 } else { 1 })
+  }
+
   if ($Action -eq 'probe') {
-    $found = Find-ClientWindow
+    $found = Find-ClientWindow -TargetPid $TargetPid
     if (-not $found.ok) { $info = $found | Select-Object *; Finish-Json $info 0 }
     Finish-Json (Build-ViewportInfo $found) 0
   }
 
-  $targetHwnd = Select-TargetHwnd
-  if ($targetHwnd -eq [IntPtr]::Zero) {
-    Finish-Json ([pscustomobject]@{ ok = $false; code = "NO_CLIENT_WINDOW"; reason = "执行指针动作前未找到可用窗口" }) 1
+  $target = Resolve-TargetWindow
+  if (-not $target.ok) {
+    Finish-Json ([pscustomobject]@{ ok = $false; code = $target.code; diagnostic = $target.code; action = $Action; reason = $target.reason }) 1
   }
-  if ($Action -ne 'release') {
-    [SeSnakePointerNative]::SetForegroundWindow($targetHwnd) | Out-Null
-    Start-Sleep -Milliseconds 120
-  }
-
-  if ($Action -eq 'release') {
-    $okUp = [SeSnakePointerNative]::LeftButton([SeSnakePointerNative]::MOUSEEVENTF_LEFTUP)
-    Finish-Json ([pscustomobject]@{ ok = $okUp; action = "release" }) $(if ($okUp) { 0 } else { 1 })
+  $targetHwnd = [IntPtr]$target.hwnd
+  [SeSnakePointerNative]::SetForegroundWindow($targetHwnd) | Out-Null
+  Start-Sleep -Milliseconds 120
+  $foreground = [SeSnakePointerNative]::GetForegroundWindow()
+  if ($foreground.ToInt64() -ne $targetHwnd.ToInt64()) {
+    Finish-Json ([pscustomobject]@{ ok = $false; code = "TARGET_WINDOW_NOT_FOREGROUND"; diagnostic = "TARGET_WINDOW_NOT_FOREGROUND"; action = $Action; reason = "目标窗口未切换到前台，停止注入" }) 1
   }
 
   $norm = @(ConvertTo-NormPoints)

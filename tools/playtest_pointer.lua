@@ -258,7 +258,7 @@ function M.judge_revive_drag(rv, held, dx, dy, basis, o)
     ton(held.heading_rad), dx, dy, basis, o)
 end
 
-function M.evaluate_probe(p, ec, stderr)
+function M.evaluate_probe(p, ec, stderr, target_pid)
   if not tbl(p) then
     local s = is_s(p) and (p .. " " .. str(stderr or "")) or ""
     for c in pairs(SKIP_SET) do
@@ -276,13 +276,56 @@ function M.evaluate_probe(p, ec, stderr)
     or (p.visible == false and "NO_CLIENT_WINDOW")
     or ((not vp or num(vp.width, 0) <= 0 or num(vp.height, 0) <= 0) and "ZERO_VIEWPORT")
   if skip then return dec("skipped", skip, p.reason or skip) end
+  if target_pid then
+    if ton(p.pid) ~= target_pid then
+      return dec("failed", "TARGET_PROCESS_MISMATCH",
+        "probe PID " .. str(p.pid) .. " 与目标 PID " .. str(target_pid) .. " 不一致")
+    end
+    if num(p.hwnd, 0) <= 0 then
+      return dec("failed", "TARGET_WINDOW_INVALID", "probe 未返回有效 HWND")
+    end
+  end
   vp.left, vp.top = num(vp.left, 0), num(vp.top, 0)
   local vs = tbl(p.virtual_screen)
   if not vs or num(vs.width, 0) <= 0 then vs = { left = 0, top = 0, width = 65535, height = 65535 } end
   return { status = "ready", viewport = vp, virtual_screen = vs, hwnd = ton(p.hwnd), probe = p }
 end
 
--- host 回调：{ start_session, stop_play, exec_client, check_logs, check_build_mode, decode_json, poll_until }。
+local function matches_status_map(instance, status)
+  local map_id = tbl(status) and status.map_id
+  return not is_s(map_id) or map_id == ""
+    or (is_s(instance.map_id) and instance.map_id == map_id)
+end
+
+local function matches_target_spec(instance, spec)
+  if not spec or spec == "" then return true end
+  return str(instance.pid) == spec
+    or (instance.http_port ~= nil and str(instance.http_port) == spec)
+    or (is_s(instance.map_name) and instance.map_name == spec)
+end
+
+local function resolve_target_pid(status, spec, body)
+  if not tbl(body) or body.ok ~= true or type(body.instances) ~= "table" then
+    return nil, "TARGET_INSTANCE_LIST_FAILED", "editor-instances list 返回无效实例列表"
+  end
+  local matched = {}
+  for _, item in ipairs(body.instances) do
+    local pid = tbl(item) and ton(item.pid) or nil
+    if pid and pid > 0 and pid == flr(pid)
+      and matches_status_map(item, status) and matches_target_spec(item, spec) then
+      matched[#matched + 1] = pid
+    end
+  end
+  if #matched == 0 then
+    return nil, "TARGET_INSTANCE_UNRESOLVED", "editor-instances list 未匹配到目标编辑器进程"
+  end
+  if #matched > 1 then
+    return nil, "TARGET_INSTANCE_AMBIGUOUS", "editor-instances list 命中多个目标进程，请用 --editor-instance 指定唯一实例"
+  end
+  return matched[1]
+end
+
+-- host 回调：{ start_session, stop_play, exec_client, check_logs, check_build_mode, decode_json, poll_until, list_editor_instances }。
 function M.run(d, opts, host, ctx)
   opts = opts or {}
   local rep, ts, aw = ctx.report, num(opts.timeout, num(ctx.timeout, 120)), opts.allow_warnings == true
@@ -292,9 +335,28 @@ function M.run(d, opts, host, ctx)
 
   local ok_pw, pwsh = pcall(d.locate_pwsh)
   local dr = dec("skipped", "PWSH_UNAVAILABLE", "找不到 pwsh")
+  local target_pid
   if ok_pw and is_s(pwsh) and pwsh ~= "" then
-    local pc, po, pe = d.capture_split({ argv = { pwsh, "-NoProfile", "-File", ps1, "probe" } })
-    dr = M.evaluate_probe(is_s(po) and host.decode_json(po) or po, pc, pe)
+    local listed, list_err = host.list_editor_instances()
+    local raw_spec = opts.editor_instance
+    if raw_spec == nil or raw_spec == "" then raw_spec = d.editor_instance end
+    local spec = raw_spec ~= nil and str(raw_spec) or nil
+    local pid, code, reason
+    if listed == nil then
+      code, reason = "TARGET_INSTANCE_LIST_FAILED", list_err or "editor-instances list 失败"
+    else
+      pid, code, reason = resolve_target_pid(ctx.initial, spec, listed)
+    end
+    if not pid then
+      pr.status, pr.diagnostic, pr.reason = "failed", code, reason
+      rep.failed = max(rep.failed, 1)
+      return 1
+    end
+    target_pid = pid
+    local pc, po, pe = d.capture_split({
+      argv = { pwsh, "-NoProfile", "-File", ps1, "probe", "-TargetPid", str(pid) },
+    })
+    dr = M.evaluate_probe(is_s(po) and host.decode_json(po) or po, pc, pe, pid)
   end
   if dr.status ~= "ready" then
     pr.status, pr.diagnostic, pr.reason = dr.status, dr.diagnostic, dr.reason
@@ -318,6 +380,7 @@ function M.run(d, opts, host, ctx)
   local function call_ext(act, pts, no_rel)
     local a = { pwsh, "-NoProfile", "-File", ps1, act }
     if dr.hwnd and dr.hwnd > 0 then a[#a + 1], a[#a + 2] = "-Hwnd", str(rnd(dr.hwnd)) end
+    if target_pid then a[#a + 1], a[#a + 2] = "-TargetPid", str(target_pid) end
     if pts then
       local px = {}
       for i, p in ipairs(pts) do px[i] = { x = rnd(p.x), y = rnd(p.y) } end
@@ -327,7 +390,8 @@ function M.run(d, opts, host, ctx)
     if no_rel then a[#a + 1] = "-NoRelease" end
     local code, out = d.capture_split({ argv = a })
     local res = is_s(out) and host.decode_json(out) or nil
-    return code == 0 and tbl(res) ~= nil and res.ok == true
+    return code == 0 and tbl(res) ~= nil and res.ok == true,
+      tbl(res) and (res.code or res.reason) or nil
   end
 
   local function rel_mouse()
@@ -368,7 +432,8 @@ function M.run(d, opts, host, ctx)
     if not (bef and bef.heading_rad ~= nil and ok_node(bef.joystick)) then return mark(s1, false, "缺摇杆") end
     local pts = {}
     for i, p in ipairs(pfn(bef)) do pts[i] = to_scr(p.x, p.y, bef) end
-    if not call_ext("drag", pts, true) then return mark(s1, false, "拖拽失败") end
+    local dragged, drag_err = call_ext("drag", pts, true)
+    if not dragged then return mark(s1, false, drag_err or "拖拽失败") end
     held_m = true
     d.sleep(M.TURN_SETTLE_MS)
     local held = poll_st()
@@ -393,10 +458,13 @@ function M.run(d, opts, host, ctx)
     end
     local s0 = poll_st()
     local cb, ent = s0 and s0.color_button, nil
+    local click_err
     if ok_node(cb) then
-      if call_ext("click", { to_scr(cb.cx, cb.cy, s0, cb) }) then ent = poll_st(is_hud) end
+      local clicked
+      clicked, click_err = call_ext("click", { to_scr(cb.cx, cb.cy, s0, cb) })
+      if clicked then ent = poll_st(is_hud) end
     end
-    if not mark("color_click", ent ~= nil) then return 1 end
+    if not mark("color_click", ent ~= nil, ent == nil and click_err or nil) then return 1 end
     pr.immortal_sent = send_gm("'immortal.on', value = 120")
     if not mark("immortal_preset", pr.immortal_sent) then return 1 end
     local ortho = M.orthogonal_drag_paths((poll_st() or ent).joystick)

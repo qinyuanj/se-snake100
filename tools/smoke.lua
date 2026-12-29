@@ -967,7 +967,10 @@ function M.run(d, opts, env)
   if opts.tier == "pointer" then
     local host = { start_session = start_session, stop_play = stop_play, exec_client = exec_client,
       check_logs = check_logs, check_build_mode = check_build_mode,
-      decode_json = decode_json, poll_until = poll_until }
+      decode_json = decode_json, poll_until = poll_until,
+      list_editor_instances = function()
+        return cli_json(d, exe, { "editor-instances", "list", "--json" }, "editor-instances list")
+      end }
     local pctx = { report = rep, evidence_dir = ev_dir, timeout = ts, exe = exe, initial = initial }
     code = pointer.run(d, opts, host, pctx)
   elseif opts.tier == "matrix" then
