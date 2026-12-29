@@ -772,11 +772,18 @@ function M.make(state)
           warns = {}
           for i = 1, wc do warns[i] = { message = "warn-" .. i, rule = "asset_fallback", count = 1 } end
         end
-        return 0, dkjson.encode({
+        local payload = {
           success = true, playSession = arg_value(argv, "--play-session"),
           summary = { errorCount = ec, warningCount = #warns },
           errors = errs, warnings = warns,
-        }), ""
+        }
+        if override then
+          if override.play_session ~= nil then payload.playSession = override.play_session end
+          if override.window_complete ~= nil then payload.windowComplete = override.window_complete end
+          if override.run_window_complete ~= nil then payload.runWindowComplete = override.run_window_complete end
+          if override.freshness ~= nil then payload.freshness = override.freshness end
+        end
+        return 0, dkjson.encode(payload), ""
       end
       if has_arg(argv, "grep") or has_arg(argv, "--cursor") then
         calls.greps[#calls.greps + 1] = argv

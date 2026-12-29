@@ -1,12 +1,13 @@
--- 实机试玩冒烟、核心深检、多画幅矩阵与指针抽检编排（仅依赖 dkjson、tools.seam、tools.playtest_pointer）。
+-- 实机试玩冒烟、核心深检、多画幅矩阵与指针抽检编排（仅依赖 dkjson、tools.seam、tools.playtest_pointer、tools.lua_scan）。
 local dkjson, seam, pointer = require("dkjson"), require("tools.seam"), require("tools.playtest_pointer")
+local LuaScan = require("tools.lua_scan")
 local ton, fmt, max, str, enc = tonumber, string.format, math.max, tostring, dkjson.encode
 
 local M = {
   POLL_INTERVAL_MS = 1000, MOUNT_POLL_INTERVAL_MS = 500, TICK_INTERVAL_MS = 1000,
   LOG_POLL_INTERVAL_MS = 1000, PLAY_COMMAND_TIMEOUT_MIN_S = 30, SCREENSHOT_RETRIES = 3,
   PROD_FORGE_SETTLE_MS = 1200, PROD_TURN_SETTLE_MS = 350,
-  MARKER_PATTERN = "\\[TEST:", END_PATTERN = "\\[TEST:END\\]",
+  LOG_MAX_MATCHES = 10000, MARKER_PATTERN = "\\[TEST:", END_PATTERN = "\\[TEST:END\\]",
 }
 
 local TIERS, MODES = { quick = 1, core = 1, matrix = 1, pointer = 1 }, { dev = 1, prod = 1 }
@@ -333,12 +334,123 @@ local function poll_until(ts, ms, d, fn)
   end
 end
 
+local function extract_json_object(text)
+  local start = text:find("{", 1, true)
+  if not start then return nil end
+  local depth, i, in_string, escaped = 0, start, false, false
+  while i <= #text do
+    local ch = text:sub(i, i)
+    if in_string then
+      if escaped then escaped = false
+      elseif ch == "\\" then escaped = true
+      elseif ch == '"' then in_string = false end
+    elseif ch == '"' then in_string = true
+    elseif ch == "{" then depth = depth + 1
+    elseif ch == "}" then
+      depth = depth - 1
+      if depth == 0 then return text:sub(start, i) end
+    end
+    i = i + 1
+  end
+  return nil
+end
+
 local function decode_json(stdout)
   local body = seam.strip_utf8_bom(str(stdout or ""))
-  local val, _, err = dkjson.decode(body:match("%b{}") or body, 1, nil)
+  local val, _, err = dkjson.decode(extract_json_object(body) or body, 1, nil)
   if not tbl(val) then return nil, err and ("JSON 失败: " .. str(err)) or "JSON 非对象" end
   if tbl(val.data) and val.ok ~= nil and val.in_game_runtime == nil and val.success == nil then return val.data end
   return val
+end
+
+local function decode_lua_repr(src)
+  local pos, len = 1, #src
+  local function remaining() return src:sub(pos) end
+  local function skip_ws() pos = pos + #(remaining():match("^[ \t\r\n]*")) end
+  local function parse_string(quote)
+    local start, i = pos + 1, pos + 1
+    while i <= len do
+      local ch = src:sub(i, i)
+      if ch == "\\" then
+        i = i + 2
+      elseif ch == quote then
+        local value, derr = LuaScan.decode_short_string(src:sub(start, i - 1))
+        if value == nil then error(derr or "非法字符串转义") end
+        pos = i + 1
+        return value
+      else
+        i = i + 1
+      end
+    end
+    error("字符串未闭合")
+  end
+  local parse_value
+  local function parse_table()
+    pos = pos + 1
+    local out, n = {}, 0
+    skip_ws()
+    if src:sub(pos, pos) == "}" then pos = pos + 1; return out end
+    while true do
+      skip_ws()
+      if src:sub(pos, pos) == "[" then
+        pos = pos + 1
+        local key = parse_value()
+        skip_ws()
+        if src:sub(pos, pos) ~= "]" then error("缺 ]") end
+        pos = pos + 1
+        skip_ws()
+        if src:sub(pos, pos) ~= "=" then error("缺 =") end
+        pos = pos + 1
+        if key == nil then error("表键不能为 nil") end
+        out[key] = parse_value()
+      else
+        n = n + 1
+        out[n] = parse_value()
+      end
+      skip_ws()
+      local ch = src:sub(pos, pos)
+      if ch == "," or ch == ";" then
+        pos = pos + 1
+        skip_ws()
+        if src:sub(pos, pos) == "}" then pos = pos + 1; return out end
+      elseif ch == "}" then
+        pos = pos + 1
+        return out
+      else
+        error("缺 , 或 }")
+      end
+    end
+  end
+  parse_value = function()
+    skip_ws()
+    local ch = src:sub(pos, pos)
+    if ch == "{" then return parse_table() end
+    if ch == '"' or ch == "'" then return parse_string(ch) end
+    local rest = remaining()
+    local num = rest:match("^[-+]?%d+%.?%d*[eE][-+]?%d+") or rest:match("^[-+]?%d+%.?%d*")
+    if num then pos = pos + #num; return tonumber(num) end
+    local word = rest:match("^[%a_][%w_]*")
+    if word == "true" then pos = pos + 4; return true end
+    if word == "false" then pos = pos + 5; return false end
+    if word == "nil" then pos = pos + 3; return nil end
+    error("非法值")
+  end
+  local ok, val = pcall(function()
+    local v = parse_value()
+    skip_ws()
+    if pos <= len then error("存在多余内容") end
+    return v
+  end)
+  if not ok then return nil, tostring(val) end
+  return val
+end
+
+local function normalize_result(result, serialization)
+  if serialization == "legacy_lua_repr" and tbl(result)
+    and result.type == "unserializable" and is_s(result.representation) then
+    return decode_lua_repr(result.representation)
+  end
+  return result
 end
 
 local function call_cli(d, exe, tail)
@@ -371,7 +483,9 @@ local function exec_plat(d, exe, plat, code, file)
   if not res or res.error ~= nil or (res.execution_mode ~= nil and res.execution_mode ~= "sync_eval") then
     return nil, err or (plat .. " exec 失败")
   end
-  return res.result
+  local value, derr = normalize_result(res.result, res.result_serialization)
+  if derr then return nil, plat .. " 结果解析失败：" .. str(derr) end
+  return value
 end
 local function exec_client(d, exe, code) return exec_plat(d, exe, "client", code) end
 local function poll_client(d, exe, ts, ms, code)
@@ -444,6 +558,16 @@ local function read_trace(d, exe, sid)
   local sarg = non_empty(sid) and sid or nil
   local tr, err = cli_json(d, exe, { "--json", "log", "trace", sarg and "--play-session" or nil, sarg }, "log trace ")
   if not tr then return nil, err end
+  if non_empty(sid) and tr.playSession ~= nil and str(tr.playSession) ~= sid then
+    return nil, "log trace 会话不匹配：" .. str(tr.playSession)
+  end
+  local fresh = tbl(tr.freshness)
+  local fresh_status = fresh ~= nil and str(fresh.status or "") or ""
+  local active_or_done = fresh_status == "FRESH_COMPLETE" or fresh_status == "FRESH_INCOMPLETE"
+  if tr.runWindowComplete == false or tr.windowComplete == false
+    or (fresh_status ~= "" and not active_or_done) or (fresh ~= nil and fresh.hasRunBegin == false) then
+    return nil, "log trace 窗口未完成：" .. (fresh_status ~= "" and fresh_status or "incomplete")
+  end
   local sum, errs, warns = tbl(tr.summary) or {}, tbl(tr.errors), tbl(tr.warnings)
   local ec = is_n(sum.errorCount) and sum.errorCount or (errs and #errs or nil)
   local wc = is_n(sum.warningCount) and sum.warningCount or (warns and #warns or nil)
@@ -519,7 +643,8 @@ local function check_prod_boundary(d, exe, ts, rep)
   if not (v and v.delta and v.delta < 5000 and v.gmc == 0 and v.conv and v.rest) then
     return fail("转向收敛或恢复朝向失败", true)
   end
-  rep.prod_boundary = { ok = true, score_delta = tn.delta }
+  rep.prod_boundary = { ok = true, score_delta = tn.delta, client_gm_nodes = pre.gm_n,
+    send_gm_ok = pre.send, dev_channel_registered = si.found == true }
   return true
 end
 
@@ -570,17 +695,25 @@ local function run_playtest(d, exe, p)
   local max_try = max(1, math.ceil(ts * 1000 / M.LOG_POLL_INTERVAL_MS))
   for att = 1, max_try do
     local argv = cur == nil
-      and { "--json", "log", "grep", M.MARKER_PATTERN, "--play-session", sid, "--context", "0" }
+      and { "--json", "log", "grep", M.MARKER_PATTERN, "--play-session", sid, "--context", "0",
+        "--max-matches", str(M.LOG_MAX_MATCHES) }
       or { "--json", "log", "--cursor", str(cur.fileIdentity) .. "@" .. str(cur.offset),
-        "--pattern", M.MARKER_PATTERN, "--context", "0" }
+        "--pattern", M.MARKER_PATTERN, "--context", "0", "--max-matches", str(M.LOG_MAX_MATCHES) }
     local body, jerr = cli_json(d, exe, argv, "log 游标")
     cur = body and tbl(body.cursor) or nil
     if not body or not cur or not non_empty(cur.fileIdentity) or ton(cur.offset) == nil then
       return fail(jerr or "缺游标", 1)
     end
     for _, ent in ipairs(tbl(body.matches) or {}) do
-      local line = tbl(ent) and ent.text or ent
-      local tag, rest = (is_s(line) and line or ""):match("%[TEST:([A-Z_]+)%]%s*(.*)")
+    local line = tbl(ent) and ent.text or ent
+    local text = is_s(line) and line or ""
+    local tag, rest = text:match("%[TEST:([A-Z_]+)%]%s*(.*)")
+    local tag_pos = text:find("[TEST:", 1, true)
+    local wrapped = tag_pos ~= nil and tag_pos > 1 and text:sub(tag_pos - 1, tag_pos - 1) == '"'
+    if rest ~= nil then
+      if wrapped then rest = rest:gsub('"%s*$', "") end
+      rest = rest:gsub("%s+$", "")
+    end
       if tag == "BEGIN" and not begun and rest:match("^([^%s]+)") == suite then begun = true
       elseif begun and tag == "SCENE" then rep.scenes[#rep.scenes + 1] = rest:gsub("^=+%s*", ""):gsub("%s*=+$", "")
       elseif begun and tag == "GEOM" then rep.geom[#rep.geom + 1] = line
@@ -677,7 +810,8 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
     if not stopped or not idle then return "stop/空闲失败" end
     local sr, set_err = exec_plat(d, exe, "editor", build_viewport_code(vp))
     local vwh, rt = tbl(sr) and wh(sr.width, sr.height), tbl(sr) and str(sr.ratio or "") or ""
-    if set_err or not pos_wh(vwh) or (vp.ratio == "Ratio4X3" and not rt:find("Ratio4X3", 1, true))
+    local ratio_ok = vp.ratio ~= "Ratio4X3" or rt == "Ratio4X3" or rt == "4:3"
+    if set_err or not pos_wh(vwh) or not ratio_ok
       or (vp.ratio == "Free" and not near_wh(vwh, vp, 1)) then return "画幅切换失败：" .. vp.label end
     local sid, _, st_err = start_session(d, exe, { no_restart = false }, idle, ts)
     r.play_session = sid
