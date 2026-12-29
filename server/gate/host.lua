@@ -799,12 +799,14 @@ local function init_session(s, builder)
   ---@type SnakePurchaseArena
   s.arena = {
     validate_purchase = function(_, id, p) return sim() and sim():validate_purchase(id, p) or nil end,
-    apply_purchase = function(_, id, p, r) return sim() and sim():apply_purchase(id, p, r) or nil end,
+    apply_purchase = function(_, id, p, r, wait_eid, wait_tick)
+      return sim() and sim():apply_purchase(id, p, r, wait_eid, wait_tick) or nil
+    end,
     validate_revive = function(_, id) return sim() and sim():validate_revive(id) or nil end,
     apply_paid_revive = function(_, id, m, r) return sim() and sim():apply_paid_revive(id, m, r) or nil end,
-    sync_account_context = function(_, id, ctx)
+    sync_account_context = function(_, id, ctx, wait_eid, wait_tick)
       if not s.simulation then return false, "not_mounted" end
-      return s.simulation:set_account_context(id, ctx)
+      return s.simulation:set_account_context(id, ctx, wait_eid, wait_tick)
     end,
   }
   s.transaction_ports = {

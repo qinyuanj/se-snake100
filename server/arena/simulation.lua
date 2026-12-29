@@ -90,10 +90,22 @@ function Simulation:leave(account_id)
 end
 
 -- 注入账号级只读上下文：余额、累计复活次数与永久等级；已入房会话的快照立即反映注入值。
-function Simulation:set_account_context(account_id, context)
+-- 传入原等待身份时，仅当前复活等待仍为同一身份才重算等待；未改变减时卡等级时也不重算已开始的等待。
+function Simulation:set_account_context(account_id, context, waiting_entity_id, waiting_death_tick)
+  local current = self._state.account_contexts[account_id]
+  local old_card = current ~= nil and current.permanent_levels ~= nil
+    and current.permanent_levels.REVIVE_TIME_CARD or 0
   local ok, err = Accounts.set_context(self._state, account_id, context)
   if ok and context ~= nil and context.permanent_levels ~= nil then
-    Revive.refresh_waiting(self._state, account_id)
+    local updated = self._state.account_contexts[account_id]
+    local new_card = updated ~= nil and updated.permanent_levels ~= nil
+      and updated.permanent_levels.REVIVE_TIME_CARD or 0
+    if new_card ~= old_card then
+      local session = self._state.sessions[account_id]
+      if waiting_entity_id == nil or Revive.is_same_waiting(session, waiting_entity_id, waiting_death_tick) then
+        Revive.refresh_waiting(self._state, account_id, waiting_entity_id, waiting_death_tick)
+      end
+    end
   end
   return ok, err
 end
@@ -103,9 +115,11 @@ function Simulation:validate_purchase(account_id, product)
   return Commands.quote_purchase(self._state, account_id, product)
 end
 
--- 服务端确认后应用：平台支付与持久化顺序由宿主层编排。
-function Simulation:apply_purchase(account_id, product, request_id)
-  local result = Commands.apply_purchase(self._state, account_id, product)
+-- 服务端确认后应用：平台支付与持久化顺序由宿主层编排；传入原等待身份时仅同一次等待即时减时。
+function Simulation:apply_purchase(account_id, product, request_id, waiting_entity_id, waiting_death_tick)
+  local result = Commands.apply_purchase(
+    self._state, account_id, product, waiting_entity_id, waiting_death_tick
+  )
   if request_id ~= nil then
     result.request_id = request_id
     Commands.push_purchase_result(self._events, self._state.tick, account_id, request_id, result)

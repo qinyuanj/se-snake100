@@ -248,7 +248,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     base.revive_countdown_value.set_text = base.revive_countdown_value.set_text + 1
     assert.are.same(base, f:write_counts())
 
-    -- 新一轮复活（session_revive_count 变化）伴随待决态清空时，因按钮状态变化仍须置待决并恢复可购。
+    -- 新一轮复活（session_revive_count 变化）保留待确认，按钮仍待确认直到对应终态回执才恢复可购。
     begin_ok(p, true, UP.SPEED, "req-ep-reset")
     assert.is_true(tree:has_pending())
     tree:flush()
@@ -256,10 +256,15 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     cur.latest_tick = 106
     cur.local_player.session_revive_count = 3
     p:Update(cur)
+    assert.is_false(tree:has_pending())
+    assert.is_true(p:view().shop_by_id[UP.SPEED].pending)
+    assert_btn(speed_btn, false, C.BTN_BLUE, "跨轮次仍待确认", "待确认")
+    apply_r(p, true, UP.SPEED, "req-ep-reset", true, { level = 3, max_level = 30 })
     assert.is_true(tree:has_pending())
     tree:flush()
     assert.is_nil(tree.fault)
-    assert_btn(speed_btn, true, C.BTN_BLUE, "新轮次恢复可购", "购买")
+    assert_btn(speed_btn, true, C.BTN_BLUE, "终态回执后恢复可购", "购买")
+    assert.are.equal("购买成功", g("feedback_text").Text)
     assert.are.equal(created, f.create_count)
     p:dispose()
     tree:dispose()
@@ -631,10 +636,53 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert_btn(size_b, true, C.BTN_BLUE, "尺寸先恢复", "购买")
     assert_btn(speed_b, false, C.BTN_BLUE, "速度仍锁", "待确认")
     assert_btn(cb, false, C.BTN_GOLD, "复活仍锁")
+    assert.are.equal(HINT, g("feedback_text").Text)
     apply_r(p, true, UP.SPEED, "speed-2", true, { level = 2, max_level = 30 })
+    assert.are.equal(HINT, g("feedback_text").Text)
     apply_r(p, false, MODES.PARADISE_COIN, "coin-2", false, { reason = REASONS.INSUFFICIENT_FUNDS })
     for _, b in ipairs({ { kb, true }, { cb, true } }) do assert_btn(b[1], b[2], C.BTN_GOLD, "复活组恢复") end
     assert.are.equal("复活失败: 余额不足", g("feedback_text").Text)
+  end)
+
+  it("同一会话跨等待轮次保留商城与复活待确认并持续提示，会话结束或切换账号才清理", function()
+    local HINT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
+    local rev = { 180, { MODES.PARADISE_COIN, MODES.KEEP_REVIVE } }
+    local _, p, g = open_panel(make_snap({ tick = 100, gold = 200, coins = 100, rev = rev }))
+    local kb, size_b = g("mode_keep_revive_button"), g("shop_SIZE_button")
+    begin_ok(p, false, MODES.KEEP_REVIVE, "keep-cross")
+    begin_ok(p, true, UP.SIZE, "size-cross")
+    assert.is_true(g("feedback_text").Text == HINT)
+    local snap_b = make_snap({ tick = 200, gold = 200, coins = 100, rev = rev, session_revive = 1 })
+    p:Update(snap_b)
+    local pv = p:view()
+    assert.is_true(pv.visible and pv.modes_by_id[MODES.KEEP_REVIVE].pending and pv.shop_by_id[UP.SIZE].pending
+      and not kb.TouchEnabled and not size_b.TouchEnabled and g("feedback_text").Text == HINT)
+    assert.is_true(pv.shop_by_id[UP.SPEED].enabled)
+    -- 上一轮复活回执到达后商城仍待确认，底部继续提示等待；随后商城回执到达才显示其终态反馈。
+    apply_r(p, false, MODES.KEEP_REVIVE, "keep-cross", true)
+    pv = p:view()
+    assert.is_true(pv.visible and not pv.modes_by_id[MODES.KEEP_REVIVE].pending and kb.TouchEnabled
+      and pv.shop_by_id[UP.SIZE].pending and not size_b.TouchEnabled and g("feedback_text").Text == HINT)
+    apply_r(p, true, UP.SIZE, "size-cross", true, { level = 1, max_level = 30 })
+    pv = p:view()
+    assert.is_true(not pv.shop_by_id[UP.SIZE].pending and size_b.TouchEnabled
+      and pv.shop_by_id[UP.SIZE].level == 1 and g("feedback_text").Text == "购买成功")
+
+    -- 会话结束清空待确认与终态反馈。
+    begin_ok(p, true, UP.SPEED, "speed-session-end")
+    p:Update({ latest_tick = 201 })
+    assert.is_true(not p:view().visible and not p:view().shop_by_id[UP.SPEED].pending
+      and g("feedback_text").Text == "")
+    p:Update(make_snap({ tick = 202, gold = 200, coins = 100, rev = rev, session_revive = 2 }))
+    assert.is_true(p:view().shop_by_id[UP.SPEED].enabled and g("feedback_text").Text == "")
+
+    -- 切换账号清空旧账号待确认。
+    begin_ok(p, true, UP.SIZE, "size-old-account")
+    local other = make_snap({ tick = 203, gold = 200, coins = 100, rev = rev, session_revive = 2 })
+    other.local_player.account_id = "acc-2"
+    p:Update(other)
+    assert.is_true(not p:view().shop_by_id[UP.SIZE].pending and p:view().shop_by_id[UP.SIZE].enabled
+      and g("feedback_text").Text == "")
   end)
 
   it("多画幅几何、反馈安全留白、引擎换算、字号资产与非法 Relayout 回退均正确", function()
@@ -642,6 +690,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     local measured, frame = {}, UiKit.Layout.new_frame()
     for _, sp in ipairs({
       { 1920, 1080, 1, 40, 32, 28, 32, 24 }, { 720, 1280, 0.55, 22, 18, 16, 18, 16 },
+      { 960, 540, 0.55, 22, 18, 16, 18, 16 },
       { 2402, 1080, 1, 40, 32, 28, 32, 24 }, { 1920, 1440 },
     }) do
       local sw, sh = sp[1], sp[2]
@@ -743,7 +792,12 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       end
       local first, last = frame.mode_rows[1].card, frame.mode_rows[#frame.mode_rows].card
       assert.are.equal(margin, first.x, tag)
-      assert.are.equal(sw - margin, last.x + last.w, tag)
+      assert.is_true(last.x + last.w <= sw - margin and sw - margin - (last.x + last.w) < UiKit.Tokens.GRID, tag)
+      for _, row in ipairs(frame.mode_rows) do
+        assert.are.equal(0, row.card.x % UiKit.Tokens.GRID, tag)
+        assert.are.equal(0, row.card.w % UiKit.Tokens.GRID, tag)
+      end
+      assert.are.equal(0, (last.x - (first.x + first.w)) % UiKit.Tokens.GRID, tag)
     end
   end)
 

@@ -45,24 +45,38 @@ local function make_harness(opts)
 
   local levels = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
   for key, value in pairs(assert(pers:get_account_context("acc-1")).permanent_levels) do levels[key] = value end
-  local arena_state = { waiting = true, entity_id = 1, remaining_ticks = 8 }
-  local card_reduction_s = Config.PERMANENT_UPGRADES.REVIVE_TIME_CARD.WAIT_REDUCTION_S_PER_LEVEL
+  local tick_rate = Config.TICK_RATE
+  local card_reduction_ticks = assert(math.tointeger(
+    Config.PERMANENT_UPGRADES.REVIVE_TIME_CARD.WAIT_REDUCTION_S_PER_LEVEL * tick_rate
+  ))
+  local wait_ticks = 8 * tick_rate
+  local reduced_wait_ticks = wait_ticks - card_reduction_ticks
+  local arena_state = {
+    waiting = true, entity_id = 1, death_tick = 1, remaining_ticks = wait_ticks,
+  }
   local receipts, paid_revives = {}, 0
+  local function waiting_matches(entity_id, death_tick)
+    return arena_state.waiting and arena_state.entity_id == entity_id and arena_state.death_tick == death_tick
+  end
   local arena = {
     validate_purchase = function(_, _, prod)
       local spec = Config.PERMANENT_UPGRADES[prod]
       if spec == nil then return nil end
       local level = levels[prod] or 0
       local ok = arena_state.waiting and level < spec.MAX_LEVELS
+      local reason = nil
+      if not ok then
+        reason = level >= spec.MAX_LEVELS and RR.MAX_LEVEL or RR.INVALID_STATE
+      end
       return {
-        product = prod, entity_id = arena_state.entity_id, ok = ok,
-        reason = ok and nil or (level >= spec.MAX_LEVELS and RR.MAX_LEVEL or RR.INVALID_STATE),
+        product = prod, entity_id = arena_state.entity_id, ok = ok, reason = reason,
         level = level, max_level = spec.MAX_LEVELS, at_max_level = level >= spec.MAX_LEVELS,
         cost = spec.PRICE_GOLD_BEANS, currency = GOLD_BEANS,
         revive_remaining_ticks = arena_state.waiting and arena_state.remaining_ticks or nil,
+        revive_death_tick = arena_state.waiting and arena_state.death_tick or nil,
       }
     end,
-    apply_purchase = function(_, _, prod)
+    apply_purchase = function(_, _, prod, _rid, waiting_entity_id, waiting_death_tick)
       local spec = Config.PERMANENT_UPGRADES[prod]
       local level = levels[prod] or 0
       if spec == nil or not arena_state.waiting or level >= spec.MAX_LEVELS then
@@ -71,8 +85,10 @@ local function make_harness(opts)
       level = level + 1
       levels[prod] = level
       local result = { product = prod, ok = true, level = level, at_max_level = level >= spec.MAX_LEVELS }
-      if prod == UP.REVIVE_TIME_CARD then
-        arena_state.remaining_ticks = math.max(1, arena_state.remaining_ticks - card_reduction_s)
+      if prod == UP.REVIVE_TIME_CARD
+        and (waiting_entity_id == nil or waiting_matches(waiting_entity_id, waiting_death_tick))
+      then
+        arena_state.remaining_ticks = math.max(1, arena_state.remaining_ticks - card_reduction_ticks)
         result.revive_remaining_ticks = arena_state.remaining_ticks
       end
       return result
@@ -82,8 +98,15 @@ local function make_harness(opts)
       paid_revives = paid_revives + 1
       return { ok = true, account_id = "acc-1", entity_id = arena_state.entity_id, mode = mode, request_id = rid }
     end,
-    sync_account_context = function(_, _, ctx)
+    sync_account_context = function(_, _, ctx, waiting_entity_id, waiting_death_tick)
+      local previous_card = levels.REVIVE_TIME_CARD or 0
       for k, v in pairs(ctx.permanent_levels or {}) do levels[k] = v end
+      local card_delta = (levels.REVIVE_TIME_CARD or 0) - previous_card
+      if card_delta > 0 and arena_state.waiting
+        and (waiting_entity_id == nil or waiting_matches(waiting_entity_id, waiting_death_tick))
+      then
+        arena_state.remaining_ticks = math.max(1, arena_state.remaining_ticks - card_reduction_ticks * card_delta)
+      end
       return true
     end,
   }
@@ -134,8 +157,9 @@ local function make_harness(opts)
   purchase:mount(root_b)
   purchase:bind_player("acc-1", player_b)
   return {
-    purchase = purchase, pers = pers, store = store, receipts = receipts, levels = levels,
+    purchase = purchase, pers = pers, store = store, receipts = receipts, levels = levels, arena = arena,
     arena_state = arena_state, get_paid_revives = function() return paid_revives end,
+    wait_ticks = wait_ticks, reduced_wait_ticks = reduced_wait_ticks,
     player = { UserId = "acc-1" }, root_b = root_b, player_b = player_b,
   }
 end
@@ -364,6 +388,33 @@ describe("server.gate Purchase 纯用例状态机 L3 单测", function()
     h.purchase:dispose()
   end)
 
+  it("两种付费复活超时回执共用互斥槽但各自保留退避重试，先超时回执不被后一个超时删除", function()
+    local blocked, sent_count, sent = true, 0, {}
+    local h = make_harness({
+      on_send_receipt = function(receipt)
+        if blocked then return false, "offline" end
+        sent_count = sent_count + 1
+        sent[sent_count] = receipt
+        return true
+      end,
+    })
+    assert.is_true(h.purchase:request_purchase(
+      h.player, "acc-1", { request_id = "r-keep-timeout", mode = MD.KEEP_REVIVE }
+    ))
+    h.purchase:advance(15.01)
+    assert.is_true(h.purchase:request_purchase(
+      h.player, "acc-1", { request_id = "r-coin-timeout", mode = MD.PARADISE_COIN }
+    ))
+    h.purchase:advance(15.01)
+    blocked = false
+    h.purchase:advance(10)
+    local ids = {}
+    for i = 1, #sent do ids[i] = sent[i].request_id end
+    table.sort(ids)
+    assert.are.same({ "r-coin-timeout", "r-keep-timeout" }, ids)
+    h.purchase:dispose()
+  end)
+
   it("减时卡离开当次复活等待后仍永久加级并持久化，超时释放后的迟到幂等补入账不转人工复核", function()
     local raw_card = GoodsCatalog.get_raw_id(UP.REVIVE_TIME_CARD)
     for _, expired in ipairs({ false, true }) do
@@ -402,9 +453,10 @@ describe("server.gate Purchase 纯用例状态机 L3 单测", function()
     end
   end)
 
-  it("减时卡仍在当次复活等待态到账立即升一级并实时重算扣减当前剩余等待秒数", function()
+  it("减时卡仍在当次复活等待态到账立即升一级并实时重算扣减当前剩余等待拍数", function()
     local h = make_harness()
-    assert.are.equal(8, h.arena_state.remaining_ticks)
+    assert.is_nil(h.arena.validate_purchase(nil, "acc-1", UP.SIZE).reason)
+    assert.are.equal(240, h.arena_state.remaining_ticks)
     assert.is_true(h.purchase:request_purchase(
       h.player, "acc-1", { request_id = "r-card-waiting", product = UP.REVIVE_TIME_CARD }
     ))
@@ -412,11 +464,39 @@ describe("server.gate Purchase 纯用例状态机 L3 单测", function()
       "acc-1", GoodsCatalog.get_raw_id(UP.REVIVE_TIME_CARD), 1, h.player
     ))
     local receipt = h.receipts[#h.receipts]
-    assert.are.same({ request_id = "r-card-waiting", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99, revive_remaining_ticks = 3 }, {
+    assert.are.same({
+      request_id = "r-card-waiting", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+      revive_remaining_ticks = 90,
+    }, {
       request_id = receipt.request_id, product = receipt.product, ok = receipt.ok, level = receipt.level,
       max_level = receipt.max_level, revive_remaining_ticks = receipt.revive_remaining_ticks,
     })
-    assert.are.equal(3, h.arena_state.remaining_ticks)
+    assert.are.equal(90, h.arena_state.remaining_ticks)
+    assert.are.equal(1, h.store.data["acc-1"].permanent_levels.REVIVE_TIME_CARD)
+    assert.are.equal(1, h.levels.REVIVE_TIME_CARD)
+    assert.are.equal(0, #h.purchase:get_errors())
+    h.purchase:dispose()
+  end)
+
+  it("减时卡上一轮请求在已开始的下一轮等待到账不改变该轮剩余等待，仍持久化并提升等级", function()
+    local h = make_harness()
+    local raw_card = GoodsCatalog.get_raw_id(UP.REVIVE_TIME_CARD)
+    assert.is_true(h.purchase:request_purchase(
+      h.player, "acc-1", { request_id = "r-card-round-a", product = UP.REVIVE_TIME_CARD }
+    ))
+    -- 上一轮请求尚未到账时已自动复活并进入下一轮等待：新实体与新阵亡拍，等待仍有 300 拍。
+    h.arena_state.entity_id, h.arena_state.death_tick = 2, 2
+    h.arena_state.remaining_ticks = 300
+    assert.is_true(h.purchase:on_purchase_completed("acc-1", raw_card, 1, h.player))
+    local receipt = h.receipts[#h.receipts]
+    assert.are.same({
+      request_id = "r-card-round-a", product = UP.REVIVE_TIME_CARD, ok = true, level = 1, max_level = 99,
+    }, {
+      request_id = receipt.request_id, product = receipt.product, ok = receipt.ok, level = receipt.level,
+      max_level = receipt.max_level,
+    })
+    assert.is_nil(receipt.revive_remaining_ticks)
+    assert.are.equal(300, h.arena_state.remaining_ticks)
     assert.are.equal(1, h.store.data["acc-1"].permanent_levels.REVIVE_TIME_CARD)
     assert.are.equal(1, h.levels.REVIVE_TIME_CARD)
     assert.are.equal(0, #h.purchase:get_errors())

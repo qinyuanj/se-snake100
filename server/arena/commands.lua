@@ -280,7 +280,10 @@ function Commands.quote_purchase(state, account_id, product)
   local waiting = (Revive.is_waiting(session) and state:find_snake_by_account(account_id) == nil)
     and session.revive_waiting or nil
   result.entity_id, result.level, result.at_max_level = session ~= nil and session.entity_id or nil, level, level >= max_level
-  if waiting ~= nil then result.revive_remaining_ticks = Revive.remaining_ticks(state, session) end
+  if waiting ~= nil then
+    result.revive_remaining_ticks = Revive.remaining_ticks(state, session)
+    result.revive_death_tick = waiting.death_tick
+  end
   if waiting == nil then
     result.reason = REJECTION_REASONS.INVALID_STATE
     return result
@@ -293,14 +296,16 @@ function Commands.quote_purchase(state, account_id, product)
   return result
 end
 
-function Commands.apply_purchase(state, account_id, product)
+function Commands.apply_purchase(state, account_id, product, waiting_entity_id, waiting_death_tick)
   local result = Commands.quote_purchase(state, account_id, product)
   if not result.ok then return result end
   local next_level = result.level + 1
   state.account_contexts[account_id].permanent_levels[product] = next_level
   result.level, result.at_max_level = next_level, next_level >= result.max_level
   if product == Protocol.UPGRADES.REVIVE_TIME_CARD then
-    result.revive_remaining_ticks = Revive.refresh_waiting(state, account_id)
+    result.revive_remaining_ticks = Revive.refresh_waiting(
+      state, account_id, waiting_entity_id, waiting_death_tick
+    )
   end
   return result
 end

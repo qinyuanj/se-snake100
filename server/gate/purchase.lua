@@ -24,10 +24,10 @@ for _, reason in pairs(RR) do VALID_REASONS[reason] = true end
 
 ---@class SnakePurchaseArena
 ---@field validate_purchase fun(self: SnakePurchaseArena, account_id: string, product: string): table?
----@field apply_purchase fun(self: SnakePurchaseArena, account_id: string, product: string, request_id: string): table?
+---@field apply_purchase fun(self: SnakePurchaseArena, account_id: string, product: string, request_id: string, waiting_entity_id: integer?, waiting_death_tick: integer?): table?
 ---@field validate_revive fun(self: SnakePurchaseArena, account_id: string): integer?
 ---@field apply_paid_revive fun(self: SnakePurchaseArena, account_id: string, mode: string, request_id: string): table?
----@field sync_account_context fun(self: SnakePurchaseArena, id: string, ctx: SnakeAccountContext): boolean, string?
+---@field sync_account_context fun(self: SnakePurchaseArena, id: string, ctx: SnakeAccountContext, waiting_entity_id: integer?, waiting_death_tick: integer?): boolean, string?
 
 ---@class SnakeReceiptOutboxItem
 ---@field account_id string
@@ -49,8 +49,8 @@ for _, reason in pairs(RR) do VALID_REASONS[reason] = true end
 ---@field seen_prompted { ids: table<string, boolean>, order: string[] }
 ---@field sent_receipts { ids: table<string, boolean>, order: string[] }
 
--- 五项永久强化均为账号级持久化升级，离开当次复活等待后的迟到到账仍可入账；两种按次付费复活不在此列。
-local function is_state_free(p) return VALID_PRODUCTS[p] == true end
+-- 五项永久强化为账号级持久化升级：到账时不要求仍处当次复活等待，但开窗阶段仍须满足等待态或升级约束。
+local function arrival_ignores_waiting(p) return VALID_PRODUCTS[p] == true end
 
 -- 待支付槽位：5 项永久强化各自独立；两张付费复活共享当次复活互斥组。
 local function slot_key_for(product)
@@ -325,8 +325,10 @@ function Purchase:_emit_receipt(fields, is_timeout)
   end
   local ex = self._outbox[key]
   if ex and not ex.is_timeout then return self:_send_outbox_item(key, ex) end
-  local slot = is_timeout and slot_key_for(fields.product or fields.mode) or nil
-  if slot and acct.timeout_slots[slot] then self:_remove_outbox_item(acct.timeout_slots[slot]) end
+  -- 超时回执退避按原商品或付费复活 mode 各自保留；互斥组只约束待支付槽位，不合并两种复活的补发记录。
+  local slot = nil
+  if is_timeout then slot = fields.mode or fields.product end
+  if slot ~= nil and acct.timeout_slots[slot] then self:_remove_outbox_item(acct.timeout_slots[slot]) end
   self:_remove_outbox_item(key)
   local item = {
     account_id = aid, request_id = rid, receipt = deep_copy(fields), is_timeout = is_timeout == true,
@@ -414,6 +416,7 @@ function Purchase:_prepare_prompt(order, player)
   order.quote = deep_copy(quote)
   if self._persistence:get_status(aid) ~= Persistence.STATUS.LOADED then return false, "account_not_loaded" end
   if not quote or not quote.ok then return false, quote and quote.reason or RR.INVALID_STATE end
+  order.waiting_entity_id, order.waiting_death_tick = quote.entity_id, quote.revive_death_tick
   local raw_id, g_reason, g_err = self:_validate_goods(order.product, quote.cost, quote.currency, order)
   if raw_id == nil then return false, g_reason, g_err end
   local acct = self:_account(aid)
@@ -484,10 +487,12 @@ function Purchase:_persist_and_commit(order)
   order.last_error = nil
   local aid, rid, prod = order.account_id, order.request_id, order.product
   local spec = Config.PERMANENT_UPGRADES[prod]
+  local request_waiting_entity = order.waiting_entity_id or order.quote.entity_id
+  local request_waiting_tick = order.waiting_death_tick or order.quote.revive_death_tick
   local function sync_ctx()
     local ctx = self._persistence:get_account_context(aid)
     if not ctx then return false, "account_context_unavailable" end
-    return self._arena:sync_account_context(aid, ctx)
+    return self._arena:sync_account_context(aid, ctx, request_waiting_entity, request_waiting_tick)
   end
   ---@type table?
   local outcome = nil
@@ -524,11 +529,12 @@ function Purchase:_persist_and_commit(order)
   if outcome.reason then return self:_fail_review(order, "persist_rejected", outcome.reason, outcome.detail) end
   local receipt = outcome.receipt
   if not receipt then return self:_fail_review(order, "persist", "missing_persist_receipt") end
-  local cq, free = self._arena:validate_purchase(aid, prod), is_state_free(prod)
+  local cq, ignores_waiting = self._arena:validate_purchase(aid, prod), arrival_ignores_waiting(prod)
   local in_core = cq and cq.level and receipt.level and cq.level >= receipt.level
-  if not in_core and (not free or (cq and cq.ok)) then
-    local valid_target = free or (cq and cq.ok and cq.entity_id == order.quote.entity_id)
-    local applied = valid_target and self._arena:apply_purchase(aid, prod, rid) or nil
+  if not in_core and (not ignores_waiting or (cq and cq.ok)) then
+    local valid_target = ignores_waiting or (cq and cq.ok and cq.entity_id == order.quote.entity_id)
+    local applied = valid_target
+      and self._arena:apply_purchase(aid, prod, rid, request_waiting_entity, request_waiting_tick) or nil
     if not applied or applied.ok ~= true then
       local reason = valid_target and (applied and applied.reason or "apply_failed") or RR.INVALID_STATE
       self:_fail_review(order, "apply_core", reason)
@@ -566,7 +572,7 @@ function Purchase:_complete(order)
   if self:_inactive() then return false, "not_mounted" end
   local quote = self:_quote(aid, prod)
   if goods_id ~= order.raw_goods_id or not quote
-    or (not is_state_free(prod) and (not quote.ok or quote.entity_id ~= order.quote.entity_id))
+    or (not arrival_ignores_waiting(prod) and (not quote.ok or quote.entity_id ~= order.quote.entity_id))
   then
     return self:_fail_review(order, "post_charge_invalid", g_reason or (quote and quote.reason) or RR.INVALID_STATE)
   end
