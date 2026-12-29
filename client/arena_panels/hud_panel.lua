@@ -238,7 +238,6 @@ function HudPanel:Update(source)
     if entry.active ~= prev_active or entry.text ~= prev_text then changed = true end
     if entry.active then mask = mask | (1 << (i - 1)) end
   end
-  if m.mask ~= mask then changed = true end
   m.mask = mask
   if changed then PanelBase.bump(self._revision) end
   if self._visible:now() == nil then self._visible:set(true) end

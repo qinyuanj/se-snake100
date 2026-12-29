@@ -198,20 +198,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
   end)
 
   it("仅非投影原始字段变化时同步更新只读视图且手动树零待决零写入，展示变化正常置待决", function()
-    local f, p, g, raw = open_panel()
+    local f, p, g = open_panel()
     local tree = Spoke.SpokeTree.spawn_manual(Spoke.LambdaEpoch.new(function(b) p:attach_spoke(b) end))
     local cd, speed_btn = g("countdown_value"), g("shop_SPEED_button")
-
-    local function counts()
-      local out = {}
-      for name, nd in pairs(raw) do
-        out[name] = {
-          nd.set_text_calls, nd.set_disabled_calls, nd.set_visible_calls,
-          nd.set_position_calls, nd.set_size_calls, nd.set_font_size_calls, nd.set_color_calls,
-        }
-      end
-      return out
-    end
 
     tree:flush()
     assert.is_true(p:Relayout(1920, 1080))
@@ -221,7 +210,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.is_nil(tree.fault)
     assert.is_false(tree:has_pending())
     assert.are.equal("1.0s", cd.Text)
-    local base, created = counts(), f.create_count
+    local base, created = f:write_counts(), f.create_count
 
     -- 仅变化 remaining_ticks（30 -> 29 仍投影为 "1.0s"）、total_ticks、session_revive_count：视图即时更新且零待决。
     for _, case in ipairs({
@@ -240,7 +229,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       assert.are.equal(case.rc, view.session_revive_count, case.label)
       assert.are.equal("1.0s", view.countdown_text, case.label)
       assert.is_false(tree:has_pending(), case.label)
-      assert.are.same(base, counts(), case.label)
+      assert.are.same(base, f:write_counts(), case.label)
     end
 
     -- 跨 0.1s 展示边界（28 -> 27，"1.0s" -> "0.9s"）：置待决，冲刷后仅更新倒计时文本节点。
@@ -250,13 +239,13 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.are.equal(27, changed_view.remaining_ticks)
     assert.are.equal("0.9s", changed_view.countdown_text)
     assert.is_true(tree:has_pending())
-    assert.are.same(base, counts())
+    assert.are.same(base, f:write_counts())
     tree:flush()
     assert.is_nil(tree.fault)
     assert.is_false(tree:has_pending())
     assert.are.equal("0.9s", cd.Text)
-    base.revive_countdown_value[1] = base.revive_countdown_value[1] + 1
-    assert.are.same(base, counts())
+    base.revive_countdown_value.set_text = base.revive_countdown_value.set_text + 1
+    assert.are.same(base, f:write_counts())
 
     -- 新一轮复活（session_revive_count 变化）伴随待决态清空时，因按钮状态变化仍须置待决并恢复可购。
     begin_ok(p, true, UP.SPEED, "req-ep-reset")

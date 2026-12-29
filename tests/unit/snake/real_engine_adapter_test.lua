@@ -1043,12 +1043,18 @@ describe("真实引擎宿主接入与入口启动", function()
       return get_service(self, name)
     end)
     local col, decode = count_color_new(), Protocol.decode
-    local cd_node, cd_text_writes, other_ui_writes = req("revive_countdown_value"), 0, 0
+    local cd_node, cd_text_writes, cd_29_writes, cd_30_writes, other_ui_writes =
+      req("revive_countdown_value"), 0, 0, 0, 0
 
-    local function bump_cd(field)
+    local function bump_cd(field, val)
       ui_writes = ui_writes + 1
       if field == "Text" then
         cd_text_writes = cd_text_writes + 1
+        if val == "2.9s" then
+          cd_29_writes = cd_29_writes + 1
+        elseif val == "3.0s" then
+          cd_30_writes = cd_30_writes + 1
+        end
       else
         other_ui_writes = other_ui_writes + 1
       end
@@ -1061,22 +1067,30 @@ describe("真实引擎宿主接入与入口启动", function()
 
     for _, n in ipairs(engine.nodes) do intercept(n, n == cd_node and bump_cd or bump_other) end
 
+    local measure_modes = {
+      stable = { state = nil, exp_flush = 0, exp_writes = 0, exp_29 = 0, exp_30 = 0, budget_kb = 0.5 },
+      revive_same = {
+        state = "revive", exp_flush = 0, exp_writes = 0, exp_29 = 0, exp_30 = 0, budget_kb = 0.5,
+        ticks = function(i) return 89 - i % 2 end,
+      },
+      revive_change = {
+        state = "revive", exp_flush = snap_n, exp_writes = snap_n,
+        exp_29 = snap_n / 2, exp_30 = snap_n / 2, budget_kb = 50,
+        ticks = function(i) return 90 - (i % 2) * 3 end,
+      },
+    }
+
     local function measure(mode, seq0)
+      local spec = assert(measure_modes[mode], "未知 10 Hz 测量模式: " .. tostring(mode))
       frame, wire_idx = 0, 0
-      local is_revive = mode ~= "stable"
-      local state = is_revive and "revive" or nil
       for i = 1, snap_n + warm_n do
-        local sp = make_snap(seq0 + i, state, nil, 42, 7, 9)
-        if mode == "revive_same" then
-          sp.local_player.revive.remaining_ticks = 89 - i % 2
-        elseif mode == "revive_change" then
-          sp.local_player.revive.remaining_ticks = 90 - (i % 2) * 3
-        end
+        local sp = make_snap(seq0 + i, spec.state, nil, 42, 7, 9)
+        if spec.ticks ~= nil then sp.local_player.revive.remaining_ticks = spec.ticks(i) end
         wires[i] = assert(enc_env(sp))
       end
       adv(1 / 60, warm_n * 6)
       local b_acc, b_exit, b_flush = accepted, checked_exits, obs.flushes
-      local b_ui, b_cd, b_other = ui_writes, cd_text_writes, other_ui_writes
+      local b_ui, b_cd, b_29, b_30, b_other = ui_writes, cd_text_writes, cd_29_writes, cd_30_writes, other_ui_writes
       local b_col, b_nodes, b_ren, dec_kb = col.calls, #engine.nodes, #engine.render_units, 0
       Protocol.decode = function(wire)
         local b = collectgarbage("count")
@@ -1086,23 +1100,21 @@ describe("真实引擎宿主接入与入口启动", function()
       end
       local total_kb = measure_gc_kb(adv, 1 / 60, snap_n * 6)
       Protocol.decode = decode
-      local exp_flush = mode == "revive_change" and snap_n or 0
-      local exp_writes = mode == "revive_change" and snap_n or 0
-      local budget_kb = mode == "revive_change" and 50 or 0.5
       same(
-        { snap_n, snap_n, exp_flush, (seq0 + snap_n + warm_n) * SNAP_TICKS, 0 },
+        { snap_n, snap_n, spec.exp_flush, (seq0 + snap_n + warm_n) * SNAP_TICKS, 0 },
         { accepted - b_acc, checked_exits - b_exit, obs.flushes - b_flush, Boot.view().latest_tick, in_frame },
         mode
       )
       same(
-        { exp_writes, exp_writes, 0, b_col, b_nodes, b_ren },
-        { ui_writes - b_ui, cd_text_writes - b_cd, other_ui_writes - b_other,
-          col.calls, #engine.nodes, #engine.render_units },
+        { spec.exp_writes, spec.exp_writes, spec.exp_29, spec.exp_30, 0, b_col, b_nodes, b_ren },
+        { ui_writes - b_ui, cd_text_writes - b_cd, cd_29_writes - b_29, cd_30_writes - b_30,
+          other_ui_writes - b_other, col.calls, #engine.nodes, #engine.render_units },
         mode
       )
       local residual = total_kb - dec_kb
-      ok_t(residual <= budget_kb,
-        string.format("%s: 总 %.3f / 解码 %.3f / 剩 %.3f KB（预算 %.1f KB）", mode, total_kb, dec_kb, residual, budget_kb))
+      ok_t(residual <= spec.budget_kb, string.format(
+        "%s: 总 %.3f / 解码 %.3f / 剩 %.3f KB（预算 %.1f KB）", mode, total_kb, dec_kb, residual, spec.budget_kb
+      ))
       return string.format("%.3f / %.3f / %.3f", total_kb, dec_kb, residual)
     end
 

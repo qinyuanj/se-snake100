@@ -498,17 +498,6 @@ describe("client.arena_panels HUD 面板", function()
     local f, p, n, tree = boot_hud(true, 1920, 1080)
     local init_cnt = f.create_count
 
-    local function counts()
-      local out = {}
-      for name, nd in pairs(n) do
-        out[name] = {
-          nd.set_text_calls, nd.set_visible_calls, nd.set_position_calls,
-          nd.set_size_calls, nd.set_font_size_calls, nd.set_image_calls,
-        }
-      end
-      return out
-    end
-
     local src = vsnake({
       score = 19,
       buffs = {
@@ -522,7 +511,7 @@ describe("client.arena_panels HUD 面板", function()
     assert.is_false(tree:has_pending())
     assert.are.equal("3.0s", n.status_protection_time.Text)
     assert.are.equal("1.0s", n.status_speed_boots_time.Text)
-    local base = counts()
+    local base = f:write_counts()
 
     -- 5 行计时状态在 0.1s 同一展示区间内拍数递减：只读视图立即更新，手动树零待决、全量节点零写入。
     for _, step in ipairs({
@@ -535,7 +524,7 @@ describe("client.arena_panels HUD 面板", function()
       buffs.protection_ticks = step.pr
       local view = p:Update(src)
       assert.is_false(tree:has_pending(), step.label)
-      assert.are.same(base, counts(), step.label)
+      assert.are.same(base, f:write_counts(), step.label)
       H.assert_fields(view.protection, {
         active = true, remaining_ticks = step.pr, remaining_s = H.near(step.pr * TICK_S), text = "3.0s",
       }, step.label .. " protection")
@@ -559,44 +548,51 @@ describe("client.arena_panels HUD 面板", function()
     assert.are.equal(87, pv.protection.remaining_ticks)
     assert.are.equal("2.9s", pv.protection.text)
     assert.is_true(tree:has_pending())
-    assert.are.same(base, counts())
+    assert.are.same(base, f:write_counts())
     tree:flush()
     assert.is_nil(tree.fault)
     assert.is_false(tree:has_pending())
     assert.are.equal("2.9s", n.status_protection_time.Text)
-    base.status_protection_time[1] = base.status_protection_time[1] + 1
-    assert.are.same(base, counts())
+    base.status_protection_time.set_text = base.status_protection_time.set_text + 1
+    assert.are.same(base, f:write_counts())
 
     -- 仅临时 Buff（飞毛腿）跨 0.1s 边界（28 -> 27，"1.0s" -> "0.9s"）：仅更新飞毛腿时间标签。
     src.snakes[1].buffs.speed_boots_ticks = 27
     p:Update(src)
     assert.is_true(tree:has_pending())
+    assert.are.same(base, f:write_counts())
     tree:flush()
     assert.is_nil(tree.fault)
     assert.is_false(tree:has_pending())
     assert.are.equal("0.9s", n.status_speed_boots_time.Text)
-    base.status_speed_boots_time[1] = base.status_speed_boots_time[1] + 1
-    assert.are.same(base, counts())
+    base.status_speed_boots_time.set_text = base.status_speed_boots_time.set_text + 1
+    assert.are.same(base, f:write_counts())
 
-    -- SpawnProtection 失效（active: true -> false）：置待决，隐藏该行并收紧状态卡；随后非正拍数抖动保持零待决。
+    -- SpawnProtection 失效（active: true -> false）：置待决，冲刷前零写入，冲刷后仅精准更新该行与状态底板高度。
     local prev_h = n.hud_status_bg.Size.height
     src.snakes[1].buffs.protection_ticks = 0
     p:Update(src)
     assert.is_false(p:view().protection.active)
     assert.is_true(tree:has_pending())
+    assert.are.same(base, f:write_counts())
     tree:flush()
     assert.is_nil(tree.fault)
     assert.is_false(tree:has_pending())
     assert_vis(f, { "hud_status_bg", "speed_boots_time" }, { "protection_name", "protection_time" })
     assert.is_true(n.hud_status_bg.Size.height < prev_h)
-    base = counts()
+    base.hud_status_bg.set_size = base.hud_status_bg.set_size + 1
+    base.status_protection_name.set_visible = base.status_protection_name.set_visible + 1
+    base.status_protection_time.set_visible = base.status_protection_time.set_visible + 1
+    base.status_protection_time.set_text = base.status_protection_time.set_text + 1
+    assert.are.same(base, f:write_counts())
 
+    -- 随后非正拍数抖动保持零待决与零写入。
     src.snakes[1].buffs.protection_ticks = -3
     p:Update(src)
     assert.is_false(p:view().protection.active)
     assert.are.equal(0, p:view().protection.remaining_ticks)
     assert.is_false(tree:has_pending())
-    assert.are.same(base, counts())
+    assert.are.same(base, f:write_counts())
 
     assert.are.equal(init_cnt, f.create_count)
     p:dispose()
