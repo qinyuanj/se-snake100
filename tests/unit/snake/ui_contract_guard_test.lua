@@ -182,6 +182,20 @@ local function full_revive_snap()
   }
 end
 
+local CART_ROOT_WIDTH = 1920
+local CART_SHOTS = {
+  { w = 1280, h = 720, root_h = 1080, cart = { x = 32, y = 214, w = 58, h = 60 } },
+  { w = 1185, h = 889, root_h = 1441, cart = { x = 29, y = 198, w = 54, h = 55 } },
+  { w = 1345, h = 1009, root_h = 1441, cart = { x = 32, y = 224, w = 64, h = 64 } },
+}
+
+local function assert_clear_of_cart(node, shot)
+  local rect = node:world_rect()
+  local sx, sy = shot.w / CART_ROOT_WIDTH, shot.h / shot.root_h
+  local pixels = { x = rect.x * sx, y = rect.y * sy, w = rect.w * sx, h = rect.h * sy }
+  assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡 " .. shot.w .. "×" .. shot.h)
+end
+
 local function project_full_states(sw, sh)
   local U, M, shop = Protocol.UPGRADES, Protocol.REVIVE_MODES, {}
   for _, sp in ipairs({
@@ -344,29 +358,36 @@ describe("全态 UI 几何与 Token 守卫", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.RevivePanel.new(factory):Init()
     panel:Update(full_revive_snap())
-    for _, shot in ipairs({
-      { w = 1280, h = 720, root_h = 1080, cart = { x = 32, y = 214, w = 58, h = 60 } },
-      { w = 1345, h = 1009, root_h = 1441, cart = { x = 32, y = 224, w = 64, h = 64 } },
-    }) do
-      local root_w = 1920
-      assert.is_true(panel:Relayout(root_w, shot.root_h))
-      assert_clean(factory.order, root_w, shot.root_h, "复活等待")
+    for _, shot in ipairs(CART_SHOTS) do
+      assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
+      assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, "复活等待")
       local bg = factory.nodes.revive_modal_bg
       local content_count = 0
       for _, node in ipairs(factory.order) do
         if node:is_effectively_visible() then
           if node.parent == bg then content_count = content_count + 1 end
           if node ~= bg and node ~= factory.nodes.revive_modal_mask and node ~= factory.nodes.revive_root then
-            local r = node:world_rect()
-            local pixels = {
-              x = r.x * shot.w / root_w, y = r.y * shot.h / shot.root_h,
-              w = r.w * shot.w / root_w, h = r.h * shot.h / shot.root_h,
-            }
-            assert.is_false(overlaps(pixels, shot.cart), node.name .. " 被购物车遮挡")
+            assert_clear_of_cart(node, shot)
           end
         end
       end
       assert.are.equal(6, content_count, "倒计时、商城标题和商品卡、两张复活卡、反馈")
+    end
+    panel:dispose()
+  end)
+
+  it("HUD 在实测 1280×720 和 4:3 相机画面内避开原生购物车", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    panel:Update(full_hud_snap())
+    for _, shot in ipairs(CART_SHOTS) do
+      assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
+      local card, status = factory.nodes.hud_card_bg, factory.nodes.hud_status_bg
+      assert.is_true(card:is_effectively_visible())
+      assert.is_true(status:is_effectively_visible())
+      assert.are.equal(card:world_rect().x, status:world_rect().x, "统计卡和状态卡左对齐")
+      assert_clear_of_cart(card, shot)
+      assert_clear_of_cart(status, shot)
     end
     panel:dispose()
   end)
