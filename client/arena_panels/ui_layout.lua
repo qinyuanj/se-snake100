@@ -219,6 +219,7 @@ end
 ---@class ClientReviveLayout
 ---@field viewport ClientUiLayoutFrame
 ---@field title_font integer
+---@field subtitle_font integer
 ---@field body_font integer
 ---@field caption_font integer
 ---@field screen ClientUiRect
@@ -251,7 +252,7 @@ function Layout.new_revive_frame(viewport)
   end
   return {
     viewport = viewport or Layout.new_frame(),
-    title_font = 0, body_font = 0, caption_font = 0,
+    title_font = 0, subtitle_font = 0, body_font = 0, caption_font = 0,
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
     countdown_cause = rect(), countdown_effect = rect(),
@@ -292,13 +293,15 @@ function Layout.compute_revive_into(sw, sh, out)
   local scaled_font = LayoutUtil.scaled_font
   set_rect(out.screen, 0, 0, sw, sh)
 
-  -- 全端统一语义字阶（HEADING / BODY / CAPTION），复用单一 MIN_FONT_SIZE 真源，消除与其余面板的字阶分裂。
+  -- 复活界面内部文本映射整体上调一档受控字阶，严格取自 Tokens.FONT_SIZE 单一真源与 MIN_FONT_SIZE 下限。
   local min_font = Layout.MIN_FONT_SIZE
-  local title_font = scaled_font(Tokens.FONT_SIZE.HEADING, scale, min_font)
+  local title_font = scaled_font(Tokens.FONT_SIZE.TITLE, scale, min_font)
+  local subtitle_font = scaled_font(Tokens.FONT_SIZE.SUBTITLE, scale, min_font)
   local body_font = scaled_font(Tokens.FONT_SIZE.BODY, scale, min_font)
   local caption_font = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, min_font)
 
   out.title_font = title_font
+  out.subtitle_font = subtitle_font
   out.body_font = body_font
   out.caption_font = caption_font
 
@@ -309,37 +312,31 @@ function Layout.compute_revive_into(sw, sh, out)
   local card_gap = math.max(4, round4(CARD_GAP * scale))
   local inline_gap = math.max(4, round4(INLINE_GAP * scale))
 
-  local shop_title_h = math.max(round4(SHOP_TITLE_HEIGHT * scale), title_font + 4)
-  local shop_row_h = math.max(MIN_BUTTON_HEIGHT, round4(SHOP_ROW_HEIGHT * scale), body_font + 12)
+  local shop_title_h = math.max(round4(SHOP_TITLE_HEIGHT * scale), round4(title_font + 4))
+  local shop_row_h = math.max(MIN_BUTTON_HEIGHT, round4(SHOP_ROW_HEIGHT * scale), round4(subtitle_font + 12))
   local row_gap = card_gap
   local shop_card_h = card_pad * 2 + #out.shop_rows * shop_row_h + (#out.shop_rows - 1) * row_gap
 
-  local countdown_header_h = math.max(round4(HEADER_HEIGHT * scale), title_font + 4)
-  local countdown_effect_h = math.max(round4(COUNTDOWN_EFFECT_HEIGHT * scale), caption_font + 4)
+  local countdown_header_h = math.max(round4(HEADER_HEIGHT * scale), round4(title_font + 4))
+  local countdown_effect_h = math.max(round4(COUNTDOWN_EFFECT_HEIGHT * scale), round4(body_font + 4))
   local countdown_card_h = card_pad * 2 + countdown_header_h + card_gap + countdown_effect_h
 
-  local mode_title_h = math.max(round4(MODE_TITLE_HEIGHT * scale), title_font + 4)
-  local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(caption_font + Tokens.GRID))
-  local mode_effect_h = math.max(round4(MODE_EFFECT_HEIGHT * scale), caption_font + 4)
+  local mode_title_h = math.max(round4(MODE_TITLE_HEIGHT * scale), round4(subtitle_font + 4))
+  local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(subtitle_font + Tokens.GRID))
+  local mode_effect_h = math.max(round4(MODE_EFFECT_HEIGHT * scale), round4(body_font + 4))
   local mode_status_h = mode_effect_h
-  local button_h = math.max(MIN_BUTTON_HEIGHT, round4(BUTTON_HEIGHT * scale), body_font + 12)
+  local button_h = math.max(MIN_BUTTON_HEIGHT, round4(BUTTON_HEIGHT * scale), round4(subtitle_font + 12))
   local mode_card_h = math.max(
     round4(MODE_CARD_HEIGHT * scale),
     card_pad * 2 + mode_title_h + mode_price_h + mode_effect_h + mode_status_h + button_h + card_gap * 4
   )
-  local feedback_h = math.max(round4(FEEDBACK_HEIGHT * scale), body_font + 4)
-  local content_h = countdown_card_h + gap_lg + shop_title_h + gap_sm + shop_card_h
-    + gap_md + mode_card_h + gap_sm + feedback_h
-  local avail_h = frame.modal_avail_height
+  local feedback_h = math.max(round4(FEEDBACK_HEIGHT * scale), round4(body_font + 4))
+  -- 保留 modal_top 顶栏安全线，取消剩余高度二次垂直居中，内容自 modal_top 按 4px 栅格顶对齐。
   local content_top = frame.modal_top
-  if avail_h > content_h then
-    content_top = content_top + math.floor((avail_h - content_h) * 0.5)
-  elseif sh > content_h then
-    content_top = math.floor((sh - content_h) * 0.5)
-  end
-
-  local content_x = cart_safe_left(sw, content_top, frame.margin, gap_sm)
-  local inner_w = math.max(1.0, frame.modal_avail_width - (content_x - frame.margin))
+  -- 复活界面左右安全边距对称取普通侧边距与左侧购物车避让边距的较大值，避开右上系统控件与刘海区。
+  local content_margin = cart_safe_left(sw, content_top, frame.margin, gap_sm)
+  local content_x = content_margin
+  local inner_w = math.max(1.0, sw - content_margin * 2)
   local countdown_y = content_top
   local shop_title_y = countdown_y + countdown_card_h + gap_lg
   local shop_card_y = shop_title_y + shop_title_h + gap_sm
@@ -352,8 +349,8 @@ function Layout.compute_revive_into(sw, sh, out)
   local shop_button_w = math.min(math.floor(shop_row_w), math.max(64, math.floor(round4(SHOP_BUTTON_WIDTH * scale))))
   local col_gap = math.max(4, round4(GAP_SM * scale))
   local columns_rem = math.max(4, shop_row_w - shop_button_w - col_gap * 4)
-  local shop_icon_size = round4(body_font + Tokens.GRID)
-  local full_price_w = shop_icon_size + card_gap + round4(body_font * ReviveConfig.SHOP_PRICE_DIGITS) + Tokens.GRID
+  local shop_icon_size = round4(subtitle_font + Tokens.GRID)
+  local full_price_w = shop_icon_size + card_gap + round4(subtitle_font * ReviveConfig.SHOP_PRICE_DIGITS) + Tokens.GRID
   local price_w = math.min(full_price_w, round4(columns_rem * 0.4))
   local other_w = columns_rem - price_w
   local name_w = round4(other_w * 0.32)
@@ -406,7 +403,7 @@ function Layout.compute_revive_into(sw, sh, out)
     set_rect(row.card, mode_card_x, mode_y, mode_card_w, mode_card_h)
     set_rect(row.label, card_pad, card_pad, mode_inner_w, mode_title_h)
     local price_y = card_pad + mode_title_h + card_gap
-    local digits_w = caption_font * #def.price_text
+    local digits_w = subtitle_font * #def.price_text
     local icon_x = round4((mode_card_w - mode_price_h - card_gap - digits_w * DIGIT_WIDTH_EM) * 0.5)
     set_rect(row.price_icon, icon_x, price_y, mode_price_h, mode_price_h)
     local amount_w = round4(digits_w) + Tokens.GRID
