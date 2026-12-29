@@ -470,7 +470,15 @@ describe("全态 UI 几何与 Token 守卫", function()
       local left_card = nodes.revive_mode_paradise_coin_card:world_rect()
       local right_card = nodes.revive_mode_keep_revive_card:world_rect()
       assert.are.equal(left_card.x, countdown.x, sw .. "x" .. sh .. " 左 revive 卡与内容左缘对齐")
-      assert.are.equal(right_card.x + right_card.w, countdown.x + countdown.w, sw .. "x" .. sh .. " 右 revive 卡与内容右缘对齐")
+      assert.is_true(right_card.x + right_card.w <= countdown.x + countdown.w
+        and countdown.x + countdown.w - (right_card.x + right_card.w) < UiKit.Tokens.GRID,
+        sw .. "x" .. sh .. " 右 revive 卡贴合内容右缘且保留栅格余量")
+      for _, card in ipairs({ left_card, right_card }) do
+        assert.are.equal(0, card.x % UiKit.Tokens.GRID, sw .. "x" .. sh .. " revive 卡起点 4px 栅格")
+        assert.are.equal(0, card.w % UiKit.Tokens.GRID, sw .. "x" .. sh .. " revive 卡宽 4px 栅格")
+      end
+      assert.are.equal(0, (right_card.x - (left_card.x + left_card.w)) % UiKit.Tokens.GRID,
+        sw .. "x" .. sh .. " revive 卡间距 4px 栅格")
       assert.are.equal("1000000000", nodes.revive_shop_SNAKE_BODY_price.Text)
       local count = 0
       for _, icon in ipairs(factory.order) do
@@ -499,6 +507,70 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
       assert.are.equal(7, count)
     end
+    panel:dispose()
+  end)
+
+  it("960×540 短视口完整装入安全带，保留全部字段、10 位报价与受控字阶下限", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    local source = full_revive_snap()
+    source.local_player.shop.SNAKE_BODY.price_gold_beans = 1000000000
+    panel:Update(source)
+    assert.is_true(panel:Relayout(960, 540))
+    assert_clean(factory.order, 960, 540, "960x540 复活等待")
+    local frame = UiKit.Layout.new_revive_frame()
+    assert.is_true(UiKit.Layout.compute_revive_into(960, 540, frame))
+    local vf, nodes, lowest = frame.viewport, factory.nodes, frame.viewport.modal_top
+    local safe_bottom = 540 - vf.bottom_margin
+    assert.is_true(safe_bottom == vf.modal_top + vf.modal_avail_height)
+    for _, node in ipairs(factory.order) do
+      if node:is_effectively_visible() and node ~= nodes.revive_root
+        and node ~= nodes.revive_modal_mask and node ~= nodes.revive_modal_bg
+      then
+        local r = node:world_rect()
+        assert.is_true(r.y >= vf.modal_top - 0.001, node.name .. " 越过顶栏安全线")
+        assert.is_true(r.y + r.h <= safe_bottom + 0.001, node.name .. " 越过底部安全线")
+        if r.y + r.h > lowest then lowest = r.y + r.h end
+      end
+    end
+    assert.is_true(lowest <= safe_bottom and nodes.revive_feedback_text:is_effectively_visible())
+    local fonts = {
+      { "revive_countdown_caption", 22 }, { "revive_shop_title", 22 },
+      { "revive_shop_SNAKE_BODY_name", 18 }, { "revive_shop_SNAKE_BODY_price", 18 },
+      { "revive_shop_SNAKE_BODY_level", 18 }, { "revive_mode_keep_revive_price", 18 },
+      { "revive_countdown_effect", 16 }, { "revive_feedback_text", 16 },
+      { "revive_death_cause", 16 }, { "revive_mode_paradise_coin_status", 16 },
+      { "revive_shop_SNAKE_BODY_button", 18 }, { "revive_mode_keep_revive_button", 18 },
+    }
+    for _, f in ipairs(fonts) do
+      local node = assert(nodes[f[1]], f[1])
+      local actual = node._label ~= nil and node._label.FontSize or node.FontSize
+      assert.are.equal(f[2], actual, f[1] .. " 字阶")
+      assert.is_true(actual >= UiKit.Layout.MIN_FONT_SIZE, f[1] .. " 字号下限")
+    end
+    local price = nodes.revive_shop_SNAKE_BODY_price
+    local amount = price:world_rect()
+    assert.are.equal("1000000000", price.Text)
+    assert.is_true(amount.w >= #price.Text * price.FontSize and amount.h >= price.FontSize)
+    local icons = 0
+    for _, node in ipairs(factory.order) do
+      local name = node.name:match("^(revive_.*_price)_icon$")
+      if name then
+        icons = icons + 1
+        local p = assert(nodes[name])
+        assert.is_true(node:is_effectively_visible() and p:is_effectively_visible(), name)
+        local ir, pr = node:world_rect(), p:world_rect()
+        assert.is_true(pr.w >= #p.Text * p.FontSize, name .. " 短视口金额截断")
+        assert.is_true(ir.x >= vf.margin and pr.x + pr.w <= 960 - vf.margin, name)
+      end
+    end
+    assert.are.equal(7, icons)
+    local left = nodes.revive_mode_paradise_coin_card:world_rect()
+    local right = nodes.revive_mode_keep_revive_card:world_rect()
+    assert.are.equal(0, left.x % UiKit.Tokens.GRID)
+    assert.are.equal(0, left.w % UiKit.Tokens.GRID)
+    assert.are.equal(0, right.x % UiKit.Tokens.GRID)
+    assert.are.equal(0, right.w % UiKit.Tokens.GRID)
     panel:dispose()
   end)
 
@@ -689,6 +761,23 @@ describe("全态 UI 几何与 Token 守卫", function()
     local adr = read_text("docs/adr/0004-ui-mixed-theme-and-dev-gm-boundary.md")
     assert.is_truthy(adr:find("标题 40、次级标题 36、副标题 32、按钮/正文 28、说明 24", 1, true), "ADR-0004 字阶")
     assert.is_nil(adr:find("标题 32、副标题 24、按钮/正文 20、说明 16", 1, true), "ADR-0004 旧字阶")
+    for _, pair in ipairs({
+      { "--revive-font-compact-title: ", "22px" }, { "--revive-font-compact-subtitle: ", "18px" },
+      { "--revive-font-compact-body: ", "16px" }, { "--revive-font-compact-caption: ", "16px" },
+    }) do
+      assert.is_truthy(html:find(pair[1] .. pair[2] .. ";", 1, true), "HTML 窄屏语义字阶 " .. pair[2])
+    end
+    assert.is_nil(html:find(".shop-row, .revive-price { font-size: var(--font-caption); }", 1, true),
+      "窄屏 HTML 不得将商品字阶降为 CAPTION")
+    assert.is_truthy(html:find("font-size: var(--revive-font-subtitle);", 1, true), "HTML 商品字阶复用语义变量")
+    for _, raw in ipairs({ "gap: 4px;", "padding: 204px 144px 24px;", "padding: 236px 20px 12px;" }) do
+      assert.is_nil(html:find(raw, 1, true), "HTML 间距须收口到 :root 变量: " .. raw)
+    end
+    assert.is_truthy(html:find("gap: var(--shop-row-gap);", 1, true), "HTML 宽屏商城行间距引用根变量")
+    assert.is_truthy(html:find("gap: var(--shop-row-gap-compact);", 1, true), "HTML 窄屏商城行间距引用根变量")
+    assert.is_truthy(html:find("gap: var(--grid);", 1, true), "HTML 技能按钮间距引用 --grid")
+    assert.is_truthy(html:find("padding: var(--revive-pad-top) var(--revive-pad-x) var(--revive-pad-bottom);", 1, true),
+      "HTML 复活间距引用根变量")
     assert.is_truthy(adr:find("左右水平安全边距", 1, true), "ADR-0004 复活安全边距")
     assert.is_truthy(adr:find("取消剩余高度的二次垂直居中", 1, true), "ADR-0004 复活顶对齐")
   end)

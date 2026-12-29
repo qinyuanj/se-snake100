@@ -18,18 +18,7 @@ local ACC_AUTO = { local_account_id = "acc-1", auto_mount = true }
 local ZUP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
 local VT_ON = { Visible = true, TouchEnabled = true }
 local DISABLED_CORE_BTNS = { "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton" }
-local SKILL_UI = {
-  [SKILLS.INK_BOMB] = { "墨汁炸弹", "official://image/16577" },
-  [SKILLS.FIRE_RING] = { "火环", "official://image/14008" },
-  [SKILLS.MUD_SWAMP] = { "泥巴沼泽", "official://image/21675" },
-  [SKILLS.AUTO_TURRET] = { "自动炮台", "official://image/15178" },
-  [SKILLS.SCALPEL] = { "手术刀", "official://image/15803" },
-  [SKILLS.GOLDEN_BELL] = { "金钟罩", "official://image/14095" },
-  [SKILLS.VACUUM] = { "吸尘器", "official://image/14122" },
-  [SKILLS.SPEED_BOOTS] = { "飞毛腿", "official://image/14050" },
-  [SKILLS.GIANTIZE] = { "巨大化", "official://image/14202" },
-  [SKILLS.DISGUISE_MINE] = { "伪装地雷", "official://image/14107" },
-}
+local SKILL_UI = require("tests.support.skill_ui_expectations").by_id
 local with_gm, assert_fields, enc_env = H.with_gm_enabled, H.assert_fields, Protocol.encode_envelope
 
 local function eq(a, b, m) assert.are.equal(a, b, m) end
@@ -887,6 +876,14 @@ describe("真实引擎宿主接入与入口启动", function()
         ok_t(a.x >= b.x - 0.51 and a.y >= b.y - 0.51, inside[i])
         ok_t(a.x + a.w <= b.x + b.w + 0.51 and a.y + a.h <= b.y + b.h + 0.51, inside[i])
       end
+      if sw == 960 and sh == 540 then
+        for _, name in ipairs({
+          "revive_feedback_text", "revive_mode_paradise_coin_card", "revive_mode_keep_revive_card", "revive_shop_card",
+        }) do
+          local r = rect(req(name))
+          ok_t(r.y >= vf.bottom_margin - 0.51, name .. " 960x540 复活内容越过底部安全线")
+        end
+      end
       for _, pair in ipairs({
         { "color_1_button", "color_4_button" }, { "leaderboard_kills_title", "leaderboard_revives_title" },
       }) do
@@ -1280,6 +1277,60 @@ describe("真实引擎宿主接入与入口启动", function()
     local settled = on.n
     adv()
     eq(settled, on.n)
+  end)
+
+  it("永久禁用原生 CoreGui 拒写后保持待同步并在后续帧重试恢复", function()
+    boot(false)
+    local cgt = _G.Enums.CoreGuiType
+    local jd = fail_core_gui_toggle("JumpButton", "hold", false, "引擎拒绝禁用原生动作按钮")
+    ok_t(Boot.init(ACC_AUTO))
+    ok_t(jump_enabled(), "初始禁用失败后 JumpButton 仍未关闭")
+    for _, key in ipairs(DISABLED_CORE_BTNS) do
+      if key ~= "JumpButton" then
+        assert.is_false(engine.starter_gui:GetCoreGuiEnabled(cgt[key]), key .. " 其余永久禁用控件")
+      end
+    end
+    local n0 = jd.n
+    ok_t(n0 >= 1)
+    adv()
+    ok_t(jd.n > n0 and jump_enabled(), "拒写期间后续帧持续重试且不误报成功")
+    local n1 = jd.n
+    jd.allow()
+    adv()
+    same({ false, true }, { jump_enabled(), jd.n > n1 })
+    jd.restore()
+  end)
+
+  it("技能底环投影重试：松手与隐藏路径拒写后在后续帧恢复期望颜色", function()
+    boot(ACC_AUTO)
+    snap(1, nil, SKILLS.INK_BOMB)
+    adv()
+    local btn = skill_btn()
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING))
+    btn.OnTouchBegan:Fire(fake.local_player)
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING_PRESS))
+    local rel = fail_on(btn, "Color", "hold", "引擎拒绝松手底环染色")
+    btn.OnTouchEnded:Fire(fake.local_player)
+    ok_t(rel.n >= 1)
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING_PRESS))
+    rel.allow()
+    adv()
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING))
+
+    boot(ACC_AUTO)
+    snap(1, nil, SKILLS.INK_BOMB)
+    adv()
+    btn = skill_btn()
+    btn.OnTouchBegan:Fire(fake.local_player)
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING_PRESS))
+    local hide = fail_on(btn, "Color", "hold", "引擎拒绝隐藏恢复底环")
+    snap(2, nil, nil)
+    same({ false, true }, { skill_btn_ready(), hide.n >= 1 })
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING_PRESS))
+    hide.allow()
+    adv()
+    assert_fields(btn.Color, rgba_t(UiTokens.COLOR.HUD_SKILL_RING))
+    same({ false }, { skill_btn_ready() })
   end)
 
   it("写拦截/重入/幂等缓存与恢复（14 项场景）", function()

@@ -41,6 +41,8 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field leaderboard_toggle ClientUiRect
 ---@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
 ---@field skill_button ClientUiRect -- 右下自绘技能按钮区（几何真源并供 GM 抽屉避让与布局契约校验）
+---@field skill_button_icon ClientUiRect
+---@field skill_button_caption ClientUiRect
 ---@field gm_drawer ClientUiRect
 ---@field gm_toggle ClientUiRect
 ---@field core_top_left ClientUiRect
@@ -125,6 +127,7 @@ function Layout.new_frame()
     status_pad = 12, status_row_height = 28, status_row_gap = 4,
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
     leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
+    skill_button_icon = Layout.new_rect(), skill_button_caption = Layout.new_rect(),
     gm_drawer = Layout.new_rect(), gm_toggle = Layout.new_rect(),
     core_top_left = Layout.new_rect(), core_top_right = Layout.new_rect(),
   }
@@ -175,6 +178,18 @@ function Layout.compute_into(sw, sh, frame)
   local sbtn = round4(math.max(L.SKILL_BUTTON_MIN_SIZE, L.SKILL_BUTTON_SIZE * core_scale))
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
   set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
+  local skill_cap_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
+  local skill_cap_h = s4(Tokens.FONT_SIZE.SUBTITLE, scale, skill_cap_font + Tokens.GRID)
+  local skill_pad_x = s4(Tokens.SPACE.SM, scale, Tokens.GRID)
+  local skill_pad_y = s4(Tokens.GRID, scale, Tokens.GRID)
+  local skill_gap = s4(Tokens.GRID, scale, Tokens.GRID)
+  local skill_cap_y = sbtn - skill_cap_h - skill_pad_y
+  local skill_avail_h = skill_cap_y - skill_gap - skill_pad_y
+  local skill_icon_sz = math.max(Tokens.SPACE.LG, math.min(sbtn - skill_pad_x * 2, skill_avail_h))
+  local skill_icon_x = math.floor((sbtn - skill_icon_sz) * 0.5)
+  local skill_icon_y = skill_pad_y + math.floor((skill_avail_h - skill_icon_sz) * 0.5)
+  set_rect(frame.skill_button_icon, skill_icon_x, skill_icon_y, skill_icon_sz, skill_icon_sz)
+  set_rect(frame.skill_button_caption, skill_pad_x, skill_cap_y, sbtn - skill_pad_x * 2, skill_cap_h)
 
   local gm_x = round4(L.rect_right(frame.hud_card) + gap)
   local avail = frame.leaderboard_toggle.x - gap - gm_x
@@ -328,6 +343,29 @@ function Layout.compute_revive_into(sw, sh, out)
   local feedback_h = math.max(round4(FEEDBACK_HEIGHT * scale), round4(body_font + 4))
   -- 保留 modal_top 顶栏安全线，取消剩余高度二次垂直居中，内容自 modal_top 按 4px 栅格顶对齐。
   local content_top = frame.modal_top
+  local safe_bottom_y = content_top + frame.modal_avail_height
+  local normal_total_h = countdown_card_h + gap_lg + shop_title_h + gap_sm + shop_card_h
+    + gap_md + mode_card_h + gap_sm + feedback_h
+  if content_top + normal_total_h > safe_bottom_y + 1e-6 then
+    -- 短视口（如 960×540）压缩容器留白与行高，但保持语义字阶下限、全部字段与 10 位报价完整可见。
+    local grid = Tokens.GRID
+    gap_sm, gap_md, gap_lg = grid, grid, grid
+    card_pad, card_gap, row_gap, inline_gap = grid, grid, grid, grid
+    shop_title_h = round4(title_font + grid)
+    shop_row_h = round4(subtitle_font + grid)
+    countdown_header_h = round4(title_font + grid)
+    countdown_effect_h = round4(body_font + grid)
+    mode_title_h = round4(subtitle_font + grid)
+    mode_price_h = round4(subtitle_font + grid)
+    mode_effect_h = round4(body_font + grid)
+    mode_status_h = mode_effect_h
+    button_h = round4(subtitle_font + grid * 2)
+    shop_card_h = card_pad * 2 + #out.shop_rows * shop_row_h + (#out.shop_rows - 1) * row_gap
+    countdown_card_h = card_pad * 2 + countdown_header_h + card_gap + countdown_effect_h
+    mode_card_h = card_pad * 2 + mode_title_h + mode_price_h + mode_effect_h + mode_status_h
+      + button_h + card_gap * 4
+    feedback_h = round4(body_font + grid)
+  end
   -- 复活界面左右安全边距对称取普通侧边距与左侧购物车避让边距的较大值，避开右上系统控件与刘海区。
   local content_margin = cart_safe_left(sw, content_top, frame.margin, gap_sm)
   local content_x = content_margin
@@ -389,8 +427,14 @@ function Layout.compute_revive_into(sw, sh, out)
 
   local mode_rows = out.mode_rows
   local mode_count = #mode_rows
-  local mode_gap = gap_md
-  local mode_card_w = math.max(1, math.floor((inner_w - mode_gap * (mode_count - 1)) / mode_count))
+  local base_mode_gap = gap_md
+  local max_mode_card_w = math.floor((inner_w - base_mode_gap * (mode_count - 1)) / mode_count)
+  local mode_card_w = math.max(Tokens.GRID, math.floor(max_mode_card_w / Tokens.GRID) * Tokens.GRID)
+  local mode_gap = base_mode_gap
+  if mode_count > 1 then
+    local spare = inner_w - mode_card_w * mode_count
+    mode_gap = math.max(base_mode_gap, math.floor(spare / (mode_count - 1) / Tokens.GRID) * Tokens.GRID)
+  end
   local mode_inner_w = math.max(1, mode_card_w - card_pad * 2)
   local mode_card_x = content_x
   for i, def in ipairs(ReviveConfig.MODE_ROWS) do

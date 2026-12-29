@@ -27,6 +27,13 @@
    ===================================================================== */
 :root {
   --grid: 4px;
+  --space-1: var(--grid);
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --currency-size: calc(var(--grid) * 7);
+  --currency-size-compact: calc(var(--grid) * 5);
   --coin-rim: #e69622;
   --coin-fill: #ffdc5b;
   --bean-fill: #ffba26;
@@ -38,6 +45,23 @@
   --font-body: 28px;
   --font-caption: 24px;
   --font-micro: 12px;
+  --revive-font-title: var(--font-title);
+  --revive-font-subtitle: var(--font-subtitle);
+  --revive-font-body: var(--font-body);
+  --revive-font-caption: var(--font-caption);
+  --revive-font-compact-title: 22px;
+  --revive-font-compact-subtitle: 18px;
+  --revive-font-compact-body: 16px;
+  --revive-font-compact-caption: 16px;
+  --revive-pad-top: 204px;
+  --revive-pad-x: 144px;
+  --revive-pad-bottom: var(--space-6);
+  --revive-pad-top-compact: 236px;
+  --revive-pad-x-compact: 20px;
+  --revive-pad-bottom-compact: var(--space-3);
+  --revive-gap: var(--space-4);
+  --shop-row-gap: var(--space-3);
+  --shop-row-gap-compact: var(--space-1);
   --stage-w: 1920px;
   --stage-h: 1080px;
 
@@ -358,8 +382,8 @@ button { font: inherit; cursor: pointer; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 10px 0 12px;
+  gap: var(--grid);
+  padding: var(--space-2) 0 var(--space-3);
 }
 .skill-btn-sim:active { background: var(--skill-ring-press); }
 .skill-btn-sim .skill-btn-icon {
@@ -521,15 +545,15 @@ button { font: inherit; cursor: pointer; }
   font-size: var(--font-body);
 }
 
-.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: 204px 144px 24px; display: flex; flex-direction: column; justify-content: flex-start; gap: 16px; }
+.revive-modal { width: 100%; height: 100%; border-radius: 0; padding: var(--revive-pad-top) var(--revive-pad-x) var(--revive-pad-bottom); display: flex; flex-direction: column; justify-content: flex-start; gap: var(--revive-gap); }
 .revive-price {
   display: inline-flex;
   align-items: center;
   gap: var(--grid);
-  font-size: var(--font-subtitle);
+  font-size: var(--revive-font-subtitle);
   white-space: nowrap;
 }
-.currency { display: inline-grid; place-items: center; width: 28px; aspect-ratio: 1; flex: none; }
+.currency { display: inline-grid; place-items: center; width: var(--currency-size); aspect-ratio: 1; flex: none; }
 .currency.coin { border: 3px solid var(--coin-rim); border-radius: 50%; background: var(--coin-fill); }
 .currency.coin::after { content: ""; width: 10px; height: 10px; transform: rotate(45deg); background: var(--coin-rim); }
 .currency.bean::before {
@@ -548,29 +572,34 @@ button { font: inherit; cursor: pointer; }
   flex-direction: column;
   gap: 6px;
 }
-.revive-modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-.mode-card { text-align: center; font-size: var(--font-subtitle); background: var(--ui-card-bg); border-radius: 20px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.revive-modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--revive-gap); }
+.mode-card { text-align: center; font-size: var(--revive-font-subtitle); background: var(--ui-card-bg); border-radius: 20px; padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--shop-row-gap); }
 .mode-card .revive-price { align-self: center; }
-.revive-effect { color: var(--ui-text-secondary); font-size: var(--font-body); }
-.revive-modal button { font-size: var(--font-subtitle); }
+.revive-effect { color: var(--ui-text-secondary); font-size: var(--revive-font-body); }
+.revive-modal button { font-size: var(--revive-font-subtitle); }
 .shop-row button { height: 44px; }
-.shop-list { display: flex; flex-direction: column; gap: var(--grid); padding: 12px; background: var(--ui-card-bg); border-radius: 16px; }
+.shop-list { display: flex; flex-direction: column; gap: var(--grid); padding: var(--space-3); background: var(--ui-card-bg); border-radius: 16px; }
 .shop-row {
   display: grid;
   grid-template-columns: 28fr 22fr 18fr 32fr 220px;
-  gap: 12px;
+  gap: var(--shop-row-gap);
   align-items: center;
-  font-size: var(--font-subtitle);
+  font-size: var(--revive-font-subtitle);
 }
 #view-revive { container-type: inline-size; }
 #view-revive .modal-mask { padding: 0; }
 @container (width < 1000px) {
-  .revive-modal { padding: 236px 20px 12px; }
-  .shop-row { grid-template-columns: 1.3fr 1fr 1fr 2fr 120px; gap: 4px; }
-  .shop-row, .revive-price { font-size: var(--font-caption); }
-  .currency { width: 20px; }
-  .mode-card { font-size: var(--font-subtitle); padding: 12px; }
-  .revive-effect { font-size: var(--font-body); }
+  .revive-modal {
+    --revive-font-title: var(--revive-font-compact-title);
+    --revive-font-subtitle: var(--revive-font-compact-subtitle);
+    --revive-font-body: var(--revive-font-compact-body);
+    --revive-font-caption: var(--revive-font-compact-caption);
+    padding: var(--revive-pad-top-compact) var(--revive-pad-x-compact) var(--revive-pad-bottom-compact);
+  }
+  .shop-row { grid-template-columns: 1.3fr 1fr 1fr 2fr 120px; gap: var(--shop-row-gap-compact); }
+  .currency { width: var(--currency-size-compact); }
+  .mode-card { font-size: var(--revive-font-subtitle); padding: var(--space-3); }
+  .revive-effect { font-size: var(--revive-font-body); }
   .shop-row button { padding: 0 var(--grid); }
 }
 
@@ -773,12 +802,12 @@ body[data-view="revive"] #view-revive { display: block; }
             <div class="modal-box revive-modal">
               <div class="countdown-box">
                 <div style="display:flex;gap:8px;align-items:center;">
-                  <strong style="font-size:var(--font-title);">复活倒计时</strong>
-                  <span style="font-size:var(--font-title);font-weight:700;color:var(--ui-text-accent);">5.2s</span>
+                  <strong style="font-size:var(--revive-font-title);">复活倒计时</strong>
+                  <span style="font-size:var(--revive-font-title);font-weight:700;color:var(--ui-text-accent);">5.2s</span>
                 </div>
                 <span class="revive-effect">倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化</span>
               </div>
-              <div style="font-size:var(--font-title);font-weight:700;">复活商城</div>
+              <div style="font-size:var(--revive-font-title);font-weight:700;">复活商城</div>
               <div class="shop-list">
                 <div class="shop-row"><strong>永久蛇身</strong><span class="revive-price"><i class="currency bean" role="img" aria-label="金豆" data-image="official://image/15055"></i>5</span><span>3 / 99</span><span style="color:var(--ui-text-secondary);">出生蛇身 +1 节</span><button class="cta-secondary">购买</button></div>
                 <div class="shop-row"><strong>永久变大</strong><span class="revive-price"><i class="currency bean" role="img" aria-label="金豆" data-image="official://image/15055"></i>10</span><span>30 / 30</span><span style="color:var(--ui-text-secondary);">体型间距 +10%</span><button class="cta-disabled">已满级</button></div>
