@@ -239,7 +239,7 @@ local function layout_nodes(self, sw, sh, fitting_rows)
   PanelBase.place_rect(self, st.bg, self._modal_rect, nil, sh)
   place(self, st.title, m.left, m.top, m.title_w, m.th, m.tf)
   for i, tab in ipairs(st.tabs) do
-    place(self, tab.button, m.left + m.title_w + m.gap + (i - 1) * (m.tab_w + m.gap), m.top, m.tab_w, m.th, m.sf)
+    place(self, tab.button, Layout.tab_left(m, i), m.top, m.tab_w, m.th, m.sf)
   end
   place(self, st.subtitle, m.left, m.subtitle_y, m.inner, m.h24, m.sf)
 
@@ -247,9 +247,8 @@ local function layout_nodes(self, sw, sh, fitting_rows)
   for i = 1, #st.boards do
     local n = st.boards[i]
     local lx, ly = card_origin(self, n.card, i, false)
-    local rx, hy = lx + m.g12, ly + m.g12 + m.bth
-    local px, vx, ry = rx + rw + m.gap, lx + m.board_w - m.g12 - vw, hy + m.h24
-    place(self, n.title, rx, ly + m.g12, bin_w, m.bth, m.btf)
+    local rx, px, vx, title_y, hy, ry = Layout.board_columns(m, lx, ly)
+    place(self, n.title, rx, title_y, bin_w, m.bth, m.btf)
     place(self, n.rc, rx, hy, rw, m.h24, m.sf)
     place(self, n.pc, px, hy, pw, m.h24, m.sf)
     place(self, n.vc, vx, hy, vw, m.h24, m.sf)
@@ -257,7 +256,7 @@ local function layout_nodes(self, sw, sh, fitting_rows)
     for r = 1, #n.rows do
       local row = n.rows[r]
       -- 超出可见行数的名次停在最后一行位置，避免隐藏节点挂出子卡边界。
-      local sy = ry + (math.min(r, fitting_rows) - 1) * m.step
+      local sy = Layout.row_top(ry, m.step, math.min(r, fitting_rows))
       place(self, row.rank, rx, sy, rw, m.rh, m.sf)
       place(self, row.player, px, sy, pw, m.rh, m.sf)
       place(self, row.value, vx, sy, vw, m.rh, m.sf)
@@ -268,8 +267,9 @@ local function layout_nodes(self, sw, sh, fitting_rows)
   for i = 1, #st.platform do
     local n = st.platform[i]
     local lx, ly = card_origin(self, n.card, i, true)
-    place(self, n.title, lx + m.g12, ly, m.name_w, m.pch, m.sf)
-    place(self, n.source, lx + m.g12 + m.name_w + m.gap, ly, m.source_w, m.pch, m.sf)
+    local name_x, source_x = Layout.platform_columns(m, lx)
+    place(self, n.title, name_x, ly, m.name_w, m.pch, m.sf)
+    place(self, n.source, source_x, ly, m.source_w, m.pch, m.sf)
   end
 end
 

@@ -272,7 +272,44 @@ local function font(size, scale)
   return LayoutUtil.scaled_font(size, scale, Layout.MIN_FONT_SIZE)
 end
 
-function Layout.gm_grid(frame, grid, tabs)
+function Layout.hud_grid(frame, grid)
+  local scale, pad, status = frame.scale, frame.hud_pad, frame.hud_status
+  local gap, inner = s4(8, scale, 4), frame.hud_card.w - pad * 2
+  grid.caption_w = s4(104, scale, 64)
+  if grid.caption_w > inner - gap - 32 then grid.caption_w = math.max(32, floor4(inner * 0.48)) end
+  grid.value_x = pad + grid.caption_w + gap
+  grid.value_w = math.max(1, inner - grid.caption_w - gap)
+  grid.stat_step = frame.hud_row_height + frame.hud_row_gap
+  local row_h = frame.status_row_height
+  local icon = math.max(16, math.min(row_h, round4(32 * scale)))
+  local space = status.w - frame.status_pad * 2 - icon - gap * 2
+  local name = math.min(s4(120, scale, 68), math.max(48, floor4(space * 0.58)))
+  grid.icon, grid.icon_off = icon, math.floor((row_h - icon) * 0.5)
+  grid.name_x, grid.name_w = frame.status_pad + icon + gap, name
+  grid.time_x, grid.time_w = grid.name_x + name + gap, math.max(1, space - name)
+  grid.pad, grid.step, grid.row_h = frame.status_pad, row_h + frame.status_row_gap, row_h
+  grid.ready = true
+end
+
+function Layout.status_row(grid, index)
+  local top = grid.pad + (index - 1) * grid.step
+  return top, top + grid.icon_off
+end
+
+function Layout.status_height(grid, count)
+  local rows = count > 0 and count or Layout.HUD_STATUS_ROWS
+  return grid.pad * 2 + (rows - 1) * grid.step + grid.row_h
+end
+
+function Layout.tab_left(grid, index)
+  return grid.tab_start + (index - 1) * (grid.tab_w + grid.gap)
+end
+
+function Layout.row_top(start, step, index)
+  return start + (index - 1) * step
+end
+
+function Layout.gm_grid(frame, grid, tabs, skills)
   local drawer, scale = frame.gm_drawer, frame.scale
   local caption = font(Tokens.FONT_SIZE.CAPTION, scale)
   local pad, gap = s4(12, scale, 4), s4(8, scale, 4)
@@ -285,6 +322,7 @@ function Layout.gm_grid(frame, grid, tabs)
   grid.title_w, grid.close_x, grid.close_w = inner - close_w - gap, drawer.w - pad - close_w, close_w
   grid.status_y, grid.status_h = pad + step, status_h
   grid.tab_y, grid.tab_w = grid.status_y + status_h + gap, floor4((inner - gap * (tabs - 1)) / tabs)
+  grid.tab_start, grid.segment_y, grid.skill_rows = pad, step * 2, math.ceil(skills / 2)
   grid.body_y = grid.tab_y + step
   grid.page_h = drawer.h - grid.body_y - pad
   grid.label_w, grid.value_w = s4(64, scale, 36), s4(56, scale, 32)
@@ -385,6 +423,7 @@ function Layout.leaderboard_grid(frame, grid, modal, capacity, tabs, has_panel)
   local gap = s4(8, scale, 4)
   grid.left, grid.top, grid.inner, grid.gap = left, top, inner, gap
   grid.title_w = floor4(inner / 4)
+  grid.tab_start = left + grid.title_w + gap
   grid.tab_w = floor4((inner - grid.title_w - gap * tabs) / tabs)
   grid.subtitle_y = top + grid.th
   grid.boards_y = grid.subtitle_y + grid.h24 + grid.g12
@@ -409,6 +448,17 @@ function Layout.board_card(grid, index, platform)
   local top = platform and grid.platform_y or grid.boards_y
   if grid.portrait then return grid.left, top + (index - 1) * (height + gap), width, height end
   return grid.left + (index - 1) * (width + gap), top, width, height
+end
+
+function Layout.board_columns(grid, left, top)
+  local rank, title = left + grid.g12, top + grid.g12
+  local header = title + grid.bth
+  return rank, rank + grid.rank_w + grid.gap, rank + grid.board_inner - grid.value_w, title, header, header + grid.h24
+end
+
+function Layout.platform_columns(grid, left)
+  local title = left + grid.g12
+  return title, title + grid.name_w + grid.gap
 end
 
 ---@class ClientReviveLayout

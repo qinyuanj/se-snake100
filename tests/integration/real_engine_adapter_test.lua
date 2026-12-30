@@ -851,6 +851,7 @@ describe("真实引擎宿主接入与入口启动", function()
     local rects = {
       "btn_toggle_leaderboard", "leaderboard_toggle", "skill_cast_button", "skill_button",
       "hud_card_bg", "hud_card", "hud_status_bg", "hud_status",
+      "combat_banner_bg", "combat_banner",
     }
     local inside = {
       "stat_score_caption", "hud_card_bg", "revive_countdown_caption", "revive_modal_bg",
@@ -860,6 +861,7 @@ describe("真实引擎宿主接入与入口启动", function()
     }
     for _, vp in ipairs({
       { 1280, 720, false, 16 }, { 1920, 1080, false, 24 }, { 720, 1280, true, 16 }, { 960, 540, false, 16 },
+      { 800, 480, false, 16 }, { 2400, 1080, false, 24 }, { 1920, 1441, false, 24 }, { 1280, 720, false, 16 },
     }) do
       local sw, sh, portrait, font = vp[1], vp[2], vp[3], vp[4]
       engine.resolution.x, engine.resolution.y = sw, sh

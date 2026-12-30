@@ -454,10 +454,18 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
       assert.is_true(nodes.status_protection_name:is_effectively_visible(), tag)
       assert_clean(factory.order, width, height, tag)
+      panel:set_visible(false)
+      assert.is_false(nodes.skill_cast_button:is_effectively_visible(), tag)
+      assert.is_false(nodes.skill_cast_button.TouchEnabled, tag)
+      panel:set_visible(true)
+      assert.is_true(nodes.skill_cast_button:is_effectively_visible() and nodes.skill_cast_button.TouchEnabled, tag)
+      assert.are.same(frame.skill_button, nodes.skill_cast_button:world_rect(), tag)
       assert.are.equal(count, factory.create_count)
     end
     panel:dispose()
+    assert.is_false(nodes.skill_cast_button.TouchEnabled)
     factory:dispose()
+    assert.are.equal(0, #factory.order)
   end)
 
   it("十二档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()

@@ -238,7 +238,7 @@ end
 local function layout_nodes(self, _, sh)
   local f, n = self._frame, self._m.nodes
   local grid, views, dr = self._grid, self._tab_views, f.gm_drawer
-  Layout.gm_grid(f, grid, #views)
+  Layout.gm_grid(f, grid, #views, #n.skill_btns)
   PanelBase.place_rect(self, n.toggle, f.gm_toggle, grid.button, sh)
   PanelBase.place_rect(self, n.drawer, dr, nil, sh)
   place(self, n.drawer_bg, 0, 0, dr.w, dr.h)
@@ -247,11 +247,11 @@ local function layout_nodes(self, _, sh)
   place(self, n.collapse, grid.close_x, pad, grid.close_w, row_h, cf)
   place(self, n.status, pad, grid.status_y, grid.inner, grid.status_h, cf)
   for i = 1, #views do
-    place(self, views[i].button, pad + (i - 1) * (grid.tab_w + grid.gap), grid.tab_y, grid.tab_w, row_h, cf)
+    place(self, views[i].button, Layout.tab_left(grid, i), grid.tab_y, grid.tab_w, row_h, cf)
     place(self, views[i].page, pad, grid.body_y, grid.inner, grid.page_h)
   end
   for i = 1, #n.attr_rows do
-    local row, ry = n.attr_rows[i], (i - 1) * grid.step
+    local row, ry = n.attr_rows[i], Layout.row_top(0, grid.step, i)
     place(self, row.label, 0, ry, grid.label_w, row_h, cf)
     place(self, row.value, grid.value_x, ry, grid.value_w, row_h, cf)
     place(self, row.minus, grid.minus_x, ry, grid.delta_w, row_h, cf)
@@ -261,10 +261,10 @@ local function layout_nodes(self, _, sh)
   place(self, n.body_sl, 0, 0, grid.label_w, row_h, cf)
   place(self, n.body_sv, grid.value_x, 0, grid.body_value_w, row_h, cf)
   for index, node in ipairs(n.body_btns) do place(self, node, Layout.gm_cell(grid, index, 3, 1)) end
-  place(self, n.body_segl, 0, grid.step * 2, grid.label_w, row_h, cf)
-  place(self, n.body_segv, grid.value_x, grid.step * 2, grid.body_value_w, row_h, cf)
+  place(self, n.body_segl, 0, grid.segment_y, grid.label_w, row_h, cf)
+  place(self, n.body_segv, grid.value_x, grid.segment_y, grid.body_value_w, row_h, cf)
   for index, node in ipairs(n.skill_btns) do place(self, node, Layout.gm_cell(grid, index, 2, 0)) end
-  place(self, n.skill_clear, Layout.gm_cell(grid, 1, 1, math.ceil(#n.skill_btns / 2)))
+  place(self, n.skill_clear, Layout.gm_cell(grid, 1, 1, grid.skill_rows))
   place(self, n.imm_label, Layout.gm_cell(grid, 1, 1, 0))
   for index, node in ipairs(n.imm_btns) do place(self, node, Layout.gm_cell(grid, index, 2, 1)) end
   for index, node in ipairs(n.quick_btns) do place(self, node, Layout.gm_cell(grid, index, 1, 0)) end

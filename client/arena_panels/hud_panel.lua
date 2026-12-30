@@ -9,8 +9,8 @@ local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 
 local TICK_RATE, SKILL_ICONS = Kernel.Config.TICK_RATE, PanelBase.SKILL_ICONS
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
+local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
+local scaled_font = Layout.Util.scaled_font
 
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
 local PULSE_DURATION_S = 0.22
@@ -200,42 +200,27 @@ function HudPanel:Init()
 end
 
 local function layout_nodes(self, _, sh)
-  local f = self._frame
-  local scale, pad, row_h, row_gap = f.scale, f.hud_pad, f.hud_row_height, f.hud_row_gap
-  local vgap, cap_f, val_f = s4(8, scale, 4), font(Tokens.FONT_SIZE.CAPTION, scale), font(Tokens.FONT_SIZE.BODY, scale)
-
-  local card = f.hud_card
-  place(self, self._card_bg, card.x, card.y, card.w, card.h, nil, sh)
-  local inner_w, cap_w = card.w - pad * 2, s4(104, scale, 64)
-  if cap_w > inner_w - vgap - 32 then cap_w = math.max(32, math.floor(inner_w * 0.48)) end
-  local val_w = math.tointeger(max1(inner_w - cap_w - vgap))
+  local f, sl = self._frame, self._sl
+  Layout.hud_grid(f, sl)
+  local cap_f = scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
+  local val_f = scaled_font(Tokens.FONT_SIZE.BODY, f.scale, Layout.MIN_FONT_SIZE)
+  PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
   for i = 1, #self._stat_rows do
-    local row, ry = self._stat_rows[i], pad + (i - 1) * (row_h + row_gap)
-    place(self, row.caption, pad, ry, cap_w, row_h, cap_f)
-    place(self, row.value, pad + cap_w + vgap, ry, val_w, row_h, val_f)
+    local row, ry = self._stat_rows[i], Layout.row_top(f.hud_pad, sl.stat_step, i)
+    place(self, row.caption, f.hud_pad, ry, sl.caption_w, f.hud_row_height, cap_f)
+    place(self, row.value, sl.value_x, ry, sl.value_w, f.hud_row_height, val_f)
   end
-
-  local st, sl = f.hud_status, self._sl
-  place(self, self._status_bg, st.x, st.y, st.w, st.h, nil, sh)
-  local s_pad, s_h, s_gap = f.status_pad, f.status_row_height, f.status_row_gap
-  local s_in_w, icon_sz = st.w - s_pad * 2, math.max(16, math.min(s_h, round4(32 * scale)))
-  local name_w = math.min(s4(120, scale, 68), math.max(48, math.floor((s_in_w - icon_sz - vgap * 2) * 0.58)))
-  local time_w = math.tointeger(max1(s_in_w - icon_sz - name_w - vgap * 2))
-  local icon_off, name_x = math.floor((s_h - icon_sz) * 0.5), s_pad + icon_sz + vgap
-  local time_x = name_x + name_w + vgap
   for i = 1, #self._status_rows do
-    local row, ry = self._status_rows[i], s_pad + (i - 1) * (s_h + s_gap)
-    place(self, row.icon, s_pad, ry + icon_off, icon_sz, icon_sz)
-    place(self, row.name, name_x, ry, name_w, s_h, cap_f)
-    place(self, row.time, time_x, ry, time_w, s_h, cap_f)
+    local row = self._status_rows[i]
+    local ry, icon_y = Layout.status_row(sl, i)
+    place(self, row.icon, sl.pad, icon_y, sl.icon, sl.icon)
+    place(self, row.name, sl.name_x, ry, sl.name_w, sl.row_h, cap_f)
+    place(self, row.time, sl.time_x, ry, sl.time_w, sl.row_h, cap_f)
   end
-  sl.x, sl.y, sl.w, sl.full_h, sl.pad, sl.row_h, sl.gap = st.x, st.y, st.w, st.h, s_pad, s_h, s_gap
-  sl.icon_off, sl.name_x, sl.time_x, sl.ready = icon_off, name_x, time_x, true
-
-  local sb, icon_r, cap_r, sn = f.skill_button, f.skill_button_icon, f.skill_button_caption, self._skill_cast_nodes
-  place(self, sn[1], sb.x, sb.y, sb.w, sb.h, nil, sh)
-  place(self, sn[2], icon_r.x, icon_r.y, icon_r.w, icon_r.h)
-  place(self, sn[3], cap_r.x, cap_r.y, cap_r.w, cap_r.h, cap_f)
+  local sn = self._skill_cast_nodes
+  PanelBase.place_rect(self, sn[1], f.skill_button, nil, sh)
+  PanelBase.place_rect(self, sn[2], f.skill_button_icon)
+  PanelBase.place_rect(self, sn[3], f.skill_button_caption, cap_f)
 end
 
 project = function(self, width, height, visible, mask)
@@ -251,14 +236,14 @@ project = function(self, width, height, visible, mask)
       local row = self._status_rows[i]
       if mask & (1 << (i - 1)) ~= 0 then
         active = active + 1
-        local ry = sl.pad + (active - 1) * (sl.row_h + sl.gap)
-        place(self, row.icon, sl.pad, ry + sl.icon_off)
+        local ry, icon_y = Layout.status_row(sl, active)
+        place(self, row.icon, sl.pad, icon_y)
         place(self, row.name, sl.name_x, ry)
         place(self, row.time, sl.time_x, ry)
       end
     end
-    local box_h = active > 0 and (sl.pad * 2 + active * sl.row_h + (active - 1) * sl.gap) or sl.full_h
-    place(self, self._status_bg, sl.x, sl.y, sl.w, box_h, nil, self._layout_height)
+    local status = self._frame.hud_status
+    place(self, self._status_bg, status.x, status.y, status.w, Layout.status_height(sl, active), nil, self._layout_height)
     sl.mask = mask
   end
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes

@@ -4,8 +4,7 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 
-local LayoutUtil = Layout.Util
-local round4, scaled_font, valid_resolution = LayoutUtil.round4, LayoutUtil.scaled_font, LayoutUtil.valid_resolution
+local valid_resolution = Layout.Util.valid_resolution
 local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，禁止修改字段: "
 
 ---@class ClientPanelNode
@@ -162,14 +161,6 @@ function PanelBase.project_snake_stats(panel, sv, score_n, seg_n, sp_n, sz_n, mg
   PanelBase.expect(panel, sz_n, "set_text", attr.size_tier_text)
   PanelBase.expect(panel, mg_n, "set_text", attr.magnet_tier_text)
 end
-
----@return integer
-function PanelBase.s4(base, scale, min_v) return math.max(min_v, round4(base * scale)) end
-
-function PanelBase.max1(v) return v < 1 and 1 or v end
-
----@return integer
-function PanelBase.font(base, scale) return scaled_font(base, scale, Layout.MIN_FONT_SIZE) end
 
 function PanelBase.bump(state) state:set(state:now() + 1) end
 
