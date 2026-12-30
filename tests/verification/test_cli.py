@@ -14,6 +14,23 @@ def cli(*args):
 
 
 class Plan(unittest.TestCase):
+    def test_isolated_hook_invokes_staged_profile_and_propagates_failure(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            root = Path(folder).resolve()
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath",
+                       GIT_CONFIG_VALUE_0=str(root / ".git/hooks"))
+            subprocess.run(["git", "init", "-q", root], env=env, check=True)
+            for _ in range(2):
+                subprocess.run(["lua", "tools/cli.lua", "git-hook-init", "--root", root],
+                               env=env, check=True, capture_output=True)
+            (root / "tools").mkdir()
+            (root / "tools/verify.py").write_text(
+                "import sys\nsys.exit(7 if sys.argv[1:] == ['precommit', '--staged'] else 8)\n")
+            result = subprocess.run(["git", "hook", "run", "pre-commit"], cwd=root, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 7, result.stderr)
+
     def test_edit_does_not_require_java_or_run_deep_checks(self):
         result = cli("edit", "--path", "server/gate/purchase.lua", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)

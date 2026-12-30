@@ -11,8 +11,8 @@ M.HOOK_BODY = table.concat({
   M.MANAGED_HEADER .. "；不同内容的既有 hook 不会被覆盖。",
   "repo_root=$(git rev-parse --show-toplevel) || exit 1",
   'cd "$repo_root" || exit 1',
-  "lua tools/cli.lua test quick --compact || exit $?",
-  "exec lua tools/cli.lua emmylua",
+  "if command -v python >/dev/null 2>&1; then exec python tools/verify.py precommit --staged; fi",
+  "exec python3 tools/verify.py precommit --staged",
   "",
 }, "\n")
 
@@ -23,7 +23,7 @@ local USAGE_TEXT = {
   不为质量工具做准备；质量工具由 dsh-uml-viewer 插件自带。
 ]],
   ["git-hook-init"] = [[用法: lua tools/cli.lua git-hook-init [--root <检出根>]
-  安装本地 pre-commit，提交前依次运行 lua tools/cli.lua test quick --compact 与 lua tools/cli.lua emmylua。
+  安装本地 pre-commit，提交前运行 python tools/verify.py precommit --staged。
   --root  目标检出根，默认当前仓库；重复执行幂等，自家旧版 hook 自动升级，不覆盖其他 hook。
 ]],
 }
@@ -54,17 +54,25 @@ local function is_managed(body)
   return false
 end
 
+local function ensure_executable(path, result)
+  if package.config:sub(1, 1) == "/" then
+    local code, output = seam.capture({ argv = { "chmod", "+x", path } })
+    if code ~= 0 then return nil, "设置 pre-commit 可执行权限失败：" .. tostring(output), 1 end
+  end
+  return path, result, 0
+end
+
 function M.install(root)
   local path, err, code = M.hook_path(root)
   if not path then return nil, err, code end
   local existing = seam.read_file(path)
   if existing ~= nil then
-    if existing == M.HOOK_BODY then return path, "unchanged", 0 end
+    if existing == M.HOOK_BODY then return ensure_executable(path, "unchanged") end
     if not is_managed(existing) then return nil, "已有不同的 pre-commit，拒绝覆盖: " .. path, 1 end
   end
   local ok, werr = seam.write_file(path, M.HOOK_BODY)
   if not ok then return nil, (existing and "升级" or "安装") .. " pre-commit 失败: " .. tostring(werr), 1 end
-  return path, existing and "updated" or "installed", 0
+  return ensure_executable(path, existing and "updated" or "installed")
 end
 
 function M.main(args, env)

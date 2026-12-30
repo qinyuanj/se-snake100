@@ -25,7 +25,7 @@ M.commands = {
   { name = "emmylua", mod = "tools.emmylua",
     summary = "EmmyLua 诊断门禁：emmylua [--update-baseline]（基线外诊断失败）" },
   { name = "git-hook-init", mod = "tools.git_hooks",
-    summary = "安装本地 pre-commit（提交前运行 test quick --compact 与 emmylua；幂等不覆盖其他 hook）" },
+    summary = "安装本地 pre-commit（python tools/verify.py precommit --staged；幂等不覆盖其他 hook）" },
   { name = "worktree-init", mod = "tools.git_hooks",
     summary = "把新 worktree 补齐到能跑 test full（安装 pre-commit；幂等）" },
 }
