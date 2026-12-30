@@ -210,6 +210,7 @@ describe("client ArenaView 快照投影与相机行为", function()
       gold_beans = 100, paradise_coins = 50, lifetime_revive_count = 2, session_revive_count = 1,
       upgrades = { SNAKE_BODY = 1, SPEED = 2, SIZE = 3, MAGNET = 4, REVIVE_TIME_CARD = 5 }, shop = shop,
       revive = { death_x_m = 1.25, death_y_m = -2.5, remaining_ticks = 120, total_ticks = 240,
+        death_cause = "Scalpel", pre_death_score = 48, pre_death_segments = 4, pre_death_held_skill = "InkBomb",
         available_modes = modes },
     })
     local segs = { { x_m = -1, y_m = 0 }, { x_m = -2, y_m = 0 }, { x_m = -3, y_m = 0 }, { x_m = -4, y_m = 0 } }
@@ -222,6 +223,7 @@ describe("client ArenaView 快照投影与相机行为", function()
       session_revive_count = 1 })
     fields(lp_v.upgrades, { SNAKE_BODY = 1, REVIVE_TIME_CARD = 5 })
     fields(lp_v.revive, { death_x_m = 1.25, death_y_m = -2.5, remaining_ticks = 120, total_ticks = 240,
+      death_cause = "Scalpel", pre_death_score = 48, pre_death_segments = 4, pre_death_held_skill = "InkBomb",
       available_modes = { "free", "paradise_coin", "keep_revive" } })
     fields(lp_v.shop.SNAKE_BODY, { level = 2, max_level = 20, price_gold_beans = 5, at_max_level = false,
       unavailable = false })
@@ -237,6 +239,7 @@ describe("client ArenaView 快照投影与相机行为", function()
     assert_ro({
       { lp_v, "gold_beans", 1 }, { lp_v.upgrades, "SNAKE_BODY", 99 }, { lp_v.revive, "remaining_ticks", 1 },
       { lp_v.revive, "death_x_m", 9 }, { lp_v.revive, "death_y_m", -9 },
+      { lp_v.revive, "pre_death_score", 9 }, { lp_v.revive, "pre_death_held_skill", "FireRing" },
       { lp_v.revive.available_modes, 1, "keep_revive" }, { lp_v.shop.SNAKE_BODY, "level", 9 },
       { lp_v.shop.SNAKE_BODY, "unavailable", true },
     })
@@ -255,12 +258,14 @@ describe("client ArenaView 快照投影与相机行为", function()
 
     local s1 = make_shop({ at_max_level = false, level = 2, unavailable = true })
     local rev_u = { death_x_m = -6.5, death_y_m = 8.25, remaining_ticks = 150, total_ticks = 180,
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
       available_modes = { "free" } }
     local lp_u = make_lp({ gold_beans = 50, paradise_coins = 20, shop = s1, revive = rev_u })
     local snap_u = make_snap(3, 25, {}, {}, lp_u)
     assert.is_true(av:receive_message(snap_u))
     assert.is_true(v.local_player.shop.SPEED.unavailable and not v.local_player.shop.SNAKE_BODY.unavailable)
-    fields(v.local_player.revive, { death_x_m = -6.5, death_y_m = 8.25 })
+    fields(v.local_player.revive, { death_x_m = -6.5, death_y_m = 8.25, death_cause = "wall",
+      pre_death_score = 10, pre_death_segments = 1, pre_death_held_skill = NIL })
     s1.SPEED.unavailable, snap_u.local_player.shop.SPEED.unavailable = false, false
     assert.is_true(v.local_player.shop.SPEED.unavailable)
     av:advance(TICK_S)

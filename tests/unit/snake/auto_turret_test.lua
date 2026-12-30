@@ -303,7 +303,9 @@ describe("server.arena 公开门面：AutoTurret 自动炮台", function()
     local snap, evs = cast_at(sim, "acc-caster", 3, SKILLS.AUTO_TURRET, 104)
     local caster, turret = H.find_snake(snap, "acc-caster"), snap.placed[1]
     assert.is_true(H.find_snake(snap, "acc-victim") == nil and sim:snapshot("acc-caster").local_player.revive == nil)
-    assert.is_not_nil(sim:snapshot("acc-victim").local_player.revive)
+    assert_fields(sim:snapshot("acc-victim").local_player.revive, {
+      death_cause = "AutoTurret", pre_death_score = 10, pre_death_segments = 1, pre_death_held_skill = H.NIL,
+    })
 
     local drops = H.drops_in_snapshot(snap)
     local hit_drop = drops[1].cooldown_entity_id ~= nil and drops[1] or drops[2]

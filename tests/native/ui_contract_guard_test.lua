@@ -206,7 +206,8 @@ local function full_revive_snap()
     tick = 100,
     local_player = {
       entity_id = 7, shop = shop,
-      revive = { total_ticks = 240, remaining_ticks = 180, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
+      revive = { total_ticks = 240, remaining_ticks = 180, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE },
+        death_cause = "DisguiseMine", pre_death_score = 5129, pre_death_segments = 512, pre_death_held_skill = "InkBomb" },
     },
   }
 end
@@ -237,6 +238,7 @@ local function revive_shop_snap(card_level, card_max, card_maxed)
     local_player = {
       entity_id = 7, gold_beans = 320, paradise_coins = 48, shop = shop,
       revive = { total_ticks = 300, remaining_ticks = 150,
+        death_cause = "Scalpel", pre_death_score = 39, pre_death_segments = 3,
         available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
     },
   }
@@ -601,7 +603,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     for _, shot in ipairs(CART_SHOTS) do
       assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
       local nodes = factory.nodes
-      for _, page in ipairs({ { "复活等待", 5, nodes.revive_open_shop_button }, { "永久强化", 6, nodes.revive_shop_back_button } }) do
+      for _, page in ipairs({ { "复活等待", 7, nodes.revive_open_shop_button }, { "永久强化", 6, nodes.revive_shop_back_button } }) do
         assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, page[1])
         local content_count = 0
         for _, node in ipairs(factory.order) do
@@ -669,6 +671,43 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
       end
       assert.is_true(nodes.revive_shop_back_button:simulate_click())
+      assert.are.equal(created, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("复活三层决策按序显示，双卡主按钮在设计基准高 64 至 72 像素，待确认不溢字", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    assert.is_true(panel:begin_revive("paradise_coin", "pending"))
+    local nodes, created = factory.nodes, factory.create_count
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert_clean(factory.order, width, height, tag)
+      local header = nodes.revive_countdown_card:world_rect()
+      local summary = nodes.revive_summary_card:world_rect()
+      local hint = nodes.revive_auto_hint:world_rect()
+      local shop = nodes.revive_open_shop_button:world_rect()
+      assert.is_true(header.y + header.h < summary.y and hint.y + hint.h < shop.y, tag)
+      for _, mode in ipairs({ "paradise_coin", "keep_revive" }) do
+        local prefix = "revive_mode_" .. mode
+        local card = nodes[prefix .. "_card"]:world_rect()
+        local button = nodes[prefix .. "_button"]:world_rect()
+        assert.is_true(summary.y + summary.h < card.y and card.y + card.h < hint.y, tag)
+        assert.are.equal("待确认", nodes[prefix .. "_status"].Text)
+        assert.is_false(nodes[prefix .. "_button"].TouchEnabled)
+        if width >= 1920 and height >= 1080 then
+          assert.is_true(button.h >= 64 and button.h <= 72, tag .. " 主按钮高度 " .. button.h)
+        end
+        assert.is_true(button.h >= 44, tag .. " 主按钮高度 " .. button.h)
+      end
+      for _, node in ipairs(factory.order) do
+        if node.kind == "EUITextLabel" and node:is_effectively_visible() then assert_text_fits(node, tag) end
+      end
       assert.are.equal(created, factory.create_count)
     end
     panel:dispose()
@@ -818,7 +857,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       { "revive_shop_SNAKE_BODY_name", 18 }, { "revive_shop_SNAKE_BODY_price", 18 },
       { "revive_shop_SNAKE_BODY_level", 18 }, { "revive_mode_keep_revive_price", 18 },
       { "revive_countdown_effect", 16 }, { "revive_feedback_text", 16 },
-      { "revive_death_cause", 16 }, { "revive_mode_paradise_coin_status", 16 },
+      { "revive_death_cause", 22 }, { "revive_mode_paradise_coin_status", 16 },
       { "revive_shop_SNAKE_BODY_button", 18 }, { "revive_mode_keep_revive_button", 18 },
     }
     for _, f in ipairs(fonts) do
@@ -1107,7 +1146,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         and n.revive_mode_keep_revive_effect.FontSize == exp[3] and n.revive_feedback_text.FontSize == exp[3], tag)
       assert.is_true(n.revive_shop_SNAKE_BODY_button._label.FontSize == exp[4]
         and n.revive_mode_keep_revive_button._label.FontSize == exp[4], tag)
-      assert.is_true(n.revive_death_cause.FontSize == exp[5] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
+      assert.is_true(n.revive_death_cause.FontSize == exp[1] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
         tag)
       panel:dispose()
     end
