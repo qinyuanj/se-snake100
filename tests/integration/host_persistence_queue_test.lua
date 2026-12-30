@@ -346,10 +346,13 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     same({ ranked = true, rank = 201, value = 0 }, latest().self_entry)
     for idx = 1, 6300 do kills_s.data["below-" .. idx] = 0 end
     ok_t(Host.refresh_leaderboard(KILLS))
-    same({ ranked = true, value = 0 }, latest().self_entry)
+    same({ ranked = true, value = 0, rank_unavailable = true }, latest().self_entry)
+    kills_s.data.mine = 5
+    ok_t(Host.refresh_leaderboard(KILLS))
+    same({ ranked = false, value = 0, rank_unavailable = true }, latest().self_entry)
     kills_s.data.mine = nil
     ok_t(Host.refresh_leaderboard(KILLS))
-    assert.is_nil(latest().self_entry)
+    same({ ranked = false, value = 0, rank_unavailable = true }, latest().self_entry)
   end)
 
   it("运维广播拒绝含本人行的整包，刷新返回值不得污染后续接收者", function()

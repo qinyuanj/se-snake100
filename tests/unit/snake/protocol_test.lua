@@ -406,6 +406,11 @@ describe("双端协议与安全编解码", function()
     local dec = assert_rt(snap)
     H.assert_fields(dec.snakes[1], { held_skill = "GoldenBell", skill_cast_seq = 9 })
     H.assert_fields(dec.snakes[1].buffs, { mud_slowed = true, mud_slowed_ticks = 147 })
+    local lb = assert_rt(new_msg(T.LEADERBOARD, 35, {
+      board = "kills", data_version = 1, entries = {},
+      self_entry = { ranked = false, value = 5, rank_unavailable = true },
+    }))
+    H.assert_fields(lb.self_entry, { ranked = false, value = 5, rank_unavailable = true })
     for _, case in ipairs({
       { function(s) s.snakes[1].skill_cast_seq = -1 end, E.INVALID_FIELD },
       { function(s) s.snakes[1].skill_cast_seq = nil end, E.MISSING_FIELD },

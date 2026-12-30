@@ -515,10 +515,20 @@ end
 function Persistence:leaderboard_self(board, aid, index)
   local record = self._records[aid]
   if not record or self:get_status(aid) ~= STATUS.LOADED then return nil end
-  local entry, value = index.by_account[aid], record[BOARD_FIELDS[board]]
-  if not entry and not index.complete then return nil end
-  if entry and entry.value ~= value then return nil end
-  return { ranked = entry ~= nil, rank = entry and entry.rank, value = value }
+  local value = record[BOARD_FIELDS[board]]
+  if value == nil then return nil end
+  local entry = index.by_account[aid]
+  if entry ~= nil and entry.value == value and entry.rank ~= nil then
+    return { ranked = true, rank = entry.rank, value = value }
+  end
+  -- 扫描未覆盖本人或榜单与档案暂不同步：保留权威档案累计值，绝不猜测名次。
+  if entry ~= nil and entry.value ~= value then
+    return { ranked = false, value = value, rank_unavailable = true }
+  end
+  if not index.complete then
+    return { ranked = entry ~= nil, value = value, rank_unavailable = true }
+  end
+  return { ranked = false, value = value }
 end
 
 function Persistence:read_leaderboard(board, limit, is_current, include_personal)

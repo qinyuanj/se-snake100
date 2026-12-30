@@ -302,7 +302,7 @@ local MESSAGE_DEFINITIONS = {
     }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
     { "self_entry", t_obj({
       { "ranked", T_BOOL }, { "value", COUNT }, { "rank", t_int(1, LIMITS.MAX_RANK), true },
-      { "display_name", DISPLAY_NAME, true },
+      { "display_name", DISPLAY_NAME, true }, { "rank_unavailable", T_BOOL, true },
     }), true },
   }),
 }

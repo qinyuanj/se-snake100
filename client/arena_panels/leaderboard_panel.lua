@@ -222,13 +222,17 @@ function LeaderboardPanel:apply_message(message)
   local mine, personal = message.self_entry, state.personal
   local changed = state.backing.self_entry ~= nil and mine == nil
   if mine ~= nil then
+    local unavailable = type(mine) == "table" and mine.rank_unavailable == true
     if type(mine) ~= "table" or type(mine.ranked) ~= "boolean" or not is_int_range(mine.value, 0, MAX_SCORE)
+      or (mine.rank_unavailable ~= nil and type(mine.rank_unavailable) ~= "boolean")
       or (mine.rank ~= nil and (not mine.ranked or not is_int_range(mine.rank, 1, MAX_RANK)))
+      or (unavailable and mine.rank ~= nil)
       or not valid_name(mine.display_name) then return false, ERRORS.INVALID_FIELD end
     changed = state.backing.self_entry == nil or personal.ranked ~= mine.ranked or personal.rank ~= mine.rank
       or personal.value ~= mine.value or personal.display_name ~= mine.display_name
-    personal.ranked, personal.rank, personal.value, personal.display_name =
-      mine.ranked, mine.rank, mine.value, mine.display_name
+      or personal.unavailable ~= unavailable
+    personal.ranked, personal.rank, personal.value, personal.display_name, personal.unavailable =
+      mine.ranked, mine.rank, mine.value, mine.display_name, unavailable
   end
   state.backing.self_entry = mine and state.personal_view or nil
   local entries, old_count, accepted = state.entries, #state.entries, 0
@@ -392,7 +396,7 @@ function LeaderboardPanel:attach_spoke(builder)
     project_entries(panel, board, battle)
     local mine = board and board.self_entry
     set_visible_list(panel, st.personal, st.states[id] ~= nil)
-    expect(panel, st.rank, "set_text", "我的名次 " .. personal_rank(mine))
+    expect(panel, st.rank, "set_text", mine and mine.unavailable and "名次暂不可用" or "我的名次 " .. personal_rank(mine))
     expect(panel, st.value, "set_text", mine and number_text(mine.value) or "—")
   end)
 end
