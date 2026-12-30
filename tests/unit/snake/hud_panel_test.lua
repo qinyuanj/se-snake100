@@ -14,8 +14,8 @@ for _, id in ipairs(STATUS_IDS) do
   for _, sfx in ipairs({ "_icon", "_name", "_time" }) do ALL_STATUS[#ALL_STATUS + 1] = "status_" .. id .. sfx end
 end
 local VP_SPECS = {
-  ["1920x1080"] = { 1, 24, 28 }, ["1920x886"] = { 886 / 1080, 20, 23 },
-  ["1280x720"] = { 2 / 3, 16, 19 }, ["720x1280"] = { 0.55, 16, 16 },
+  ["1920x1080"] = { 1, 24, 28, 32 }, ["1920x886"] = { 886 / 1080, 20, 23, 26 },
+  ["1280x720"] = { 2 / 3, 16, 19, 21 }, ["720x1280"] = { 0.55, 16, 16, 18 },
 }
 
 local function segs(cnt)
@@ -89,8 +89,8 @@ local function assert_layout(f, sw, sh, stacks)
       assert_in(r, vp, it.name)
       if it.parent ~= nil then assert_in(r, it.parent:world_rect(), it.name) end
       if it.kind == "EUITextLabel" then
-        local exp = it.name:match("_value$") and spec[3] or spec[2]
-        assert.is_true(it.FontSize == exp and it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.BODY, it.name)
+        local exp = it == n.skill_cast_caption and spec[4] or it.name:match("_value$") and spec[3] or spec[2]
+        assert.is_true(it.FontSize == exp and it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.SUBTITLE, it.name)
       end
     end
   end
@@ -115,8 +115,8 @@ local function assert_layout(f, sw, sh, stacks)
     assert.is_true(br.x == sb.x and br.y == sb.y and br.w == sb.w and br.h == sb.h, "skill_cast_button")
     assert.is_true(br.w == br.h and ir.w == ir.h, "skill_cast_icon")
     assert_in(ir, br, "skill_cast_icon")
-    assert.is_true(ir.y + ir.h <= scr.y, "skill_cast_icon")
-    assert_in(scr, br, "skill_cast_caption")
+    assert.is_true(scr.y + scr.h < br.y, "skill_cast_caption")
+    assert_in(scr, n.skill_cast_badge:world_rect(), "skill_cast_caption")
   end
 end
 
@@ -372,15 +372,17 @@ describe("client.arena_panels HUD 面板", function()
     for _, vc in ipairs({
       { 1920, 1080, true, {
         { nil, nil, { { "hud_card_bg", 144, 204, 348, 244 }, { "hud_status_bg", 144, 460, 348, 268 },
-          { "skill_cast_button", 1764, 948, 108, 108 } } },
-        { 1764, 948, { { "skill_cast_icon", 22, 4, 64, 64 }, { "skill_cast_caption", 4, 72, 100, 32, 24 } } },
+          { "skill_cast_button", 1584, 764, 224, 224 } } },
+        { 1584, 764, { { "skill_cast_icon", 40, 40, 144, 144 } } },
+        { 1600, 700, { { "skill_cast_caption", 0, 0, 192, 56, 32 } } },
       }, true },
       { 1920, 886, true, {
         { nil, nil, { { "hud_card_bg", 144, 168, 284, 196 }, { "hud_status_bg", 144, 372, 284, 212 },
-          { "skill_cast_button", 1744, 770, 88, 88 } } },
+          { "skill_cast_button", 1644, 626, 184, 184 } } },
         { 144, 168, { { "stat_score_caption", 12, 12, 84, 28, 20 }, { "stat_score_value", 104, 12, 168, 28, 23 },
           { "stat_magnet_caption", 12, 156, 84, 28 }, { "stat_magnet_value", 104, 156, 168, 28 } } },
-        { 1744, 770, { { "skill_cast_icon", 20, 4, 48, 48 }, { "skill_cast_caption", 4, 56, 80, 28, 20 } } },
+        { 1644, 626, { { "skill_cast_icon", 32, 32, 120, 120 } } },
+        { 1656, 574, { { "skill_cast_caption", 0, 0, 160, 44, 26 } } },
         { 144, 372, { { "status_speed_boots_icon", 12, 12, 28, 28 }, { "status_speed_boots_name", 48, 12, 100, 28, 20 },
           { "status_speed_boots_time", 156, 12, 116, 28 }, { "status_protection_time", 156, 172, 116, 28 } } },
       } },
@@ -634,7 +636,8 @@ describe("client.arena_panels HUD 面板", function()
     p:Update(vsnake({ held_skill = "GoldenBell" }))
     assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible())
     assert.is_true(btn.TouchEnabled == true)
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    local disc = n.skill_cast_disc
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_true(icon.Image == "official://image/14095" and cap.Text == "金钟罩")
     H.assert_fields(p:view(), { held_skill = "GoldenBell", held_skill_name = "金钟罩", held_skill_icon = "official://image/14095" })
 
@@ -650,10 +653,10 @@ describe("client.arena_panels HUD 面板", function()
     assert.are.equal(img_writes, icon.set_image_calls)
 
     btn.OnTouchBegan:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
     assert.are.equal(0, calls)
     btn.OnTouchEnded:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_true(btn:simulate_click())
     assert.are.equal(1, calls)
 
@@ -668,10 +671,10 @@ describe("client.arena_panels HUD 面板", function()
 
     p:Update(vsnake({ held_skill = "InkBomb" }))
     btn.OnTouchBegan:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
     p:Update(vsnake({ score = 1 }))
     assert.is_false(btn:is_effectively_visible())
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_false(btn.TouchEnabled)
     btn.OnClicked:Fire()
     assert.are.equal(1, calls)
@@ -693,11 +696,11 @@ describe("client.arena_panels HUD 面板", function()
       assert.is_true(br.w == br.h and br.w > 0, vp[1] .. "x" .. vp[2])
       local fi, fc = frame.skill_button_icon, frame.skill_button_caption
       assert.are.same({ x = br.x + fi.x, y = br.y + fi.y, w = fi.w, h = fi.h }, ir, "icon 子矩形由布局真源提供")
-      assert.are.same({ x = br.x + fc.x, y = br.y + fc.y, w = fc.w, h = fc.h }, cr, "caption 子矩形由布局真源提供")
+      assert.are.same(fc, cr, "独立名签由布局真源提供")
       assert.is_true(ir.w == ir.h, "icon 1:1")
-      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, "icon inside")
-      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, "cap inside")
-      assert.are.equal(spec[2], cap.FontSize)
+      assert_in(ir, br, "icon inside")
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h < br.y, "cap outside")
+      assert.are.equal(spec[4], cap.FontSize)
       assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
       assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     end

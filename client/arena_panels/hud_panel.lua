@@ -148,10 +148,13 @@ function HudPanel:Init()
     }
   end
   local sk_btn = PanelBase.create_image(self, "skill_cast_button", {
-    image = Tokens.ASSET.CIRCLE, color = C.HUD_SKILL_RING, touch_enabled = true,
+    image = Tokens.ASSET.CIRCLE, color = C.HUD_SKILL_CLEAR, touch_enabled = true,
     swallow_touch = true, z_order = Z.HUD_ACCENT,
   }, "direct")
   if sk_btn.set_disabled ~= nil then sk_btn:set_disabled(true) end
+  local disc = PanelBase.create_image(self, "skill_cast_disc", {
+    parent = sk_btn, image = Tokens.ASSET.CIRCLE, color = C.HUD_SKILL_RING, z_order = ZC,
+  }, "direct")
   local sk_icon = PanelBase.create_image(self, "skill_cast_icon", {
     parent = sk_btn, image = EMPTY_TEXT, color = C.TINT_WHITE, z_order = Z.HUD_ACCENT,
   }, "direct")
@@ -162,19 +165,21 @@ function HudPanel:Init()
       parent = sk_icon, image = Tokens.ASSET.BLOCK, z_order = Z.HUD_ACCENT + index,
     }, "direct")
   end
-  local sk_cap = cl(self, "skill_cast_caption", sk_btn, C.HUD_TEXT, true, F.CAPTION, "center", Z.HUD_ACCENT,
+  local badge = PanelBase.create_image(self, "skill_cast_badge",
+    PanelBase.card_opts(nil, C.HUD_SURFACE, ZC, Tokens.STRETCH.HUD_CARD, Tokens.OPACITY.HUD_SURFACE), "direct")
+  local sk_cap = cl(self, "skill_cast_caption", badge, C.HUD_TEXT, true, F.SUBTITLE, "center", Z.HUD_ACCENT,
     EMPTY_TEXT, "direct_text")
-  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap }
+  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, badge }
   local function cast_ready()
     return not self._disposed and self._visible:now() == true and self._view.held_skill ~= nil
   end
   local function set_pressed(pressed)
     if self._disposed or self._skill_cast_pressed == pressed then return end
     self._skill_cast_pressed = pressed
-    if sk_btn.set_rgba ~= nil then
+    if disc.set_rgba ~= nil then
       local color = pressed and C.HUD_SKILL_RING_PRESS or C.HUD_SKILL_RING
-      expect(self, sk_btn, "set_rgba", color)
-      sk_btn:set_rgba(color)
+      expect(self, disc, "set_rgba", color)
+      disc:set_rgba(color)
     end
     PanelBase.bump(self._revision)
     PanelBase.sync(self, project)
@@ -226,7 +231,9 @@ local function layout_nodes(self, _, sh)
   local sn = self._skill_cast_nodes
   PanelBase.place_rect(self, sn[1], f.skill_button, nil, sh)
   PanelBase.place_rect(self, sn[2], f.skill_button_icon)
-  PanelBase.place_rect(self, sn[3], f.skill_button_caption, cap_f)
+  PanelBase.place_rect(self, sn[4], f.skill_button_disc)
+  PanelBase.place_rect(self, sn[5], f.skill_button_caption, nil, sh)
+  place(self, sn[3], 0, 0, f.skill_button_caption.w, f.skill_button_caption.h, f.skill_caption_font)
 end
 
 project = function(self, width, height, visible, mask)
@@ -257,8 +264,8 @@ project = function(self, width, height, visible, mask)
   set_visible_list(self, self._stat_vis, visible)
   set_visible_list(self, sn, skill_shown)
   if not skill_shown and self._skill_cast_pressed then self._skill_cast_pressed = false end
-  if sn[1].set_rgba ~= nil then
-    expect(self, sn[1], "set_rgba",
+  if sn[4].set_rgba ~= nil then
+    expect(self, sn[4], "set_rgba",
       (skill_shown and self._skill_cast_pressed) and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
   end
   if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown) end

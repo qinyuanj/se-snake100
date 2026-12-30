@@ -35,6 +35,7 @@ Tokens.COLOR = {
   TINT_WHITE = rgb(255, 255, 255), -- 贴图原色（不叠加染色）
   -- 战斗态半透冷暗 HUD
   HUD_SURFACE = rgb(20, 30, 48),
+  HUD_SKILL_CLEAR = { 255, 255, 255, 0 },
   HUD_SKILL_RING = rgb(34, 48, 72), HUD_SKILL_RING_PRESS = rgb(64, 96, 144),
   HUD_TEXT = rgb(240, 245, 255), HUD_LABEL = rgb(168, 184, 212), HUD_ACCENT = rgb(255, 214, 86),
   -- 明亮浅白弹窗与奶白子卡
