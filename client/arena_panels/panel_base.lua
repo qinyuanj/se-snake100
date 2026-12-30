@@ -102,6 +102,10 @@ function PanelBase.is_int_range(v, lo, hi)
     and v == math.floor(v) and v >= lo and v <= hi
 end
 
+function PanelBase.can_preorder(player)
+  return type(player) == "table" and player.entity_id == nil and player.revive == nil and type(player.shop) == "table"
+end
+
 function PanelBase.find_local_snake(source, local_account_id)
   if type(source) ~= "table" or type(source.snakes) ~= "table" then return nil end
   local snakes, eid = source.snakes, source.local_entity_id

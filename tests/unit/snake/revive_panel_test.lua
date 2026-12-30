@@ -10,7 +10,7 @@ local Config, LayoutUtil, Tokens = Kernel.Config, UiKit.LayoutUtil, UiKit.Tokens
 local UP, MODES, REASONS, C, MT =
   Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS, Tokens.COLOR, Protocol.MESSAGE_TYPES
 local SHOP_ORDER = { "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }
-local CARD_KEYS = { "countdown_card", "mode_paradise_coin_card", "mode_keep_revive_card", "shop_card" }
+local CARD_KEYS = { "countdown_card", "summary_card", "mode_paradise_coin_card", "mode_keep_revive_card", "shop_card" }
 
 local function make_shop(ov)
   local shop = {}
@@ -32,6 +32,7 @@ local function make_snap(o, wait)
     rv = {
       remaining_ticks = rv[1], total_ticks = rv[3] or 240, available_modes = rv[2] or { MODES.FREE },
       death_x_m = rv[4], death_y_m = rv[5],
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
     }
   end
   local shop = o.shop
@@ -347,7 +348,8 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       assert_rgba(card.Color, C.CARD_CREAM, key)
     end
     for _, grp in ipairs({
-      { "countdown_card", "countdown_caption", "countdown_value", "countdown_effect" },
+      { "countdown_card", "countdown_caption", "countdown_value", "death_cause" },
+      { "summary_card", "summary_score", "summary_segments", "summary_skill", "countdown_effect", "summary_rules" },
       { "mode_paradise_coin_card", "mode_paradise_coin_effect" },
       { "mode_keep_revive_card", "mode_keep_revive_effect" },
       { "shop_card", "shop_SNAKE_BODY_name", "shop_SNAKE_BODY_button" },
@@ -387,7 +389,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     local coin_btn, keep_btn = g("mode_paradise_coin_button"), g("mode_keep_revive_button")
     local speed_btn = g("shop_SPEED_button")
     for _, nd in ipairs(f.order) do
-      local on_waiting = not nd.name:match("^revive_shop_") and nd.name ~= "revive_death_cause"
+      local on_waiting = not nd.name:match("^revive_shop_")
       assert.are.equal(on_waiting, nd:is_effectively_visible(), nd.name)
     end
     local wv = p:view()
@@ -398,10 +400,13 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     assert.has_error(function() wv.modes[1].enabled = true end)
     for i, id in ipairs(SHOP_ORDER) do assert.are.equal(id, wv.shop[i].id) end
     for _, pair in ipairs({
-      { "countdown_value", "6.0s" }, { "countdown_caption", "复活倒计时" },
-      { "countdown_effect", "倒计时结束自动复活，重置本局成长属性，仅保留商城永久强化" },
-      { "mode_paradise_coin_effect", "立即复活，重置本局成长属性，仅保留商城永久强化" },
-      { "mode_keep_revive_effect", "跳过倒计时立即复活，保留阵亡前全部状态" },
+      { "countdown_value", "6.0s" }, { "countdown_caption", "免费复活倒计时" },
+      { "summary_skill", "无" },
+      { "countdown_effect", "免费复活：重置本局成长与持有技能" },
+      { "summary_rules", "所有复活均保留永久强化，清除临时 Buff" },
+      { "mode_paradise_coin_effect", "立即复活，重置本局成长与持有技能" },
+      { "mode_keep_revive_effect", "立即复活，保留本局成长与持有技能" },
+      { "auto_hint", "倒计时结束后自动免费复活" },
       { "mode_paradise_coin_status", "不可用" }, { "mode_keep_revive_status", "" },
       { "mode_paradise_coin_price", "100" }, { "mode_keep_revive_price", "5" },
       { "shop_SNAKE_BODY_name", "永久蛇身" }, { "shop_SNAKE_BODY_price", "5" },
@@ -780,11 +785,11 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
         for _, key in ipairs(CARD_KEYS) do
           if key ~= "shop_card" then chk_rect(g(key), sh, bg_r, card_rects, true) end
         end
-        local cdr, cr, kr = card_rects[1], card_rects[2], card_rects[3]
+        local cdr, summary, cr, kr = card_rects[1], card_rects[2], card_rects[3], card_rects[4]
         assert.is_true(g("open_shop_button"):simulate_click())
         local sr = chk_rect(g("shop_card"), sh, bg_r, {}, true)
         local title_r = g("shop_title"):world_rect()
-        assert.is_true(cdr.y + cdr.h < cr.y and title_r.y + title_r.h < sr.y
+        assert.is_true(cdr.y + cdr.h < summary.y and summary.y + summary.h < cr.y and title_r.y + title_r.h < sr.y
           and sr.y + sr.h < fb_r.y and cr.y == kr.y and cr.x + cr.w < kr.x and cr.y + cr.h < fb_r.y
           and g("shop_SIZE_name"):world_rect().y < g("shop_SPEED_name"):world_rect().y
           and g("shop_SPEED_name"):world_rect().y < g("shop_MAGNET_name"):world_rect().y)
@@ -799,7 +804,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           and g("feedback_text").FontSize == bf
           and g("shop_SNAKE_BODY_button")._label.FontSize == btf
           and g("mode_paradise_coin_button")._label.FontSize == btf
-          and g("death_cause").FontSize == cf and g("mode_paradise_coin_status").FontSize == cf
+          and g("death_cause").FontSize == tf and g("mode_paradise_coin_status").FontSize == cf
           and tf >= UiKit.Layout.MIN_FONT_SIZE and sf >= UiKit.Layout.MIN_FONT_SIZE
           and bf >= UiKit.Layout.MIN_FONT_SIZE and btf >= UiKit.Layout.MIN_FONT_SIZE
           and cf >= UiKit.Layout.MIN_FONT_SIZE)
@@ -822,7 +827,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
           assert.is_true(g(action):simulate_click())
         end
         for _, node in ipairs(f.order) do
-          if (node.kind == "EUITextLabel" or node.name:match("_price_icon$")) and node.name ~= "revive_death_cause" then
+          if node.kind == "EUITextLabel" or node.name:match("_price_icon$") then
             assert.is_true(texts[node], node.name)
           end
         end

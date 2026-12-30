@@ -8,6 +8,7 @@ local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 
 local Bootstrap, T, CH = {}, UiKit.Tokens, Protocol.CHANNELS
+local last_color_by_account = {}
 ---@type ClientBootstrapSession?
 local active_session = nil
 ---@type fun(s: ClientBootstrapSession)
@@ -1719,7 +1720,13 @@ local function write_panel_states(s, view)
   if s.color_panel ~= nil then s.color_panel:Update(view) end
   local prev_waiting = s.revive_waiting
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
-  if s.revive_panel ~= nil then waiting = s.revive_panel:Update(view).visible end
+  local shop_closed = false
+  if s.revive_panel ~= nil then
+    local shopping = s.revive_panel:view().shop_source == "color"
+    local revive = s.revive_panel:Update(view)
+    shop_closed = shopping and revive.shop_source ~= "color"
+    waiting = revive.visible and revive.shop_source ~= "color"
+  end
   if waiting and not prev_waiting and s.death_hold_active and view.local_player ~= nil and view.local_player.revive ~= nil then
     local hold_s = ArenaView.resolve_death_hold_s(view.local_player.revive.total_ticks)
     local cap_until = (s.death_hold_started_s or s.clock_s) + hold_s
@@ -1736,6 +1743,9 @@ local function write_panel_states(s, view)
     end
   end
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
+  if snake and not s.color_confirmed and s.local_account_id then
+    last_color_by_account[s.local_account_id] = snake.color_index
+  end
   if in_arena and s.death_hold_active then
     s.death_hold_active = false
     hide_combat_banner(s)
@@ -1745,7 +1755,7 @@ local function write_panel_states(s, view)
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
-  local changed = in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
+  local changed = shop_closed or in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
     or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
   s.in_arena, s.color_confirmed, s.revive_waiting = in_arena, confirmed, waiting
   s.panel_intent, s.release_capture, s.held_skill = intent, release, skill
@@ -2138,7 +2148,8 @@ end
 
 local function apply_receipt(s, msg)
   local panel = s.revive_panel
-  if panel ~= nil and panel:apply_receipt(msg) and panel:view().visible ~= s.revive_waiting then
+  if panel ~= nil and panel:apply_receipt(msg) and panel:view().shop_source ~= "color"
+    and panel:view().visible ~= s.revive_waiting then
     s.revive_waiting = panel:view().visible
     mark_sync(s)
   end
@@ -2308,7 +2319,8 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       end
       if s.reconcile_dirty or s.modal_recheck then
         local holding_death = s.death_hold_active == true and s.clock_s < (s.death_hold_until_s or 0)
-        local mode = (s.revive_waiting and not holding_death) and M_REVIVE
+        local shopping = s.revive_panel and s.revive_panel:view().shop_source == "color"
+        local mode = (shopping or (s.revive_waiting and not holding_death)) and M_REVIVE
           or (not s.color_confirmed and (s.board_open and M_LB or M_COLOR))
           or ((s.in_arena or holding_death) and (s.panel_intent or M_HUD)) or nil
         local full = s.reconcile_dirty
@@ -2584,6 +2596,14 @@ local PANEL_CREATORS = {
     local p
     p = UiKit.ColorPanel.new(fac, {
       palette = ArenaViewApi.Config.PALETTE,
+      preferred_color = s and last_color_by_account[s.local_account_id],
+      on_shop = function()
+        if s ~= nil and active_session == s and s.active_ui_mode == M_COLOR
+          and s.revive_panel and s.revive_panel:open_color_shop() then
+          mark_sync(s)
+          flush_control(s)
+        end
+      end,
       on_select = function(ci)
         if s == nil or active_session ~= s or s.input == nil then return end
         local ok, _, msg = s.input:select_color(ci)
@@ -2609,6 +2629,12 @@ local PANEL_CREATORS = {
     ---@type ClientRevivePanel
     local p
     p = UiKit.RevivePanel.new(fac, {
+      on_color_back = function()
+        if s ~= nil and active_session == s then
+          mark_sync(s)
+          flush_control(s)
+        end
+      end,
       on_revive = function(m) submit_revive(s, p, Input.choose_revive, p.begin_revive, m) end,
       on_purchase = function(pr) submit_revive(s, p, Input.purchase_request, p.begin_purchase, pr) end,
     })

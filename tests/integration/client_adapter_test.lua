@@ -237,6 +237,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
     fire(snap_msg(1, 100, { entity_id = 7, account_id = "acc-1", gold_beans = 20, paradise_coins = 100, shop = shop,
       lifetime_revive_count = 0, session_revive_count = 0, upgrades = upg,
       revive = { death_x_m = 0, death_y_m = 0, remaining_ticks = 180, total_ticks = 240,
+        death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
         available_modes = { RM.FREE, RM.PARADISE_COIN, RM.KEEP_REVIVE } } }))
     panel:Update(BS.view())
     fields(panel:view(), { visible = true, countdown_text = "6.0s" })

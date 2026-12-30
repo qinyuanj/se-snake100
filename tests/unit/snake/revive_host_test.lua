@@ -98,6 +98,7 @@ local function make_snap(seq, tick, alive, opts)
     local rem = opts.remaining_ticks
     if rem == nil then rem = 180 end
     lp.revive = { death_x_m = opts.death_x_m or 0, death_y_m = opts.death_y_m or 0, remaining_ticks = rem,
+      death_cause = "FireRing", pre_death_score = 57, pre_death_segments = 5, pre_death_held_skill = "DisguiseMine",
       total_ticks = opts.total_ticks or 240, available_modes = { MODES.FREE, MODES.PARADISE_COIN, MODES.KEEP_REVIVE } }
   end
   return ArenaHelpers.make_snapshot({ seq = seq, tick = tick, snakes = snakes, local_player = lp })
@@ -140,6 +141,93 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
   end
 
   after_each(teardown)
+
+  it("选色商城失去会话快照后退回选色，重新收到本人档案才恢复预购", function()
+    local ui = boot_ui(true)
+    local nodes = ui.by_name
+    local function selecting(seq)
+      local msg = make_snap(seq, seq, true)
+      msg.snakes, msg.local_player.entity_id = {}, nil
+      fire_ch(CH.SNAPSHOT, msg)
+      fake:advance_frame(1 / 60)
+    end
+    selecting(1)
+    tap_node(ui, nodes.color_open_shop_button)
+    fake:advance_frame(1 / 60)
+    assert.is_true(eff_vis(nodes.revive_shop_card))
+    fire_ch(CH.SNAPSHOT, ArenaHelpers.make_snapshot({ seq = 2, tick = 2 }))
+    fake:advance_frame(1 / 60)
+    assert.is_false(eff_vis(nodes.revive_shop_card))
+    assert.is_true(eff_vis(nodes.color_modal_mask))
+    assert.is_false(nodes.color_open_shop_button.TouchEnabled)
+    selecting(3)
+    assert.is_true(nodes.color_open_shop_button.TouchEnabled)
+  end)
+
+  it("首条快照直接进入复活等待，不依赖存活帧或阵亡事件即可读到当次损失", function()
+    local nodes = boot_ui(true).by_name
+    send_snap(1, 100, false)
+    local function visible_text(name, text)
+      assert.is_true(eff_vis(assert(nodes[name], name)), name)
+      assert.are.equal(text, nodes[name].Text, name)
+    end
+    visible_text("revive_death_cause", "阵亡原因：被火环灼烧淘汰")
+    visible_text("revive_countdown_value", "6.0s")
+    visible_text("revive_summary_score_caption", "阵亡前积分：")
+    visible_text("revive_summary_score", "57")
+    visible_text("revive_summary_segments_caption", "蛇身节数：")
+    visible_text("revive_summary_segments", "5")
+    visible_text("revive_summary_skill_caption", "持有技能：")
+    visible_text("revive_summary_skill", "伪装地雷")
+    local next_wait = make_snap(2, 400, false, { session_revive_count = 1 })
+    local revive = next_wait.local_player.revive
+    revive.pre_death_score, revive.pre_death_segments, revive.pre_death_held_skill = 10, 1, nil
+    fire_ch(CH.SNAPSHOT, next_wait)
+    visible_text("revive_summary_score", "10")
+    visible_text("revive_summary_segments", "1")
+    visible_text("revive_summary_skill", "无")
+  end)
+
+  it("两种付款均锁双卡但倒计时和商城可用，拒绝及超时只恢复当前可用方式", function()
+    local ui, orders = boot_ui(true), {}
+    local nodes = ui.by_name
+    local coin, keep = nodes.revive_mode_paradise_coin_button, nodes.revive_mode_keep_revive_button
+    fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
+      orders[#orders + 1] = assert(Protocol.decode(payload))
+    end)
+    send_snap(1, 100, false, { remaining_ticks = 900, total_ticks = 900 })
+    for index, request in ipairs({
+      { coin, MODES.PARADISE_COIN, Protocol.REJECTION_REASONS.INSUFFICIENT_FUNDS },
+      { keep, MODES.KEEP_REVIVE, Protocol.REJECTION_REASONS.PURCHASE_TIMEOUT },
+    }) do
+      assert.are.equal(request[1], tap_node(ui, request[1]))
+      fields(orders[index], { type = MT.CHOOSE_REVIVE, mode = request[2] })
+      assert.is_false(coin.TouchEnabled)
+      assert.is_false(keep.TouchEnabled)
+      assert.are.equal("待确认", nodes.revive_mode_paradise_coin_status.Text)
+      assert.are.equal("待确认", nodes.revive_mode_keep_revive_status.Text)
+      coin.fire_click()
+      keep.fire_click()
+      assert.are.equal(index, #orders)
+      tap_node(ui, nodes.revive_open_shop_button)
+      local elapsed = index == 1 and 30 or 480
+      local snap = make_snap(index + 1, 100 + elapsed, false, { remaining_ticks = 900 - elapsed, total_ticks = 900 })
+      if index == 2 then snap.local_player.revive.available_modes = { MODES.FREE, MODES.PARADISE_COIN } end
+      fire_ch(CH.SNAPSHOT, snap)
+      assert.are.equal(index == 1 and "29.0s" or "14.0s", nodes.revive_shop_countdown_value.Text)
+      assert.is_true(nodes.revive_shop_SPEED_button.TouchEnabled)
+      tap_node(ui, nodes.revive_shop_back_button)
+      assert.are.equal(nodes.revive_shop_countdown_value.Text, nodes.revive_countdown_value.Text)
+      assert.is_false(coin.TouchEnabled)
+      assert.is_false(keep.TouchEnabled)
+      fire_ch(CH.REVIVE, Protocol.new_message(MT.REVIVE_RESULT, index, {
+        request_id = orders[index].request_id, entity_id = 7, mode = request[2], ok = false, reason = request[3],
+      }))
+      assert.is_true(coin.TouchEnabled)
+      assert.are.equal(index == 1, keep.TouchEnabled)
+      assert.are.equal(index == 1 and "" or "不可用", nodes.revive_mode_keep_revive_status.Text)
+    end
+  end)
 
   it("停在永久强化时免费或付费回场直接恢复 HUD，迟到购买回执不重开且下一轮从复活页开始", function()
     for _, paid in ipairs({ false, true }) do

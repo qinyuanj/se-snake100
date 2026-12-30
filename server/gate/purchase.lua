@@ -11,6 +11,7 @@ local PAID_REVIVES = {
   },
 }
 local PAID_REVIVE_SLOT = "paid_revive_group"
+local NO_WAITING_ENTITY = Protocol.LIMITS.MIN_ENTITY_ID - 1
 local DEFAULT_SHOW_TIME_S, PAYMENT_GRACE_S, RECEIPT_RETRY_INITIAL_S, RECEIPT_RETRY_MAX_S = 10, 5, 1, 5
 local DEFAULT_MAX_ERRORS, DEFAULT_MAX_TRACKED = 100, Protocol.LIMITS.MAX_TRACKED_REQUESTS
 local PHASE = {
@@ -100,7 +101,8 @@ local function build_failure_receipt(aid, rid, quote, reason)
       mode = prod, ok = false, reason = reason,
     }
   end
-  if not quote or not VALID_PRODUCTS[prod] or math.type(quote.entity_id) ~= "integer" or quote.entity_id < min_id then
+  if not quote or not VALID_PRODUCTS[prod] or (not quote.selecting
+    and (math.type(quote.entity_id) ~= "integer" or quote.entity_id < min_id)) then
     return nil
   end
   return {
@@ -487,8 +489,8 @@ function Purchase:_persist_and_commit(order)
   order.last_error = nil
   local aid, rid, prod = order.account_id, order.request_id, order.product
   local spec = Config.PERMANENT_UPGRADES[prod]
-  local request_waiting_entity = order.waiting_entity_id or order.quote.entity_id
-  local request_waiting_tick = order.waiting_death_tick or order.quote.revive_death_tick
+  local request_waiting_entity = order.waiting_entity_id or NO_WAITING_ENTITY
+  local request_waiting_tick = order.waiting_death_tick
   local function sync_ctx()
     local ctx = self._persistence:get_account_context(aid)
     if not ctx then return false, "account_context_unavailable" end

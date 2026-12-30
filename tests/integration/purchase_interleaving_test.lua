@@ -172,6 +172,110 @@ describe("购买交错时序", function()
     return first, paid
   end
 
+  local upgrades = { UP.SNAKE_BODY, UP.SIZE, UP.SPEED, UP.MAGNET, UP.REVIVE_TIME_CARD }
+
+  local function enter_color()
+    local player = fake:add_player(fake:make_player(ACC))
+    send(player, MT.ENTER_ROOM, "enter", {})
+    HH.advance_snapshots(fake)
+    return player
+  end
+
+  it("选色并行预购五项，到账后商城、首次出生与首次阵亡读取同一账号等级", function()
+    local player = enter_color()
+    for _, product in ipairs(upgrades) do
+      send(player, MT.PURCHASE_REQUEST, "buy-" .. product, { product = product })
+    end
+    eq(5, #com.prompt_calls)
+    for _, product in ipairs(upgrades) do com:complete_purchase(raw_id(product), 1, player) end
+    HH.advance_snapshots(fake)
+    local before = assert(HH.latest_snapshot_any(fake, player).local_player, "选色快照缺少商城")
+    fields(before, { account_id = ACC, entity_id = H.NIL, revive = H.NIL })
+    for _, product in ipairs(upgrades) do
+      eq(1, before.shop[product].level)
+      eq(1, store.data[ACC].permanent_levels[product])
+      eq(1, store.data[ACC].processed_requests["buy-" .. product].level)
+    end
+    send(player, MT.SELECT_COLOR, "color", { color_index = 10 })
+    fake:advance_time(STEP_S)
+    local snake = assert(H.find_snake(HH.latest_snapshot_any(fake, player), ACC))
+    fields(snake, { color_index = 10, score = 20 })
+    fields(snake.attributes, { speed_tier = 1, size_tier = 1, magnet_tier = 1 })
+    HH.wait_until_revive_waiting(fake, player)
+    eq(90, HH.latest_snapshot_any(fake, player).local_player.revive.total_ticks)
+  end)
+
+  it("选色超时后入场再付：不追改活蛇和已开始的等待，下一次出生和阵亡各生效一次", function()
+    local player = enter_color()
+    run(player, {
+      { "b", "body", UP.SNAKE_BODY }, { "a", 14.99 }, { "c", 1, 0 },
+      { "b", "repeat", UP.SNAKE_BODY }, { "c", 1, 1 },
+      { "r", CH.SHOP, 1, { request_id = "repeat", reason = RS.CONFLICT } },
+      { "a", 0.02 }, { "r", CH.SHOP, 2, { request_id = "body", reason = RS.PURCHASE_TIMEOUT } },
+      { "b", "card", UP.REVIVE_TIME_CARD },
+    })
+    send(player, MT.SELECT_COLOR, "color", { color_index = 2 })
+    run(player, { { "a", STEP_S }, { "p", UP.SNAKE_BODY, 2 }, { "a", SNAP_S } })
+    eq(10, H.find_snake(HH.latest_snapshot_any(fake, player), ACC).score)
+    run(player, {
+      { "w" }, { "p", UP.REVIVE_TIME_CARD, 2 }, { "a", SNAP_S },
+      { "c", 2, 4, { "body", "card" }, { SNAKE_BODY = 1, REVIVE_TIME_CARD = 1 } },
+    })
+    eq(240, HH.latest_snapshot_any(fake, player).local_player.revive.total_ticks)
+    run(player, { { "v", "coin", MD.PARADISE_COIN }, { "p", MD.PARADISE_COIN }, { "a", SNAP_S } })
+    eq(20, H.find_snake(HH.latest_snapshot_any(fake, player), ACC).score)
+    HH.wait_until_revive_waiting(fake, player)
+    eq(150, HH.latest_snapshot_any(fake, player).local_player.revive.total_ticks)
+  end)
+
+  it("选色满级直发不拉单，未满级超时可重开且重放完成仅升一级", function()
+    store.data[ACC].permanent_levels.SIZE = 30
+    local player = enter_color()
+    run(player, {
+      { "b", "max", UP.SIZE }, { "c", 0, 1 },
+      { "r", CH.SHOP, 1, { request_id = "max", reason = RS.MAX_LEVEL, level = 30 } },
+      { "b", "first", UP.SPEED }, { "a", TO_S }, { "c", 1, 2 },
+      { "r", CH.SHOP, 2, { request_id = "first", reason = RS.PURCHASE_TIMEOUT } },
+      { "b", "second", UP.SPEED }, { "c", 2, 2 }, { "p", UP.SPEED, 2 },
+      { "c", 2, 3, { "second" }, { SIZE = 30, SPEED = 1 } },
+      { "r", CH.SHOP, 3, { request_id = "second", ok = true, level = 1 } },
+    })
+  end)
+
+  for _, product in ipairs(upgrades) do
+    it(product .. " 仅选色和复活等待可开窗，战斗直发拒绝", function()
+      local player = enter_color()
+      run(player, {
+        { "b", "before", product }, { "c", 1 }, { "p", product },
+        { "r", CH.SHOP, 1, { ok = true, level = 1, product = product } },
+      })
+      send(player, MT.SELECT_COLOR, "color", { color_index = 3 })
+      HH.advance_snapshots(fake)
+      run(player, {
+        { "b", "alive", product }, { "c", 1 },
+        { "r", CH.SHOP, 2, { request_id = "alive", reason = RS.INVALID_STATE } },
+        { "w" }, { "b", "dead", product }, { "c", 2 },
+      })
+    end)
+  end
+
+  for _, mode in ipairs({ MD.PARADISE_COIN, MD.KEEP_REVIVE }) do
+    it(mode .. " 选色与战斗直发均拒绝，仅复活等待可开窗", function()
+      local player = enter_color()
+      run(player, {
+        { "v", "before", mode }, { "c", 0 },
+        { "r", CH.REVIVE, 1, { request_id = "before", reason = RS.INVALID_STATE } },
+      })
+      send(player, MT.SELECT_COLOR, "color", { color_index = 3 })
+      HH.advance_snapshots(fake)
+      run(player, {
+        { "v", "alive", mode }, { "c", 0 },
+        { "r", CH.REVIVE, 2, { request_id = "alive", reason = RS.INVALID_STATE } },
+        { "w" }, { "v", "dead", mode }, { "c", 1 },
+      })
+    end)
+  end
+
   it("已裁超时重放、停售 ID 换商品及大量停售预检失败后追踪去重均不重开", function()
     local p = join()
     local orig, paid = stage_A_B(p)

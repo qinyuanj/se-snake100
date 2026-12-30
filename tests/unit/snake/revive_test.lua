@@ -77,6 +77,39 @@ local function verify_revived(sim, old_id, tick, mode, snake_exp, seg_cnt, lp_ex
 end
 
 describe("server.arena 公开门面：阵亡与免费复活", function()
+  it("火环击杀后免费回场再空手阵亡，复用同一编码器只下发当次损失", function()
+    local sim = H.stage_skill_cast(Core.Simulation.new, {
+      caster_account = "caster", skill = Protocol.SKILLS.FIRE_RING, cast = false,
+      spawns = {
+        { account_id = "caster", x_m = 0, y_m = 0, heading_rad = 0 },
+        { account_id = "acc-1", x_m = 0, y_m = 5.5, heading_rad = -0.05 },
+      },
+    })
+    local death_tick = SPAWN_TICK + PROT_TICKS
+    H.step_to(sim, death_tick - 3)
+    H.with_gm_enabled(function()
+      assert(sim:submit_gm("acc-1", H.gm_message(1, "grow", "score.set", { value = 37 }), death_tick - 2))
+      sim:step()
+      assert(sim:submit_gm("acc-1", H.gm_message(2, "hold", "skill.grant", { skill = "InkBomb" }), death_tick - 1))
+      sim:step()
+    end)
+    H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 37, held_skill = "InkBomb" })
+    assert(H.submit_cast(sim, "caster", 3, Protocol.SKILLS.FIRE_RING, death_tick))
+    sim:step()
+    local encoder = Protocol.SnapshotEncoder.new()
+    local first = assert(Protocol.decode(sim:write_snapshot_wire(1, "acc-1", encoder)))
+    H.assert_fields(first.local_player.revive, {
+      death_cause = "FireRing", pre_death_score = 37, pre_death_segments = 3, pre_death_held_skill = "InkBomb",
+    })
+    local revived = H.step_until_revive(sim, "acc-1")
+    H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 10, held_skill = H.NIL, buffs = FRESH_BUFFS })
+    H.kill_at(sim, "acc-1", revived + 1)
+    local second = assert(Protocol.decode(sim:write_snapshot_wire(2, "acc-1", encoder)))
+    H.assert_fields(second.local_player.revive, {
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1, pre_death_held_skill = H.NIL,
+    })
+  end)
+
   it("阵亡后移除蛇体进入等待态，local_player.revive 暴露死亡坐标、公式倒计时与全部复活模式并可编解码", function()
     local sim, _, dead_id, player = dead_sim()
     assert.are.same({}, sim:snapshot("acc-1").snakes)
@@ -238,7 +271,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     }, 1, 7)
   end)
 
-  it("KeepRevive 立即复活并完整保留积分、蛇身长度、属性道具计数与头顶技能，不保留残余 Buff", function()
+  local function lose_growth_and_skill()
     local int_v, unit_v = {}, { 0.5, H.unit_for_spawn_x(80), 0.5 }
     for i, p in ipairs({
       { 6, Protocol.PICKUP_KINDS.FOOD5 }, { 12, Protocol.PICKUP_KINDS.FOOD5 },
@@ -249,7 +282,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
       unit_v[#unit_v + 1], unit_v[#unit_v + 2] = H.unit_for_natural_x(80 + (p[1] - 1) * H.BASE_STEP_M + 0.3), 0.5
     end
     local sim = alive_sim({
-      gold_beans = 12, paradise_coins = 20, lifetime_revive_count = 7, permanent_levels = { SIZE = 2, MAGNET = 3 },
+      gold_beans = 12, paradise_coins = 120, lifetime_revive_count = 7, permanent_levels = { SIZE = 2, MAGNET = 3 },
     }, FakeRng.new({ int_values = int_v, int_default = H.FOOD1_ROLL, unit_values = unit_v, unit_default = 0 }))
     H.step_to(sim, 25)
     assert.are.equal(Protocol.SKILLS.GIANTIZE, sim:snapshot().snakes[1].held_skill)
@@ -265,13 +298,42 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     assert.is_true(#before.segments == 2 and before.buffs.giantize_ticks > 0)
 
     local dt = SPAWN_TICK + PROT_TICKS
+    H.step_to(sim, dt - 1)
+    assert.is_true(sim:snapshot().snakes[1].buffs.giantize_ticks > 0)
     H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     assert.is_true(#sim:snapshot().snakes == 0)
-    assert.are.same(ALL_MODES, lp(sim).revive.available_modes)
+    H.assert_fields(lp(sim).revive, {
+      available_modes = ALL_MODES, death_cause = "wall", pre_death_score = 20, pre_death_segments = 2,
+      pre_death_held_skill = "InkBomb",
+    })
+    return sim, dt, before.entity_id, kept
+  end
+
+  it("免费与乐园币复活均清除阵亡前的成长、持有技能和临时 Buff，仅保留永久强化", function()
+    for _, mode in ipairs({ MODES.FREE, MODES.PARADISE_COIN }) do
+      local sim, death_tick, old_id = lose_growth_and_skill()
+      local tick = death_tick + 1
+      if mode == MODES.FREE then
+        tick = H.step_until_revive(sim, "acc-1")
+        assert.are.equal(death_tick + WAIT_BASE, tick)
+      else
+        cmd_step(sim, H.choose_revive_message(4, "coin-revive", mode), tick)
+      end
+      verify_revived(sim, old_id, tick, mode, {
+        score = 10, held_skill = H.NIL, stat_pickup_counts = { speed = 0, size = 0, magnet = 0 },
+        attributes = { speed_tier = 0, size_tier = 2, magnet_tier = 3 },
+      }, 1, {
+        revive = H.NIL, upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 2, MAGNET = 3, REVIVE_TIME_CARD = 0 },
+      }, 1, 8)
+    end
+  end)
+
+  it("KeepRevive 立即复活并完整保留积分、蛇身长度、属性道具计数与头顶技能，不保留残余 Buff", function()
+    local sim, dt, old_id, kept = lose_growth_and_skill()
     cmd_step(sim, H.choose_revive_message(4, "keep-revive-1", MODES.KEEP_REVIVE), dt + 1)
-    local rev = verify_revived(sim, before.entity_id, dt + 1, MODES.KEEP_REVIVE, kept, 2, {
-      gold_beans = 12, paradise_coins = 20, session_revive_count = 1, lifetime_revive_count = 8,
+    local rev = verify_revived(sim, old_id, dt + 1, MODES.KEEP_REVIVE, kept, 2, {
+      gold_beans = 12, paradise_coins = 120, session_revive_count = 1, lifetime_revive_count = 8,
       revive = H.NIL, upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 2, MAGNET = 3, REVIVE_TIME_CARD = 0 },
     }, 1, 8)
     assert.is_near(Formulas.effectiveFollowSpacingM(2, 1, false), H.distance_between(rev, rev.segments[1]), H.EPSILON)
@@ -351,7 +413,10 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     end
     cmd_step(sim, H.enter_message(1, "enter-1"), SPAWN_TICK)
     set_card(0)
-    assert.is_nil(lp(sim))
+    H.assert_fields(lp(sim), { account_id = "acc-1", entity_id = H.NIL, revive = H.NIL, upgrades = ZERO_UP })
+    local selecting = assert(Protocol.decode(sim:write_snapshot_wire(1, "acc-1", Protocol.SnapshotEncoder.new())))
+    assert.are.same(lp(sim), selecting.local_player)
+    assert.are.equal(0, #selecting.snakes)
     cmd_step(sim, H.choose_revive_message(2, "revive-before-color", MODES.KEEP_REVIVE), 2)
     H.assert_fields(sim:drain_command_results()[1], { ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE })
     cmd_step(sim, H.select_color_message(3, "color-1", 5), 3)

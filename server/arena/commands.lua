@@ -277,14 +277,14 @@ function Commands.quote_purchase(state, account_id, product)
   local level = math.tointeger(raw_level)
   level = (level ~= nil and level >= 0) and math.min(level, max_level) or 0
   local session = state.sessions[account_id]
-  local waiting = (Revive.is_waiting(session) and state:find_snake_by_account(account_id) == nil)
-    and session.revive_waiting or nil
+  local waiting = Revive.is_waiting(session) and session.revive_waiting or nil
+  result.selecting = session ~= nil and session.color_index == nil and session.entity_id == nil
   result.entity_id, result.level, result.at_max_level = session ~= nil and session.entity_id or nil, level, level >= max_level
   if waiting ~= nil then
     result.revive_remaining_ticks = Revive.remaining_ticks(state, session)
     result.revive_death_tick = waiting.death_tick
   end
-  if waiting == nil then
+  if not (result.selecting or waiting) or state:find_snake_by_account(account_id) ~= nil then
     result.reason = REJECTION_REASONS.INVALID_STATE
     return result
   end

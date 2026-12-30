@@ -57,6 +57,7 @@ local function make_snap(seq, state, skill, score, x, y, omit)
   if state == "revive" then
     rev = {
       remaining_ticks = 90, total_ticks = 180, death_x_m = x or 0, death_y_m = y or 0, available_modes = { "free" },
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
     }
   end
   if not omit and state ~= "left" then
@@ -986,6 +987,105 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ false, 0 }, { jump_enabled(), jump_writes })
   end)
 
+  it("同账号重新开局与商城返回均恢复上次实际入场的高亮和蛇体预览", function()
+    boot(ACC_AUTO, { host = true })
+    click("color_10_card", false, "snap")
+    eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
+    Boot.dispose()
+    fake:remove_player(fake.local_player)
+    fake:add_player(fake.local_player)
+    boot(ACC_AUTO)
+    fake:advance_time(SNAP_DT)
+    local selects = collect_cmds(MSG.SELECT_COLOR)
+    local created = #engine.nodes
+    for _ = 1, 3 do
+      expect_ui({
+        "color_modal_mask", true, "color_10_card", { Color = rgba_t(UiTokens.COLOR.CARD_SELECTED), TouchEnabled = true },
+        "color_1_card", { Color = rgba_t(UiTokens.COLOR.CARD_CREAM) },
+        "color_preview_1", { Visible = true, Color = rgba_t({ 181, 23, 158 }) },
+        "color_preview_5", { Visible = true, Color = rgba_t({ 181, 23, 158 }) },
+      })
+      click("color_open_shop_button", false, "snap")
+      expect_ui({ "color_preview_5", false, "revive_shop_card", true })
+      click("revive_shop_back_button", false, DT)
+      eq(created, #engine.nodes)
+      eq(0, #selects)
+    end
+    click("color_10_card", false, "snap")
+    eq(1, #selects)
+    eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
+  end)
+
+  it("预购未付先入场，战斗中迟到回执不重开商城，下一次复活使用新等级", function()
+    boot(ACC_AUTO, { host = true, gm_mount = true })
+    fake:advance_time(SNAP_DT)
+    click("color_open_shop_button", false, DT)
+    click("revive_shop_SIZE_button", false, DT)
+    click("revive_shop_back_button", false, DT)
+    click("color_3_card", false, "snap")
+    eq(0, H.find_snake(latest_snap(), "acc-1").attributes.size_tier)
+    local commerce = fake.commodity_service
+    eq(1, #commerce.prompt_calls)
+    for _ = 1, 2 do commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, fake.local_player) end
+    fake:advance_time(SNAP_DT)
+    expect_ui({ "hud_card_bg", true, "revive_modal_mask", false, "color_modal_mask", false })
+    eq(1, latest_snap().local_player.upgrades.SIZE)
+    eq(0, H.find_snake(latest_snap(), "acc-1").attributes.size_tier)
+    drive_revive(false)
+    adv(0.4)
+    click("revive_open_shop_button", false, DT)
+    expect_ui({
+      "revive_shop_countdown_value", true, "revive_shop_SIZE_level", "1/30",
+      "revive_shop_SIZE_button", { TouchEnabled = true },
+    })
+    eq(1, H.find_snake(drive_revive(true), "acc-1").attributes.size_tier)
+    expect_ui({ "hud_card_bg", true, "revive_modal_mask", false })
+  end)
+
+  it("选色往返永久强化不入场，满级禁购、待付跨页保留，到账后点击选色出生", function()
+    fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, { SPEED = 30 })
+    boot(AUTO, { host = true })
+    local selects, buys = collect_cmds(MSG.SELECT_COLOR), collect_cmds(MSG.PURCHASE_REQUEST)
+    local created = #engine.nodes
+    fake:advance_time(SNAP_DT)
+    click("btn_toggle_leaderboard", false, DT)
+    expect_ui({ "leaderboard_title", true, "color_open_shop_button", false, "revive_shop_card", false })
+    click("leaderboard_close", false, DT)
+    local function open_shop()
+      expect_ui({ "color_modal_mask", true, "color_open_shop_button", { TouchEnabled = true } })
+      click("color_open_shop_button", false, "snap")
+      expect_ui({
+        "color_modal_mask", false, "revive_shop_card", true, "revive_countdown_card", false,
+        "revive_summary_card", false, "revive_auto_hint", false,
+        "btn_toggle_leaderboard", false, "leaderboard_title", false,
+        "revive_shop_countdown_caption", false, "revive_shop_countdown_value", false,
+        "revive_shop_SPEED_button_text", "已满级", "revive_shop_SPEED_button", { TouchEnabled = false },
+      })
+    end
+    open_shop()
+    click("revive_shop_SPEED_button")
+    click("revive_shop_SNAKE_BODY_button", false, DT)
+    click("revive_shop_back_button", false, DT)
+    expect_ui({ "revive_modal_mask", false, "color_modal_mask", true })
+    open_shop()
+    expect_ui({ "revive_shop_SNAKE_BODY_button_text", "待确认", "revive_shop_SNAKE_BODY_button", { TouchEnabled = false } })
+    click("revive_shop_SNAKE_BODY_button")
+    eq(1, #buys)
+    eq(0, #selects)
+    local commerce = fake.commodity_service
+    eq(1, #commerce.prompt_calls)
+    commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, fake.local_player)
+    adv()
+    expect_ui({ "revive_shop_SNAKE_BODY_level", "1/99", "revive_shop_card", true })
+    click("revive_shop_back_button", false, DT)
+    expect_ui({ "color_10_card", { TouchEnabled = true, SwallowTouchEnabled = true } })
+    click("color_10_card", false, "snap")
+    eq(1, #selects)
+    assert_fields(H.find_snake(latest_snap(), "acc-1"), { color_index = 10, score = 20 })
+    expect_ui({ "color_modal_mask", false, "revive_modal_mask", false, "hud_card_bg", true })
+    eq(created, #engine.nodes)
+  end)
+
   it("EUI 左下原点/九宫格、4 档视口重排、按钮流/#101、五态互斥与手动榜单", function()
     boot()
     assert.is_not_nil(Boot.create_hud())
@@ -1905,7 +2005,7 @@ describe("真实引擎宿主接入与入口启动", function()
         if name == "revive_shop_title" and tw[name] == 1 then error("引擎拒绝文案") end
       end, "Text")
     end })
-    expect_ui({ "revive_countdown_caption", "复活倒计时", "revive_shop_title", "" })
+    expect_ui({ "revive_countdown_caption", "免费复活倒计时", "revive_shop_title", "" })
     same({ revive_countdown_caption = 1, revive_shop_title = 1 }, tw)
     go({ "a", 1 / 60 }, { "u", { "revive_shop_title", "永久强化" } })
     same({ revive_countdown_caption = 1, revive_shop_title = 2 }, tw)

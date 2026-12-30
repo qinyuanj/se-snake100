@@ -266,7 +266,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     for _, case in ipairs({
       { BS.create_hud, CARD, { x = 144, y = 776 }, { hud_card_bg = { { x = 144, y = 777 } },
         hud_status_bg = { { x = 144, y = 565 } } } },
-      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 213 } } } },
+      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 201 } } } },
     }) do
       local prev, writes = {}, {}
       mount(1920, 1080)
@@ -320,7 +320,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       color:Update({ snakes = {} })
       assert.is_true(N(MASK).Visible and N("color_4_button").Visible)
       on_write("color_status", "Text", function(_, val)
-        if val ~= "已提交配色，等待服务端确认" then return end
+        if val ~= "正在入场…" then return end
         color:set_visible(false)
         cobs = { N(MASK).Visible, N("color_4_button").Visible }
       end)
