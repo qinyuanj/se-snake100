@@ -14,7 +14,8 @@ class DeviceGate(unittest.TestCase):
         self.addCleanup(sandbox.cleanup)
         self.root = Path(sandbox.name)
         for name in ("client/main.lua", "server/main.lua", "server/_trigger/test.lua", "data/model.lua",
-                     "tools/smoke.lua", "tools/device_lane.lua", "tools/deploy.lua", "tools/editor.lua",
+                     "tools/smoke.lua", "tools/device_lane.lua", "tools/device_receipt.lua",
+                     "tools/playtest_pointer.lua", "tools/deploy.lua", "tools/editor.lua",
                      "common/arena_rules/formulas.lua"):
             path = self.root / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -112,8 +113,12 @@ io.write(json.encode({receipt=device.issue(content, raw),report=raw}))
             self.verify()
 
     def test_candidate_code_and_symlinks_are_never_trusted(self):
-        (self.root / "tools/device_receipt.lua").write_text("error('executed candidate verifier')")
-        self.verify()
+        verifier = self.root / "tools/device_receipt.lua"
+        verifier.write_text("error('executed candidate verifier')")
+        with self.assertRaisesRegex(ValueError, "内容闭包") as caught:
+            self.verify()
+        self.assertNotIn("executed candidate verifier", str(caught.exception))
+        verifier.write_text("return 1")
         link = self.root / "client/alias.lua"
         try:
             link.symlink_to(self.root / "client/main.lua")
