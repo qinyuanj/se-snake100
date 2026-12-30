@@ -10,6 +10,8 @@
 
 ## 测试金字塔与验证门禁
 
+> **现状与目标**：当前实际执行仍按下文六层 L1–L6、`lua tools/cli.lua test` 与现行 CI 工作流运行；[ADR-0007](docs/adr/0007-multi-dimensional-verification-and-device-fast-loop.md) 与[测试金字塔与验证门禁（目标规范）](docs/testing-pyramid.md) 已确立向 L0–L4 多维验证、AgNesse 可执行业务规格、确定性模拟测试与实机回执迁移的目标，实施追踪 [Issue #194](https://github.com/qinyuanj/se-snake100/issues/194)。迁移完成前，命令、门禁与分层编号以本节的现行规则为准，不得把目标规范当作已上线门禁。
+
 测试按六层真实隔离粒度组织，每层边界由 `tests/native/repo_contracts_test.lua`（`G1–G5`）机械校验：
 
 | 层级 | 目录 / 载体 | 依赖与预算约束 |
