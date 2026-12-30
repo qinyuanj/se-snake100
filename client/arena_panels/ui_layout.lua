@@ -548,14 +548,16 @@ function Layout.new_revive_frame(viewport)
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
     countdown_cause = rect(), countdown_effect = rect(),
+    summary = {
+      card = rect(), rules = rect(), auto_hint = rect(), score_caption = rect(), score = rect(),
+      segments_caption = rect(), segments = rect(), skill_caption = rect(), skill = rect(),
+    },
     shop_title = rect(), shop_card = rect(), shop_rows = shop_rows, shop_digits = shop_digits,
     shop_caption = rect(), shop_countdown = rect(), navigation = rect(),
     mode_rows = mode_rows, feedback_text = rect(),
   }
 end
 
-local HEADER_HEIGHT = 40
-local COUNTDOWN_EFFECT_HEIGHT = 28
 local MODE_CARD_HEIGHT = 228
 local MODE_TITLE_HEIGHT = 40
 local MODE_PRICE_HEIGHT = 28
@@ -565,13 +567,10 @@ local GAP_MD = 12
 local GAP_LG = 16
 local CARD_PAD = 12
 local CARD_GAP = 4
-local BUTTON_HEIGHT = 44
-local MIN_BUTTON_HEIGHT = 36
+local BUTTON_HEIGHT = 72
+local MIN_BUTTON_HEIGHT = 44
 local SHOP_BUTTON_WIDTH = 176
 local NAV_WIDTH, NAV_HEIGHT = 360, 72
-local COUNTDOWN_CAPTION_WIDTH = 224
-local COUNTDOWN_VALUE_WIDTH = 132
-local INLINE_GAP = 8
 local DIGIT_WIDTH_EM = 0.6
 local FEEDBACK_CLEARANCE = 64
 
@@ -619,6 +618,45 @@ local function layout_shop(out, left, width, top, bottom, gap)
   end
 end
 
+local function layout_stat(caption, value, left, top, width, height)
+  local split = floor4(width / 2)
+  set_rect(caption, left, top, split, height)
+  set_rect(value, left + split, top, width - split, height)
+end
+
+local function layout_loss(out, left, width, top, bottom, pad, gap, section_gap, mode_height)
+  local grid, summary = Tokens.GRID, out.summary
+  local title_h = round4(out.title_font + grid)
+  local value_h = round4(out.subtitle_font + grid)
+  local line_h = round4(out.body_font + grid)
+  local required = title_h + value_h + line_h * 3 + pad * 4 + gap * 3 + section_gap * 2 + mode_height
+  local extra = math.max(0, floor4((bottom - top - required) / 11))
+  local inset = pad + extra
+  local header_h = title_h + inset * 2
+  local caption_w, timer_w = round4(out.title_font * 7) + grid, round4(out.title_font * 5) + grid
+  local timer_x = width - pad - timer_w
+  local caption_x = timer_x - gap - caption_w
+  set_rect(out.countdown_card, left, top, width, header_h)
+  set_rect(out.countdown_cause, pad, inset, caption_x - pad - gap, title_h)
+  set_rect(out.countdown_caption, caption_x, inset, caption_w, title_h)
+  set_rect(out.countdown_value, timer_x, inset, timer_w, title_h)
+
+  local summary_y = top + header_h + section_gap
+  local inner = width - pad * 2
+  local column = floor4(inner / 3)
+  local free_y = inset + value_h + gap + extra
+  local rules_y = free_y + line_h + gap
+  local summary_h = rules_y + line_h + inset
+  set_rect(summary.card, left, summary_y, width, summary_h)
+  layout_stat(summary.score_caption, summary.score, pad, inset, column, value_h)
+  layout_stat(summary.segments_caption, summary.segments, pad + column, inset, column, value_h)
+  layout_stat(summary.skill_caption, summary.skill, pad + column * 2, inset, inner - column * 2, value_h)
+  set_rect(out.countdown_effect, pad, free_y, inner, line_h)
+  set_rect(summary.rules, pad, rules_y, inner, line_h)
+  set_rect(summary.auto_hint, left, bottom - line_h, width, line_h)
+  return summary_y + summary_h + section_gap, bottom - line_h - gap
+end
+
 ---@param sw number
 ---@param sh number
 ---@param out ClientReviveLayout
@@ -647,11 +685,6 @@ function Layout.compute_revive_into(sw, sh, out)
   local gap_lg = math.max(8, round4(GAP_LG * scale))
   local card_pad = math.max(8, round4(CARD_PAD * scale))
   local card_gap = math.max(4, round4(CARD_GAP * scale))
-  local inline_gap = math.max(4, round4(INLINE_GAP * scale))
-
-  local countdown_header_h = math.max(round4(HEADER_HEIGHT * scale), round4(title_font + 4))
-  local countdown_effect_h = math.max(round4(COUNTDOWN_EFFECT_HEIGHT * scale), round4(body_font + 4))
-  local countdown_card_h = card_pad * 2 + countdown_header_h + card_gap + countdown_effect_h
 
   local mode_title_h = math.max(round4(MODE_TITLE_HEIGHT * scale), round4(subtitle_font + 4))
   local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(subtitle_font + Tokens.GRID))
@@ -674,25 +707,7 @@ function Layout.compute_revive_into(sw, sh, out)
   local content_margin = frame.content_left
   local content_x = content_margin
   local inner_w = math.max(1.0, sw - content_margin * 2)
-  local countdown_y = content_top
-  local mode_y = countdown_y + countdown_card_h + gap_lg
   layout_shop(out, content_x, inner_w, content_top, content_bottom, gap_sm)
-
-  set_rect(out.countdown_card, content_x, countdown_y, inner_w, countdown_card_h)
-  local countdown_inner_w = math.max(1, math.floor(inner_w) - math.floor(card_pad * 2))
-  local countdown_caption_w = math.floor(math.min(round4(COUNTDOWN_CAPTION_WIDTH * scale), countdown_inner_w))
-  local countdown_value_w = math.floor(math.min(
-    round4(COUNTDOWN_VALUE_WIDTH * scale),
-    math.max(1, countdown_inner_w - countdown_caption_w - inline_gap)
-  ))
-  local countdown_value_x = card_pad + countdown_caption_w + inline_gap
-  local countdown_cause_x = countdown_value_x + countdown_value_w + inline_gap
-  local countdown_cause_w = math.max(1, countdown_inner_w - countdown_caption_w - countdown_value_w - inline_gap * 2)
-  local countdown_effect_y = card_pad + countdown_header_h + card_gap
-  set_rect(out.countdown_caption, card_pad, card_pad, countdown_caption_w, countdown_header_h)
-  set_rect(out.countdown_value, countdown_value_x, card_pad, countdown_value_w, countdown_header_h)
-  set_rect(out.countdown_cause, countdown_cause_x, card_pad, countdown_cause_w, countdown_header_h)
-  set_rect(out.countdown_effect, card_pad, countdown_effect_y, countdown_inner_w, countdown_effect_h)
 
   local mode_rows = out.mode_rows
   local mode_count = #mode_rows
@@ -705,18 +720,24 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_gap = math.max(base_mode_gap, math.floor(spare / (mode_count - 1) / Tokens.GRID) * Tokens.GRID)
   end
   local mode_inner_w = math.max(1, mode_card_w - card_pad * 2)
-  local wrap_effect = ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
+  local wrap_effect = frame.is_portrait or ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
   if wrap_effect then
     mode_card_h = mode_card_h + mode_effect_h
     mode_effect_h = mode_effect_h * 2
   end
-  local inline = mode_y + mode_card_h > content_bottom
+  local mode_y, mode_bottom = layout_loss(
+    out, content_x, inner_w, content_top, content_bottom, card_pad, card_gap, gap_lg, mode_card_h
+  )
+  local inline = mode_y + mode_card_h > mode_bottom
+  local mode_pad = inline and card_gap or card_pad
   if inline then
-    mode_card_h = card_pad * 2 + mode_title_h + mode_effect_h + button_h + card_gap * 2
+    mode_price_h = math.max(mode_price_h, mode_title_h)
+    mode_card_h = mode_pad * 2 + mode_price_h + mode_effect_h + button_h + card_gap * 2
   end
-  local spacing = math.max(0, floor4((content_bottom - mode_y - mode_card_h) / 6))
-  mode_card_h = mode_card_h + spacing * 6
-  local vertical_pad, vertical_gap = card_pad + spacing, card_gap + spacing
+  local spaces = inline and 4 or 6
+  local spacing = math.max(0, floor4((mode_bottom - mode_y - mode_card_h) / spaces))
+  mode_card_h = mode_card_h + spacing * spaces
+  local vertical_pad, vertical_gap = mode_pad + spacing, card_gap + spacing
   local mode_card_x = content_x
   for i, def in ipairs(ReviveConfig.MODE_ROWS) do
     local row = assert(mode_rows[i])

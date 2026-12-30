@@ -142,6 +142,23 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
 
   after_each(teardown)
 
+  it("首条快照直接进入复活等待，不依赖存活帧或阵亡事件即可读到当次损失", function()
+    local nodes = boot_ui(true).by_name
+    send_snap(1, 100, false)
+    local function visible_text(name, text)
+      assert.is_true(eff_vis(assert(nodes[name], name)), name)
+      assert.are.equal(text, nodes[name].Text, name)
+    end
+    visible_text("revive_death_cause", "阵亡原因：被火环灼烧淘汰")
+    visible_text("revive_countdown_value", "6.0s")
+    visible_text("revive_summary_score_caption", "阵亡前积分：")
+    visible_text("revive_summary_score", "57")
+    visible_text("revive_summary_segments_caption", "蛇身节数：")
+    visible_text("revive_summary_segments", "5")
+    visible_text("revive_summary_skill_caption", "持有技能：")
+    visible_text("revive_summary_skill", "伪装地雷")
+  end)
+
   it("停在永久强化时免费或付费回场直接恢复 HUD，迟到购买回执不重开且下一轮从复活页开始", function()
     for _, paid in ipairs({ false, true }) do
       local ui, orders = boot_ui(true), {}
