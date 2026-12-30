@@ -24,7 +24,8 @@ local ATT2 = { stat_score_caption = 2, color_title = 2 }
 local HUD_SPECS = {
   { CARD, { 100, 524 }, { 232, 60 },
     { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 776 }, { 348, 100 } },
-  { "hud_status_bg", { 100, 328 }, { 232, 188 }, { Color = C.surf }, { 144, 496 }, { 348, 268 } },
+  { "hud_status_bg", { 100, 376 }, { 232, 140 }, { unit_type = "EUILayout", TouchEnabled = false },
+    { 144, 564 }, { 348, 200 } },
   { "stat_score_caption", { 4, 28 }, { 32, 28 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
     { 8, 48 }, { 48, 44 }, { FontSize = 24 } },
   { SCORE, { 36, 28 }, { 76, 28 }, { FontSize = 24, TextColor = C.norm },
@@ -38,11 +39,13 @@ local HUD_SPECS = {
   { "skill_cast_icon", { 16, 28 }, { 48, 48 }, { Color = C.white }, { 22, 40 }, { 64, 64 } },
   { "skill_cast_caption", { 4, 4 }, { 72, 20 }, { TextColor = C.norm, FontSize = 16 },
     { 4, 4 }, { 100, 32 }, { FontSize = 24 } },
-  { "status_speed_boots_icon", { 12, 154 }, { 20, 20 }, { Image = "official://image/14050" }, { 16, 218 }, { 32, 32 } },
-  { "status_speed_boots_name", { 36, 152 }, { 80, 24 }, { Text = "飞毛腿", TextColor = C.lbl },
-    { 56, 216 }, { 120, 36 } },
-  { "status_speed_boots_time", { 120, 152 }, { 100, 24 }, { TextColor = C.norm }, { 184, 216 }, { 148, 36 } },
-  { "status_protection_time", { 120, 12 }, { 100, 24 }, nil, { 184, 16 } },
+  { "status_speed_boots_badge", { 0, 72 }, { 72, 68 }, { Color = C.surf }, { 0, 104 }, { 108, 96 } },
+  { "status_speed_boots_icon", { 26, 44 }, { 20, 20 }, { Image = "official://image/14050" }, { 38, 60 }, { 32, 32 } },
+  { "status_speed_boots_name", { 0, 24 }, { 72, 20 }, { Text = "飞毛腿", TextColor = C.norm },
+    { 0, 32 }, { 108, 28 } },
+  { "status_speed_boots_time", { 0, 4 }, { 72, 20 }, { TextColor = C.acc }, { 0, 4 }, { 108, 28 } },
+  { "status_protection_badge", { 152, 0 }, { 72, 68 }, nil, { 232, 0 }, { 108, 96 } },
+  { "status_protection_time", { 0, 4 }, { 72, 20 }, nil, { 0, 4 } },
 }
 
 local function src(score, extra)
@@ -260,7 +263,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
     for _, case in ipairs({
       { BS.create_hud, CARD, { x = 144, y = 776 }, { hud_card_bg = { { x = 144, y = 777 } },
-        hud_status_bg = { { x = 144, y = 497 } } } },
+        hud_status_bg = { { x = 144, y = 565 } } } },
       { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 213 } } } },
     }) do
       local prev, writes = {}, {}

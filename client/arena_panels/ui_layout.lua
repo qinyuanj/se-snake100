@@ -39,9 +39,13 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field hud_primary_height number
 ---@field hud_attribute_height number
 ---@field hud_row_gap number
----@field status_pad number
----@field status_row_height number
----@field status_row_gap number
+---@field badge_width number
+---@field badge_height number
+---@field badge_gap number
+---@field badge_icon ClientUiRect
+---@field badge_name ClientUiRect
+---@field badge_protection_name ClientUiRect
+---@field badge_time ClientUiRect
 ---@field hud_card ClientUiRect
 ---@field hud_status ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
@@ -84,7 +88,7 @@ local Layout = {
   CORE_LEFT_TOP_INSET = 196, CORE_RIGHT_TOP_INSET = 148,
   CORE_LEFT_TOP_RATIO = 0.18, CORE_RIGHT_TOP_RATIO = 0.135,
   HUD_WIDTH = 348, HUD_PAD = 8, HUD_ROW_GAP = 8,
-  HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 36, HUD_STATUS_GAP = 4,
+  HUD_BADGE_COLUMNS = 3, HUD_BADGE_ROWS = 2,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
   JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
@@ -139,7 +143,9 @@ function Layout.new_frame()
     modal_top = 0, modal_avail_width = 0, modal_avail_height = 0, content_left = 0,
     scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(),
     hud_top = 0, hud_pad = 0, hud_primary_height = 0, hud_attribute_height = 0, hud_row_gap = 0,
-    status_pad = 12, status_row_height = 28, status_row_gap = 4,
+    badge_width = 0, badge_height = 0, badge_gap = 0,
+    badge_icon = Layout.new_rect(), badge_name = Layout.new_rect(),
+    badge_protection_name = Layout.new_rect(), badge_time = Layout.new_rect(),
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
     leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
     skill_button_icon = Layout.new_rect(), skill_button_caption = Layout.new_rect(),
@@ -202,22 +208,35 @@ local function protect_scene(frame)
   set_rect(frame.scene_core, left, top, frame.width - left * 2, frame.height - top * 2)
 end
 
+local function badge_grid(frame, top)
+  local scale, card = frame.scale, frame.hud_card
+  local gap = s4(GAP_SM, scale, Tokens.GRID)
+  local columns, rows = Layout.HUD_BADGE_COLUMNS, Layout.HUD_BADGE_ROWS
+  local width = floor4((card.w - (columns - 1) * gap) / columns)
+  local line = s4(Tokens.FONT_SIZE.CAPTION + Tokens.GRID, scale, 20)
+  local room = floor4((frame.joystick.y - Layout.GAP - top - (rows - 1) * gap) / rows)
+  local icon = math.max(Tokens.GRID, math.min(s4(32, scale, 16), room - line * 2 - Tokens.GRID * 2))
+  local height = line * 2 + icon + Tokens.GRID * 2
+  frame.badge_width, frame.badge_height, frame.badge_gap = width, height, gap
+  set_rect(frame.hud_status, card.x, top, card.w, height * rows + (rows - 1) * gap)
+  set_rect(frame.badge_icon, (width - icon) / 2, Tokens.GRID, icon, icon)
+  set_rect(frame.badge_name, 0, Tokens.GRID + icon, width, line)
+  set_rect(frame.badge_protection_name, 0, Tokens.GRID, width, icon + line)
+  set_rect(frame.badge_time, 0, Tokens.GRID + icon + line, width, line)
+end
+
 local function persistent_info(frame)
   local scale, hud_x, hud_top = frame.scale, frame.content_left, frame.modal_top
   local gap = s4(Layout.GAP, scale, 8)
-  local hud_w = math.max(1, math.min(floor4(frame.scene_core.x - hud_x), s4(Layout.HUD_WIDTH, scale, 200)))
+  local min_width = (Layout.MIN_FONT_SIZE * 4 + Tokens.GRID) * Layout.HUD_BADGE_COLUMNS - Tokens.GRID
+  local hud_w = math.max(1, math.min(floor4(frame.scene_core.x - hud_x), s4(Layout.HUD_WIDTH, scale, min_width)))
   local pad = s4(Layout.HUD_PAD, scale, Tokens.GRID)
   frame.hud_top, frame.hud_pad, frame.hud_row_gap = hud_top, pad, s4(Layout.HUD_ROW_GAP, scale, Tokens.GRID)
   frame.hud_primary_height = s4(Tokens.FONT_SIZE.HEADING + GAP_SM, scale, 24)
   frame.hud_attribute_height = s4(Tokens.FONT_SIZE.CAPTION + GAP_SM, scale, 20)
   local core_h = pad * 2 + frame.hud_primary_height + frame.hud_row_gap + frame.hud_attribute_height
-  local hpad = s4(16, scale, 8)
-  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 20), s4(Layout.HUD_STATUS_GAP, scale, 4)
-  local statuses = Layout.HUD_STATUS_ROWS
-  local st_total = hpad * 2 + statuses * sth + (statuses - 1) * stg
-  frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
   set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
-  set_rect(frame.hud_status, hud_x, hud_top + core_h + gap, hud_w, st_total)
+  badge_grid(frame, hud_top + core_h + gap)
 
   local rtop = frame.top_right_inset + s4(GAP_SM, scale, 4)
   local tw = s4(Layout.TOGGLE_WIDTH, scale, Layout.TOGGLE_MIN_WIDTH)
@@ -289,28 +308,11 @@ function Layout.hud_stat(frame, index)
   return left, top, label_width, left + label_width, right - left - label_width, height, caption, value
 end
 
-function Layout.hud_grid(frame, grid)
-  local scale, status = frame.scale, frame.hud_status
-  local gap = s4(8, scale, 4)
-  local row_h = frame.status_row_height
-  local icon = math.max(16, math.min(row_h, round4(32 * scale)))
-  local space = status.w - frame.status_pad * 2 - icon - gap * 2
-  local name = math.min(s4(120, scale, 68), math.max(48, floor4(space * 0.58)))
-  grid.icon, grid.icon_off = icon, math.floor((row_h - icon) * 0.5)
-  grid.name_x, grid.name_w = frame.status_pad + icon + gap, name
-  grid.time_x, grid.time_w = grid.name_x + name + gap, math.max(1, space - name)
-  grid.pad, grid.step, grid.row_h = frame.status_pad, row_h + frame.status_row_gap, row_h
-  grid.ready = true
-end
-
-function Layout.status_row(grid, index)
-  local top = grid.pad + (index - 1) * grid.step
-  return top, top + grid.icon_off
-end
-
-function Layout.status_height(grid, count)
-  local rows = count > 0 and count or Layout.HUD_STATUS_ROWS
-  return grid.pad * 2 + (rows - 1) * grid.step + grid.row_h
+function Layout.hud_badge(frame, index)
+  local column = (index - 1) % Layout.HUD_BADGE_COLUMNS
+  local row = math.floor((index - 1) / Layout.HUD_BADGE_COLUMNS)
+  return column * (frame.badge_width + frame.badge_gap), row * (frame.badge_height + frame.badge_gap),
+    frame.badge_width, frame.badge_height
 end
 
 function Layout.tab_left(grid, index)
