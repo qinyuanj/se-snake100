@@ -76,6 +76,7 @@ describe("改动集验证计划", function()
       { { "tools/deploy.lua" }, "tools", "static unit transport quick" },
       { { "tools/verify.py" }, "full", "static unit agnesse fixed integration dst load transport" },
       { { "specs/agnesse/ReviveShop.md" }, "full", "static unit agnesse fixed integration dst load transport" },
+      { { "tests/agnesse/pages/Bridge.md" }, "full", "static unit agnesse fixed integration dst load transport" },
       { { "docs/dst.md", "server/gate/purchase.lua", "client/arena_panels/ui_layout.lua" },
         "full", "static unit agnesse fixed integration dst load transport mutation quick matrix" },
       { { "unknown.bin" }, "full", "static unit agnesse fixed integration dst load transport quick core matrix pointer" },

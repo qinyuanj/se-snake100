@@ -267,7 +267,8 @@ function M.filter_files(files, scope, opts)
 end
 
 local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/",
-  "specs/", "tools/agnesse/", "tools/arch_policy/", "tools/verification_", "tools/verify_", "tests/verification/" }
+  "specs/", "tests/agnesse/", "tools/agnesse/", "tools/arch_policy/", "tools/verification_", "tools/verify_",
+  "tests/verification/" }
 
 local function is_forced_full(rel)
   if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or rel == "tools/dst.lua"
