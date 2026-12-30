@@ -43,22 +43,40 @@ def fingerprint(check, versions, hashes, index):
     return digest([1, check.id, check.layer, check.command, check.cases, versions, inputs])
 
 
-def evidence(check, output):
+def evidence_details(check, output):
     if check.id == "fixed":
         result = json.loads(output)
         if type(result.get("executed")) is int and result["executed"] == check.cases and result.get("failure_id") is False:
-            return result.get("assertions", 0)
+            items = []
+            for row in result.get("results", []):
+                if not isinstance(row, dict):
+                    continue
+                passed = row.get("failure_id") is False
+                items.append({"id": row.get("id"), "status": "passed" if passed else "failed",
+                              "passed": passed, "assertions": row.get("assertions")})
+            return result.get("assertions", 0), items
+        return 0, []
     elif check.id == "agnesse":
         match = re.search(r"AgNesse 业务规格：(\d+) 页通过，(\d+) 个断言", output)
         if match and int(match[1]) == check.cases:
-            return int(match[2])
+            detail = re.search(r"AgNesse 逐项明细：(\[[^\r\n]*\])", output)
+            try:
+                items = json.loads(detail[1]) if detail else []
+            except ValueError:
+                items = []
+            return int(match[2]), items
+        return 0, []
     elif check.id == "emmy":
-        return int("emmylua: 门禁通过" in output)
+        return int("emmylua: 门禁通过" in output), []
     else:
         match = re.search(r"(\d+) successes / 0 failures / 0 errors / 0 pending : [\d.]+ seconds\s*$", output)
         if match:
-            return int(match[1])
-    return 0
+            return int(match[1]), []
+    return 0, []
+
+
+def evidence(check, output):
+    return evidence_details(check, output)[0]
 
 
 def invoke(command, timeout, data=None, *, merge_errors=False):
@@ -135,12 +153,15 @@ def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=
         cached = count > 0
         if not cached:
             output = invoke(check.command, deadline - start)
-            count = evidence(check, output)
+            count, items = evidence_details(check, output)
             if type(count) is not int or count <= 0:
                 raise ValueError(f"{check.id} 证据缺失或空断言：{output[-500:]}")
+        else:
+            items = []
         result = {"id": check.id, "cached": cached, "count": count, "seconds": round(time.monotonic() - start, 4)}
         if check.layer == "L2":
             result["cases"] = check.cases
+            result["items"] = items
         return result
 
     try:

@@ -66,6 +66,17 @@ def failure_details(page):
     return failures
 
 
+def page_records(execution):
+    records = []
+    for page in sorted(execution.run["pages"], key=lambda item: item["path"]):
+        counts = page["counts"]
+        passed = page["status"] == "pass" and not any(counts[key] for key in
+            ("wrong", "ignored", "exceptions", "tableFailures"))
+        status = "passed" if passed else (page["status"] if page["status"] != "pass" else "failed")
+        records.append({"id": page["path"], "status": status, "passed": passed, "assertions": counts["right"]})
+    return records
+
+
 def java():
     home = os.environ.get("JAVA_HOME")
     return str(Path(home) / "bin" / ("java.exe" if os.name == "nt" else "java")) if home else "java"

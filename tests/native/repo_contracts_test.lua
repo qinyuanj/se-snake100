@@ -1284,7 +1284,8 @@ describe("repo mechanical contracts", function()
       "git -C ../candidate diff --name-only --no-renames -z", "--candidate-root ../candidate", "--files-nul changes.nul",
       "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER", "ref: ${{ steps.trusted.outputs.sha }}",
       "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
-      "git -C ../candidate rev-parse HEAD:.github/workflows/test.yml", "git rev-parse HEAD:.github/workflows/test.yml",
+      "foreach ($rel in $trustedPaths)", "git rev-parse \"HEAD:$rel\"", "git -C ../candidate rev-parse \"HEAD:$rel\"",
+      ".github/actions/verify-lane/action.yml", "tools/verify_ci.py", "tools/agnesse/run.py", "tools/dst.lua",
     }) do
       assert.is_not_nil(gate_block:find(token, 1, true), "gate 缺少 " .. token)
     end

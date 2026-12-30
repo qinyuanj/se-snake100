@@ -25,6 +25,11 @@ local function mark_device_tiers(paths, flags, root)
   end
 end
 
+local function device_candidate(path)
+  return path:match("^client/") or path:match("^server/") or path:match("^common/") or path:match("^data/")
+    or path:match("^tools/")
+end
+
 function M.plan(paths, event, root)
   assert(type(paths) == "table", "缺少改动集")
   local count = 0
@@ -42,7 +47,11 @@ function M.plan(paths, event, root)
     shared = shared and path:match("^common/") ~= nil
     impact(path, flags)
   end
-  if #paths > 0 then mark_device_tiers(paths, flags, root) end
+  local any_device = false
+  for _, path in ipairs(paths) do
+    if device_candidate(path) then any_device = true end
+  end
+  if any_device then mark_device_tiers(paths, flags, root) end
   if shared and (not event or event == "pull_request") then domain = "shared" end
   local full = domain == "full"
   local business = domain ~= "docs" and domain ~= "tools"

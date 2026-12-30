@@ -175,12 +175,10 @@ jobs:
         with:
           pattern: verify-*
           path: ${{ runner.temp }}/reports
-      - name: 重算计划并核验各项结果与受保护实机凭证
+      - name: 汇总上游作业真实状态
         working-directory: trusted
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.id || 0 }}
           PLAN: ${{ needs.plan.result }}
           RULES: ${{ needs.rules.result }}
           AGNESSE: ${{ needs.agnesse.result }}
@@ -188,11 +186,55 @@ jobs:
           SPECIAL: ${{ needs.special.result }}
           DEEP: ${{ needs.deep.result }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          @{plan=$env:PLAN; unit=$env:RULES; agnesse=$env:AGNESSE; fixed=$env:FIXED;
+            special=$env:SPECIAL; deep=$env:DEEP} | ConvertTo-Json > jobs.json
+      - name: 重算计划并核验各项结果与受保护实机凭证
+        working-directory: trusted
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.id || 0 }}
+        run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git -C ../candidate rev-parse HEAD) -cne $env:GITHUB_SHA) { throw '候选提交不符' }
-          $audited = git rev-parse HEAD:.github/workflows/test.yml
-          if ((git -C ../candidate rev-parse HEAD:.github/workflows/test.yml) -cne $audited) {
-            throw '工作流与可信版本不符，须独立复核并配置 SE_TRUSTED_VERIFIER'
+          $trustedPaths = @(
+            '.github/workflows/test.yml',
+            '.github/actions/verify-lane/action.yml',
+            '.github/actions/setup-ci-toolchain/action.yml',
+            'tools/verification_gate.py',
+            'tools/verify_ci.py',
+            'tools/verification_runner.py',
+            'tools/verify.py',
+            'tools/verification.lua',
+            'tools/ci_scope.lua',
+            'tools/lua_scan.lua',
+            'tools/sha256.lua',
+            'tools/fast_runner.lua',
+            'tools/cli.lua',
+            'tools/emmylua.lua',
+            'tools/verification_device.py',
+            'tools/device_receipt.lua',
+            'tools/dst.lua',
+            'tools/agnesse/run.py',
+            'tools/agnesse/results.py',
+            'tools/agnesse/suite.py',
+            'tools/agnesse/scenarios.py',
+            'tools/agnesse/install.py',
+            'tools/agnesse/mutation.py',
+            'tools/agnesse/capabilities.py',
+            'tools/agnesse/worker.lua',
+            'tools/agnesse/bridge.py',
+            'tools/agnesse/fixtures.py',
+            'tools/agnesse/slim_entry.py',
+            'tests/support/dst.lua'
+          )
+          foreach ($rel in $trustedPaths) {
+            $audited = git rev-parse "HEAD:$rel"
+            $actual = git -C ../candidate rev-parse "HEAD:$rel"
+            if ($actual -cne $audited) {
+              throw "受保护执行入口或校验器与可信版本不符，须通过受保护 ci-verifier 独立复核并配置 SE_TRUSTED_VERIFIER：$rel"
+            }
           }
           if ($env:VERIFY_EVENT -eq 'pull_request') {
             git -C ../candidate diff --name-only --no-renames -z --output=../trusted/changes.nul "$env:BASE_SHA...$env:HEAD_SHA"
@@ -200,8 +242,6 @@ jobs:
             New-Item changes.nul -ItemType File
             $env:PR_NUMBER = '0'
           }
-          @{plan=$env:PLAN; unit=$env:RULES; agnesse=$env:AGNESSE; fixed=$env:FIXED;
-            special=$env:SPECIAL; deep=$env:DEEP} | ConvertTo-Json > jobs.json
           python -m tools.verification_gate --event $env:VERIFY_EVENT --jobs-json jobs.json `
             --candidate-root ../candidate --artifacts-dir "$env:RUNNER_TEMP/reports" --files-nul changes.nul `
             --sha $env:GITHUB_SHA --repository $env:GITHUB_REPOSITORY --pr-number $env:PR_NUMBER `
