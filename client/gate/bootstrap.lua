@@ -318,6 +318,7 @@ function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTou
 ---@field _parent unknown
 ---@field _world table
 ---@field _layout { width: number, height: number }
+---@field layout_frame ClientUiLayoutFrame?
 ---@field _cleanups unknown[]
 ---@field _session ClientBootstrapSession?
 ---@field _slot_key string?
@@ -2645,36 +2646,19 @@ end
 
 local function relayout_slot(slot, frame, w, h)
   if not valid_resolution(w) or not valid_resolution(h) or (slot.lw == w and slot.lh == h) then return end
-  if slot.banner then
-    if w ~= frame._w or h ~= frame._h then
-      if not UiKit.Layout.compute_into(w, h, frame) then return end
-      frame._w, frame._h = w, h
-    end
-    local bw = math.min(LayoutUtil.round4(420 * frame.scale), math.max(160, frame.modal_avail_width))
-    local bh = math.max(36, LayoutUtil.round4(48 * frame.scale))
-    local bx = LayoutUtil.round4((w - bw) * 0.5)
-    local by = frame.modal_top
-    slot.fac:set_layout_size(w, h)
-    slot.res.bg:set_position(bx, by)
-    slot.res.bg:set_size(bw, bh)
-    slot.res.label:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
-    slot.lw, slot.lh = w, h
-    return
-  end
   if not slot.control then
     slot.res:Relayout(w, h)
-    slot.lw, slot.lh = w, h
-    return
+  else
+    UiKit.Layout.compute_into(w, h, frame)
+    local rect = frame[slot.key]
+    local box = slot.banner and slot.res.bg or slot.res
+    local label = slot.banner and slot.res.label or slot.res
+    local size = slot.banner and T.FONT_SIZE.SUBTITLE or T.FONT_SIZE.BUTTON
+    slot.fac:set_layout_size(w, h)
+    box:set_position(rect.x, rect.y)
+    box:set_size(rect.w, rect.h)
+    label:set_font_size(LayoutUtil.scaled_font(size, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
   end
-  if w ~= frame._w or h ~= frame._h then
-    if not UiKit.Layout.compute_into(w, h, frame) then return end
-    frame._w, frame._h = w, h
-  end
-  local r = frame[slot.key]
-  slot.fac:set_layout_size(w, h)
-  slot.res:set_position(r.x, r.y)
-  slot.res:set_size(r.w, r.h)
-  slot.res:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.BUTTON, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
   slot.lw, slot.lh = w, h
 end
 
@@ -2710,6 +2694,7 @@ install_auto_mount = function(builder, s)
     end
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
+    fac.layout_frame = frame
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
     assert(res, err or "ui_slot_unavailable")

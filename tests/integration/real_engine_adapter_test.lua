@@ -851,6 +851,7 @@ describe("真实引擎宿主接入与入口启动", function()
     local rects = {
       "btn_toggle_leaderboard", "leaderboard_toggle", "skill_cast_button", "skill_button",
       "hud_card_bg", "hud_card", "hud_status_bg", "hud_status",
+      "combat_banner_bg", "combat_banner",
     }
     local inside = {
       "stat_score_caption", "hud_card_bg", "revive_countdown_caption", "revive_modal_bg",
@@ -860,6 +861,7 @@ describe("真实引擎宿主接入与入口启动", function()
     }
     for _, vp in ipairs({
       { 1280, 720, false, 16 }, { 1920, 1080, false, 24 }, { 720, 1280, true, 16 }, { 960, 540, false, 16 },
+      { 800, 480, false, 16 }, { 2400, 1080, false, 24 }, { 1920, 1441, false, 24 }, { 1280, 720, false, 16 },
     }) do
       local sw, sh, portrait, font = vp[1], vp[2], vp[3], vp[4]
       engine.resolution.x, engine.resolution.y = sw, sh
@@ -2013,6 +2015,7 @@ describe("真实引擎宿主接入与入口启动", function()
     local layout = UiLayout.new_frame()
     ok_t(UiLayout.compute_into(720, 1280, layout))
     rect(l_b, layout.leaderboard_toggle, 1280, "既有榜单开关")
+    rect(req("combat_banner_bg"), layout.combat_banner, 1280, "竖屏战斗通知避开 GM 入口")
     go({ "s", 1 }, { "jd", 1, 0 }, { "a", DT })
     ok_t(js_enabled() and not jump_enabled() and #dirs > 0)
 

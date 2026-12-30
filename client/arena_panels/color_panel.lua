@@ -9,8 +9,8 @@ local PanelBase = require("client.arena_panels.panel_base")
 
 local COLOR_COUNT = Kernel.Config.PALETTE.COLOR_COUNT
 local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
+local expect, place_rect, set_visible_list = PanelBase.expect, PanelBase.place_rect, PanelBase.set_visible_list
+local scaled_font = Layout.Util.scaled_font
 local REQUIRED_METHODS = { "create_label", "create_image", "create_button" }
 local STATUS_PROMPT, STATUS_PENDING = "请选择蛇体配色", "已提交配色，等待服务端确认"
 
@@ -48,7 +48,7 @@ end
 ---@field _m table
 ---@field _revision SpokeState
 ---@field _visible SpokeState
----@field _modal_rect ClientUiRect
+---@field _grid table
 ---@field _chrome ClientPanelNode[]
 ---@field _options table[]
 local ColorPanel = {}
@@ -85,7 +85,7 @@ function ColorPanel.new(factory, options)
       on_select = type(options) == "table" and options.on_select or nil,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
-    _modal_rect = Layout.new_rect(), _chrome = {}, _options = {},
+    _grid = Layout.new_color_frame(COLOR_COUNT), _chrome = {}, _options = {},
   }, ColorPanel)
 end
 
@@ -133,37 +133,22 @@ function ColorPanel:Init()
 end
 
 local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
-  local f, portrait, ch = self._frame, sw < sh, self._chrome
-  local scale = f.scale
-  local modal = Layout.modal_frame(f, portrait and 680 or 1080, 600, self._modal_rect)
-  local pad, tf, hf = s4(32, scale, 16), font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
-  local bf, th, hh = font(Tokens.FONT_SIZE.BUTTON, scale), s4(52, scale, tf + 8), s4(36, scale, hf + 6)
-  local sth, sgap, cgap, cpad = s4(36, scale, hf + 8), s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
-  local cols = portrait and 3 or 4
-  local rows = math.floor((COLOR_COUNT + cols - 1) / cols)
-  local fixed_h = pad * 2 + th + hh + sgap * 2 + sth + (rows - 1) * cgap
-  local cell_h = math.min(s4(76, scale, 48), math.max(48, math.floor((f.modal_avail_height - fixed_h) / rows)))
-  local panel_h, panel_y = fixed_h + rows * cell_h, f.modal_top
-  if f.modal_avail_height > panel_h then panel_y = panel_y + round4((f.modal_avail_height - panel_h) * 0.5) end
+  local grid, ch, scale = self._grid, self._chrome, self._frame.scale
+  Layout.color_grid(self._frame, grid)
+  local title = scaled_font(Tokens.FONT_SIZE.TITLE, scale, Layout.MIN_FONT_SIZE)
+  local caption = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
+  local button = scaled_font(Tokens.FONT_SIZE.BUTTON, scale, Layout.MIN_FONT_SIZE)
   expect(self, ch[1], "set_size", sw, sh)
   expect(self, ch[1], "set_position", 0, 0, sh)
-  place(self, ch[2], modal.x, panel_y, modal.w, panel_h, nil, sh)
-
-  local inner_w = max1(modal.w - pad * 2)
-  place(self, ch[3], pad, pad, inner_w, th, tf)
-  place(self, ch[4], pad, pad + th, inner_w, hh, hf)
-  local grid_y, cell_w = pad + th + hh + sgap, math.floor((inner_w - cgap * (cols - 1)) / cols)
-  local cin_h = math.max(28, cell_h - cpad * 2)
-  local sw_sz, sw_gap = math.max(20, math.min(round4(44 * scale), cin_h)), s4(8, scale, 4)
-  local btn_h, btn_w = math.max(32, math.min(round4(48 * scale), cin_h)), max1(cell_w - cpad * 2 - sw_sz - sw_gap)
-  for i = 1, #self._options do
-    local opt, col, row = self._options[i], (i - 1) % cols, math.floor((i - 1) / cols)
-    place(self, opt.card, pad + col * (cell_w + cgap), grid_y + row * (cell_h + cgap), cell_w, cell_h)
-    place(self, opt.swatch, cpad, math.floor((cell_h - sw_sz) * 0.5), sw_sz, sw_sz)
-    place(self, opt.button, cpad + sw_sz + sw_gap, math.floor((cell_h - btn_h) * 0.5), btn_w, btn_h, bf)
+  place_rect(self, ch[2], grid.panel, nil, sh)
+  place_rect(self, ch[3], grid.title, title)
+  place_rect(self, ch[4], grid.hint, caption)
+  for index, opt in ipairs(self._options) do
+    place_rect(self, opt.card, grid.cards[index])
+    place_rect(self, opt.swatch, grid.swatch)
+    place_rect(self, opt.button, grid.button, button)
   end
-  place(self, ch[5], pad, panel_h - pad - sth, inner_w, sth, hf)
+  place_rect(self, ch[5], grid.status, caption)
 end
 
 local function project(self, width, height, visible)

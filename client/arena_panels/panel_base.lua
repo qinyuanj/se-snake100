@@ -4,8 +4,7 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 
-local LayoutUtil = Layout.Util
-local round4, scaled_font, valid_resolution = LayoutUtil.round4, LayoutUtil.scaled_font, LayoutUtil.valid_resolution
+local valid_resolution = Layout.Util.valid_resolution
 local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，禁止修改字段: "
 
 ---@class ClientPanelNode
@@ -154,14 +153,6 @@ function PanelBase.project_snake_stats(panel, sv, score_n, seg_n, sp_n, sz_n, mg
   PanelBase.expect(panel, mg_n, "set_text", attr.magnet_tier_text)
 end
 
----@return integer
-function PanelBase.s4(base, scale, min_v) return math.max(min_v, round4(base * scale)) end
-
-function PanelBase.max1(v) return v < 1 and 1 or v end
-
----@return integer
-function PanelBase.font(base, scale) return scaled_font(base, scale, Layout.MIN_FONT_SIZE) end
-
 function PanelBase.bump(state) state:set(state:now() + 1) end
 
 function PanelBase.base(factory, name, methods, fields, cls)
@@ -176,7 +167,8 @@ function PanelBase.base(factory, name, methods, fields, cls)
   end
   if not ok then error(name .. ".new 需要注入提供 " .. table.concat(methods, "/") .. " 的 UI 工厂", 3) end
   fields._factory = factory._for_panel and factory:_for_panel() or factory
-  fields._initialized, fields._frame, fields._projection = false, Layout.new_frame(), { by_node = {}, slots = {} }
+  fields._frame = fields._factory.layout_frame or Layout.new_frame()
+  fields._initialized, fields._projection = false, { by_node = {}, slots = {} }
   fields._retry_state, fields._width, fields._height = Spoke.State.new(0), Spoke.State.new(0), Spoke.State.new(0)
   return setmetatable(fields, cls)
 end
@@ -303,6 +295,10 @@ function PanelBase.place(panel, node, x, y, w, h, font_size, root_height)
   if font_size ~= nil then PanelBase.expect(panel, node, "set_font_size", font_size) end
 end
 
+function PanelBase.place_rect(panel, node, rect, font_size, root_height)
+  PanelBase.place(panel, node, rect.x, rect.y, rect.w, rect.h, font_size, root_height)
+end
+
 function PanelBase.set_visible_list(p, ns, v) for i = 1, #ns do PanelBase.expect(p, ns[i], "set_visible", v) end end
 
 function PanelBase.set_visible(panel, name, visible, fallback)
@@ -330,6 +326,7 @@ end
 function PanelBase.apply_layout(panel, width, height, layout_fn, extra)
   if not valid_resolution(width) or not valid_resolution(height) then return false end
   if width == panel._layout_width and height == panel._layout_height then return false end
+  Layout.compute_into(width, height, panel._frame)
   if panel._factory.set_layout_size ~= nil then panel._factory:set_layout_size(width, height) end
   layout_fn(panel, width, height, extra)
   panel._layout_width, panel._layout_height = width, height

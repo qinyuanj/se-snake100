@@ -18,6 +18,7 @@ local REASONS = Protocol.REJECTION_REASONS
 ---@field price_icon string
 ---@field price_text string
 ---@field effect_text string
+---@field wrapped_effect string
 
 ---@class ClientReviveShopDef
 ---@field id string
@@ -48,6 +49,8 @@ ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动�
 ReviveConfig.SHOP_PRICE_DIGITS = #tostring(Protocol.LIMITS.MAX_SCORE)
 
 -- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
+local coin_effect = "立即复活，重置本局成长属性，\n仅保留商城永久强化"
+local keep_effect = "跳过倒计时立即复活，\n保留阵亡前全部状态"
 ---@type ClientReviveModeDef[]
 ReviveConfig.MODE_ROWS = {
   {
@@ -55,16 +58,26 @@ ReviveConfig.MODE_ROWS = {
     label = "乐园币复活",
     price_icon = Tokens.ASSET.ICON_PARADISE_COIN,
     price_text = string.format("%d", REVIVE.PARADISE_COIN_REVIVE_PRICE),
-    effect_text = "立即复活，重置本局成长属性，仅保留商城永久强化",
+    wrapped_effect = coin_effect, effect_text = coin_effect:gsub("\n", ""),
   },
   {
     id = REVIVE_MODES.KEEP_REVIVE,
     label = "保级复活",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     price_text = string.format("%d", REVIVE.KEEP_REVIVE_PRICE_GOLD_BEANS),
-    effect_text = "跳过倒计时立即复活，保留阵亡前全部状态",
+    wrapped_effect = keep_effect, effect_text = keep_effect:gsub("\n", ""),
   },
 }
+
+local function text_length(text)
+  local _, chars = text:gsub("[^\128-\191]", "")
+  return chars
+end
+
+ReviveConfig.MODE_EFFECT_CHARS = 0
+for _, mode in ipairs(ReviveConfig.MODE_ROWS) do
+  ReviveConfig.MODE_EFFECT_CHARS = math.max(ReviveConfig.MODE_EFFECT_CHARS, text_length(mode.effect_text))
+end
 
 ---@type ClientReviveShopDef[]
 ReviveConfig.SHOP_ROWS = {
@@ -112,9 +125,12 @@ ReviveConfig.SHOP_ROWS = {
 
 -- 等级文案 “当前/上限” 的最宽字符数，供布局在最窄画幅保证零截断。
 ReviveConfig.SHOP_LEVEL_CHARS = 0
+ReviveConfig.SHOP_NAME_CHARS, ReviveConfig.SHOP_EFFECT_CHARS = 0, 0
 for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
   local chars = #tostring(row.default_max_level) * 2 + 1
   if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
+  ReviveConfig.SHOP_NAME_CHARS = math.max(ReviveConfig.SHOP_NAME_CHARS, text_length(row.label))
+  ReviveConfig.SHOP_EFFECT_CHARS = math.max(ReviveConfig.SHOP_EFFECT_CHARS, text_length(row.effect_text))
 end
 
 local REASON_LABELS = {
