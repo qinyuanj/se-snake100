@@ -64,6 +64,9 @@ end
 
 function Settings.Relayout(panel, menu, frame)
   local font = Layout.Util.scaled_font(Tokens.FONT_SIZE.BUTTON, frame.scale, Layout.MIN_FONT_SIZE)
+  if panel._factory.right_joystick then
+    PanelBase.place_rect(panel, panel._factory.right_joystick, frame.joystick, nil, frame.height)
+  end
   PanelBase.place_rect(panel, menu.toggle, frame.settings_toggle, font, frame.height)
   for index, node in ipairs(menu.rows) do place(panel, node, frame, font, index) end
   for index, spec in ipairs(axes) do
@@ -86,7 +89,8 @@ function Settings.Update(panel, menu, visible)
   for index, row in ipairs(rows) do
     local node = menu.rows[index]
     expect(panel, node, "set_visible", menu.open)
-    expect(panel, node, "set_disabled", not menu.open)
+    local unsupported = row[2] == "handedness" and not panel._factory.right_joystick
+    expect(panel, node, "set_disabled", not menu.open or unsupported)
     expect(panel, node, "set_text", pref[row[2]] == row[3] and row[5] or row[6])
   end
   for index, spec in ipairs(axes) do

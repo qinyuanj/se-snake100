@@ -24,6 +24,7 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 
 ---@class ClientPanelFactory
 ---@field layout_preferences SpokeState?
+---@field right_joystick ClientPanelNode?
 ---@field change_preferences (fun(value: table))?
 ---@field create_container (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_label (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?

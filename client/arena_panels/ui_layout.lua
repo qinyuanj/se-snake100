@@ -231,13 +231,16 @@ local function hand_controls(frame)
   local margin, bmargin = frame.margin, frame.bottom_margin
   local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
   local joy = s4(Layout.JOYSTICK_SIZE, action_scale, Layout.JOYSTICK_MIN_SIZE)
-  set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
   local pref = frame.preferences
+  local mirrored = pref.handedness == "left"
+  set_rect(frame.joystick, mirrored and sw - margin - joy or margin, sh - bmargin - joy, joy, joy)
   local base = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
   local scale = pref.skill_button_size == "large" and base * Layout.LARGE_BUTTON_SIZE / Layout.SKILL_BUTTON_SIZE or base
   local side = round4(Layout.SKILL_BUTTON_SIZE * scale)
   local shift = pref.skill_button_offset
-  local cx = sw - math.max(round4(Layout.SKILL_CENTER_RIGHT * base) - round4(shift.x * base), margin + side / 2)
+  local anchor = round4(Layout.SKILL_CENTER_RIGHT * base)
+  local cx = (mirrored and anchor or sw - anchor) + round4(shift.x * base)
+  cx = math.max(margin + side / 2, math.min(sw - margin - side / 2, cx))
   local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * base) - round4(shift.y * base), bmargin + side / 2)
   set_rect(frame.skill_button, cx - side / 2, cy - side / 2, side, side)
   centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
@@ -316,11 +319,21 @@ local function overlays(frame)
   local bw = math.max(1, math.min(floor4(right - left), round4(420 * scale)))
   local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
-  local gm_x = math.max(frame.gm_toggle.x, Layout.rect_right(frame.joystick) + gap)
+  local mirrored = frame.preferences.handedness == "left"
+  local gm_x = frame.gm_toggle.x
+  if mirrored then
+    right = math.min(right, frame.joystick.x - gap)
+  else
+    gm_x = math.max(gm_x, Layout.rect_right(frame.joystick) + gap)
+  end
   local gm_w = s4(Layout.GM_WIDTH, scale, Layout.GM_MIN_WIDTH)
   local gm_h = math.min(floor4(frame.modal_avail_height), round4(Layout.GM_HEIGHT * scale))
   if frame.hud_top + gm_h + gap > frame.skill_button_caption.y then
-    right = math.min(right, math.min(frame.skill_button.x, frame.skill_button_caption.x) - gap)
+    if mirrored then
+      gm_x = math.max(gm_x, Layout.rect_right(frame.skill_button) + gap, Layout.rect_right(frame.skill_button_caption) + gap)
+    else
+      right = math.min(right, math.min(frame.skill_button.x, frame.skill_button_caption.x) - gap)
+    end
   end
   local avail = right - gm_x
   set_rect(frame.gm_drawer, gm_x, frame.hud_top, math.max(1, math.min(gm_w, avail)), gm_h)
