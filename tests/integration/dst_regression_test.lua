@@ -1,7 +1,38 @@
 local Dst = require("tests.support.dst")
 local Fixed = require("tests.support.dst_fixed")
 
+local function interleave(entry)
+  return coroutine.create(function()
+    return Fixed.run(entry, function() coroutine.yield() end)
+  end)
+end
+
 describe("DST 反例回流", function()
+  it("档案、榜单及付费复活的固定种子共享账号名但不共享场景状态", function()
+    local entries, workers, results = Fixed.plan(), {}, {}
+    for _, entry in ipairs(entries) do workers[entry.id] = interleave(entry) end
+    local pending = #entries
+    while pending > 0 do
+      for _, entry in ipairs(entries) do
+        local worker = workers[entry.id]
+        if worker then
+          local ok, trace = coroutine.resume(worker)
+          assert.is_true(ok, tostring(trace))
+          if coroutine.status(worker) == "dead" then
+            results[entry.id], workers[entry.id], pending = trace, nil, pending - 1
+          end
+        end
+      end
+    end
+    for index = #entries, 1, -1 do
+      local entry = entries[index]
+      local actual = results[entry.id]
+      assert.is_false(actual.failure_id, entry.id)
+      assert.are.equal(entry.assertions, actual.assertions, entry.id)
+      assert.are.same(Fixed.run(entry), actual, entry.id)
+    end
+  end)
+
   it("固定双序只交换同刻的断线与原玩家回调，重连后重放仍只写一次", function()
     local traces = {}
     for _, entry in ipairs(Fixed.plan("persistence")) do

@@ -9,7 +9,7 @@
     "ReviveShop.StaleRevive": {
       "domain": "paid-revive",
       "tag": "stale-revive",
-      "min_assertions": 24
+      "min_assertions": 28
     },
     "ReviveShop.CallbackRace": {
       "domain": "persistence",
