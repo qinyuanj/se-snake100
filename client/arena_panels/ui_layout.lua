@@ -477,6 +477,23 @@ local COUNTDOWN_CAPTION_WIDTH = 224
 local COUNTDOWN_VALUE_WIDTH = 132
 local INLINE_GAP = 8
 local DIGIT_WIDTH_EM = 0.6
+local FEEDBACK_CLEARANCE = 96
+
+local function shop_columns(width, scale, subtitle, body, gap)
+  local column_gap = s4(GAP_SM, scale, 4)
+  local icon = round4(subtitle + Tokens.GRID)
+  local price = icon + gap + round4(subtitle * ReviveConfig.SHOP_PRICE_DIGITS) + Tokens.GRID
+  local min_name = round4(subtitle * ReviveConfig.SHOP_NAME_CHARS) + Tokens.GRID
+  local min_level = round4(subtitle * ReviveConfig.SHOP_LEVEL_CHARS)
+  local min_effect = round4(body * ReviveConfig.SHOP_EFFECT_CHARS)
+  local available = width - column_gap * 4
+  local button_limit = floor4(available - price - min_name - min_level - min_effect)
+  local button = math.max(64, math.min(round4(SHOP_BUTTON_WIDTH * scale), button_limit))
+  local remaining = available - button - price
+  local level = math.max(round4(remaining * 0.22), min_level)
+  local name = math.max(min_name, math.min(round4(remaining * 0.32), floor4(remaining - level - min_effect)))
+  return button, column_gap, icon, price, name, level, remaining - name - level
+end
 
 ---@param sw number
 ---@param sh number
@@ -551,6 +568,16 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_card_h = card_pad * 2 + mode_title_h + mode_price_h + mode_effect_h + mode_status_h
       + button_h + card_gap * 4
     feedback_h = round4(body_font + grid)
+  else
+    local spare = frame.modal_avail_height - normal_total_h - round4(FEEDBACK_CLEARANCE * scale)
+    local extra = floor4(spare / (#out.shop_rows + 4))
+    if extra >= GAP_SM then
+      local spacing = floor4(extra / 2)
+      shop_row_h, row_gap = shop_row_h + extra, row_gap + spacing
+      shop_card_h = shop_card_h + #out.shop_rows * extra + (#out.shop_rows - 1) * spacing
+      gap_lg, gap_md = gap_lg + spacing, gap_md + spacing
+      mode_card_h, button_h = mode_card_h + extra, button_h + extra
+    end
   end
   -- 复活界面左右安全边距对称取普通侧边距与左侧购物车避让边距的较大值，避开右上系统控件与刘海区。
   local content_margin = frame.content_left
@@ -564,17 +591,8 @@ function Layout.compute_revive_into(sw, sh, out)
   set_rect(out.shop_title, content_x, shop_title_y, inner_w, shop_title_h)
   set_rect(out.shop_card, content_x, shop_card_y, inner_w, shop_card_h)
   local shop_row_w = math.max(1, inner_w - card_pad * 2)
-  local shop_button_w = math.min(math.floor(shop_row_w), math.max(64, math.floor(round4(SHOP_BUTTON_WIDTH * scale))))
-  local col_gap = math.max(4, round4(GAP_SM * scale))
-  local columns_rem = math.max(4, shop_row_w - shop_button_w - col_gap * 4)
-  local shop_icon_size = round4(subtitle_font + Tokens.GRID)
-  local full_price_w = shop_icon_size + card_gap + round4(subtitle_font * ReviveConfig.SHOP_PRICE_DIGITS) + Tokens.GRID
-  local price_w = math.min(full_price_w, round4(columns_rem * 0.4))
-  local other_w = columns_rem - price_w
-  local name_w = round4(other_w * 0.32)
-  -- 等级列至少容纳最宽 “当前/上限” 文案，按等级实际字阶计算，避免最窄画幅截断。
-  local level_w = math.max(round4(other_w * 0.22), round4(subtitle_font * ReviveConfig.SHOP_LEVEL_CHARS))
-  local status_w = other_w - name_w - level_w
+  local shop_button_w, col_gap, shop_icon_size, price_w, name_w, level_w, status_w =
+    shop_columns(shop_row_w, scale, subtitle_font, body_font, card_gap)
   local name_x = card_pad
   local price_x = name_x + name_w + col_gap
   local amount_x = price_x + shop_icon_size + card_gap

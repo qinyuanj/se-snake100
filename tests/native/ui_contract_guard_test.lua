@@ -516,6 +516,11 @@ describe("全态 UI 几何与 Token 守卫", function()
       local tag = width .. "x" .. height
       assert.is_true(panel:Relayout(width, height))
       assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert_text_fits(nodes.revive_countdown_effect, tag)
+      for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+        assert_text_fits(nodes["revive_shop_" .. id .. "_name"], tag)
+        assert_text_fits(nodes["revive_shop_" .. id .. "_status"], tag)
+      end
       assert.are.equal(2, #panel:view().modes)
       for _, mode in ipairs(panel:view().modes) do
         local effect = nodes["revive_mode_" .. mode.id .. "_effect"]
@@ -524,6 +529,20 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
       local feedback = nodes.revive_feedback_text:world_rect()
       assert.is_true(feedback.y + feedback.h <= height - frame.bottom_margin, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("平板复活内容自顶向下分配剩余空间，不在反馈下方空出整块屏幕", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    for _, height in ipairs({ 1440, 1441 }) do
+      assert.is_true(panel:Relayout(1920, height))
+      local feedback = factory.nodes.revive_feedback_text:world_rect()
+      local bottom = height - feedback.y - feedback.h
+      assert.is_true(bottom >= 40 and bottom <= height * 0.15, "底部空白 " .. bottom)
     end
     panel:dispose()
     factory:dispose()

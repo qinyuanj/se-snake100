@@ -69,10 +69,14 @@ ReviveConfig.MODE_ROWS = {
   },
 }
 
+local function text_length(text)
+  local _, chars = text:gsub("[^\128-\191]", "")
+  return chars
+end
+
 ReviveConfig.MODE_EFFECT_CHARS = 0
 for _, mode in ipairs(ReviveConfig.MODE_ROWS) do
-  local _, chars = mode.effect_text:gsub("[^\128-\191]", "")
-  ReviveConfig.MODE_EFFECT_CHARS = math.max(ReviveConfig.MODE_EFFECT_CHARS, chars)
+  ReviveConfig.MODE_EFFECT_CHARS = math.max(ReviveConfig.MODE_EFFECT_CHARS, text_length(mode.effect_text))
 end
 
 ---@type ClientReviveShopDef[]
@@ -121,9 +125,12 @@ ReviveConfig.SHOP_ROWS = {
 
 -- 等级文案 “当前/上限” 的最宽字符数，供布局在最窄画幅保证零截断。
 ReviveConfig.SHOP_LEVEL_CHARS = 0
+ReviveConfig.SHOP_NAME_CHARS, ReviveConfig.SHOP_EFFECT_CHARS = 0, 0
 for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
   local chars = #tostring(row.default_max_level) * 2 + 1
   if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
+  ReviveConfig.SHOP_NAME_CHARS = math.max(ReviveConfig.SHOP_NAME_CHARS, text_length(row.label))
+  ReviveConfig.SHOP_EFFECT_CHARS = math.max(ReviveConfig.SHOP_EFFECT_CHARS, text_length(row.effect_text))
 end
 
 local REASON_LABELS = {
