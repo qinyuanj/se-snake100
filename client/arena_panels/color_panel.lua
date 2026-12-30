@@ -133,7 +133,6 @@ function ColorPanel:Init()
 end
 
 local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
   local f, portrait, ch = self._frame, sw < sh, self._chrome
   local scale = f.scale
   local modal = Layout.modal_frame(f, portrait and 680 or 1080, 600, self._modal_rect)

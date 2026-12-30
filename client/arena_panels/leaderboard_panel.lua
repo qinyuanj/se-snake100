@@ -257,7 +257,6 @@ local function card_origin(self, card, i, portrait, cx, y, w, h, gap)
 end
 
 local function layout_nodes(self, sw, sh, fitting_rows)
-  Layout.compute_into(sw, sh, self._frame)
   local frame, st = self._frame, self._m
   local m, scale, portrait = st.metrics, frame.scale, sw < sh
   compute_metrics(frame, m)

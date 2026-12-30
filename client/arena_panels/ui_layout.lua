@@ -16,6 +16,8 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field h number
 
 ---@class ClientUiLayoutFrame
+---@field width number
+---@field height number
 ---@field scale number
 ---@field core_scale number
 ---@field is_wide boolean
@@ -29,6 +31,9 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field modal_top number
 ---@field modal_avail_width number
 ---@field modal_avail_height number
+---@field content_left number
+---@field scene_core ClientUiRect
+---@field combat_banner ClientUiRect
 ---@field hud_top number
 ---@field hud_pad number
 ---@field hud_row_height number
@@ -88,6 +93,8 @@ local Layout = {
 
 local function s4(base, scale, min_v) return math.max(min_v, round4(base * scale)) end
 
+local function floor4(value) return math.floor(value / Tokens.GRID) * Tokens.GRID end
+
 local function set_rect(rect, x, y, width, height)
   rect.x, rect.y, rect.w, rect.h = x, y, width, height
   return rect
@@ -120,9 +127,10 @@ function Layout.rect_bottom(rect) return rect.y + rect.h end
 ---@return ClientUiLayoutFrame
 function Layout.new_frame()
   return {
-    scale = 1, core_scale = 1, is_wide = false, is_portrait = false,
+    width = 0, height = 0, scale = 1, core_scale = 1, is_wide = false, is_portrait = false,
     safe_x = 0, safe_bottom = 0, margin = 0, bottom_margin = 0, top_left_inset = 0, top_right_inset = 0,
-    modal_top = 0, modal_avail_width = 0, modal_avail_height = 0,
+    modal_top = 0, modal_avail_width = 0, modal_avail_height = 0, content_left = 0,
+    scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(),
     hud_top = 0, hud_pad = 12, hud_row_height = 28, hud_row_gap = 8,
     status_pad = 12, status_row_height = 28, status_row_gap = 4,
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
@@ -133,50 +141,39 @@ function Layout.new_frame()
   }
 end
 
----按视口尺寸计算全部 UI 几何并写入调用方预分配的 frame，避免热路径临时表。
----@param sw number
----@param sh number
----@param frame ClientUiLayoutFrame
----@return boolean
-function Layout.compute_into(sw, sh, frame)
-  if not valid_resolution(sw) or not valid_resolution(sh) or type(frame) ~= "table" then return false end
+local function device_bounds(frame, sw, sh)
   local raw_scale = math.min(sh / Layout.REFERENCE_HEIGHT, sw / Layout.REFERENCE_WIDTH)
   local scale = math.max(Layout.MIN_SCALE, math.min(Layout.MAX_SCALE, raw_scale))
-  local core_scale = math.min(sh / Layout.REFERENCE_HEIGHT, sw / Layout.REFERENCE_WIDTH, 1.0)
   local is_wide, is_portrait = (sw / sh) >= Layout.WIDE_ASPECT, sw < sh
   local safe_x = round4(is_wide and (sw * Layout.WIDE_SIDE_RATIO) or (sw * Layout.NARROW_SIDE_RATIO))
   local safe_bottom = round4(is_wide and (18 * scale) or 0)
+  frame.width, frame.height = sw, sh
+  frame.scale, frame.core_scale = scale, math.min(raw_scale, 1)
+  frame.is_wide, frame.is_portrait = is_wide, is_portrait
+  frame.safe_x, frame.safe_bottom = safe_x, safe_bottom
+  frame.margin = round4(math.max(safe_x, 24 * scale))
+  frame.bottom_margin = round4(math.max(24 * scale, 16 * scale + safe_bottom))
+end
+
+local function native_controls(frame)
+  local sw, sh, scale, core_scale = frame.width, frame.height, frame.scale, frame.core_scale
   local tl = round4(math.max(Layout.CORE_LEFT_TOP_INSET * core_scale, sh * Layout.CORE_LEFT_TOP_RATIO))
   local tr = round4(math.max(Layout.CORE_RIGHT_TOP_INSET * core_scale, sh * Layout.CORE_RIGHT_TOP_RATIO))
-  local margin, bmargin = round4(math.max(safe_x, 24 * scale)), round4(math.max(24 * scale, 16 * scale + safe_bottom))
-  local gap, ipad = s4(Layout.GAP, scale, 8), s4(GAP_SM, scale, 4)
-
-  frame.scale, frame.core_scale, frame.is_wide, frame.is_portrait = scale, core_scale, is_wide, is_portrait
-  frame.safe_x, frame.safe_bottom, frame.margin, frame.bottom_margin = safe_x, safe_bottom, margin, bmargin
+  local clw = math.min(sw * 0.4, math.max(416 * core_scale, sw * 0.22))
+  local crw = math.min(sw * 0.4, math.max(280 * core_scale, sw * 0.16))
+  set_rect(frame.core_top_left, 0, 0, clw, tl)
+  set_rect(frame.core_top_right, sw - crw, 0, crw, tr)
   frame.top_left_inset, frame.top_right_inset = tl, tr
-  frame.modal_top = math.max(tl, tr) + ipad
-  frame.modal_avail_width, frame.modal_avail_height = sw - margin * 2, sh - frame.modal_top - bmargin
+  frame.modal_top = math.max(tl, tr) + s4(GAP_SM, scale, 4)
+  frame.content_left = cart_safe_left(sw, frame.modal_top, frame.margin, s4(GAP_SM, scale, 8))
+end
 
-  -- 左侧核心 HUD（5 行常驻数值 + 6 行状态卡）与右上榜单开关（头顶技能卡已移除）。
-  local hud_top, hud_w, hpad = tl + ipad, round4(Layout.HUD_WIDTH * scale), s4(Layout.HUD_PAD, scale, 8)
-  local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 20), s4(Layout.HUD_ROW_GAP, scale, 4)
-  local core_h = hpad * 2 + Layout.HUD_STAT_ROWS * rh + (Layout.HUD_STAT_ROWS - 1) * rgap
-  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 20), s4(Layout.HUD_STATUS_GAP, scale, 4)
-  local st_total = hpad * 2 + Layout.HUD_STATUS_ROWS * sth + (Layout.HUD_STATUS_ROWS - 1) * stg
-  frame.hud_top, frame.hud_pad, frame.hud_row_height, frame.hud_row_gap = hud_top, hpad, rh, rgap
-  frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
-  local hud_x = cart_safe_left(sw, hud_top, margin, s4(GAP_SM, scale, 8))
-  set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
-  set_rect(frame.hud_status, hud_x, hud_top + core_h + gap, hud_w, st_total)
-
-  local L, rtop = Layout, tr + ipad
-  local tw, th = s4(L.TOGGLE_WIDTH, scale, L.TOGGLE_MIN_WIDTH), s4(L.TOGGLE_HEIGHT, scale, L.TOGGLE_MIN_HEIGHT)
-  set_rect(frame.leaderboard_toggle, sw - margin - tw, rtop, tw, th)
-
-  -- 左下原生摇杆预留禁区与右下自绘技能按钮区（供 GM 抽屉避让与布局契约校验）、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
+local function hand_controls(frame)
+  local sw, sh, scale = frame.width, frame.height, frame.scale
+  local margin, bmargin = frame.margin, frame.bottom_margin
   local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
-  local joy = s4(L.JOYSTICK_SIZE, action_scale, L.JOYSTICK_MIN_SIZE)
-  local sbtn = s4(L.SKILL_BUTTON_SIZE, action_scale, L.SKILL_BUTTON_MIN_SIZE)
+  local joy = s4(Layout.JOYSTICK_SIZE, action_scale, Layout.JOYSTICK_MIN_SIZE)
+  local sbtn = s4(Layout.SKILL_BUTTON_SIZE, action_scale, Layout.SKILL_BUTTON_MIN_SIZE)
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
   set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
   local skill_cap_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
@@ -190,24 +187,69 @@ function Layout.compute_into(sw, sh, frame)
   local skill_icon_y = skill_pad_y + math.floor((skill_avail_h - skill_icon_sz) * 0.5)
   set_rect(frame.skill_button_icon, skill_icon_x, skill_icon_y, skill_icon_sz, skill_icon_sz)
   set_rect(frame.skill_button_caption, skill_pad_x, skill_cap_y, sbtn - skill_pad_x * 2, skill_cap_h)
+end
 
-  local gm_x = round4(L.rect_right(frame.hud_card) + gap)
-  local avail = frame.leaderboard_toggle.x - gap - gm_x
-  local gm_w
-  if is_portrait then
-    local upper = math.max(L.GM_PORTRAIT_MIN_WIDTH, math.min(avail, sw - margin * 2))
-    gm_w = round4(math.max(L.GM_PORTRAIT_MIN_WIDTH, math.min(upper, L.GM_WIDTH * scale)))
-    if gm_x + gm_w > sw - margin then gm_x = round4(math.max(margin, sw - margin - gm_w)) end
-  else
-    gm_w = round4(math.min(L.GM_WIDTH * scale, math.max(160, avail)))
+local function protect_scene(frame)
+  local left = floor4(frame.width / 3)
+  local top = floor4(frame.height * 0.3)
+  set_rect(frame.scene_core, left, top, frame.width - left * 2, frame.height - top * 2)
+end
+
+local function persistent_info(frame)
+  local scale, hud_x, hud_top = frame.scale, frame.content_left, frame.modal_top
+  local gap = s4(Layout.GAP, scale, 8)
+  local hud_w = math.max(1, math.min(floor4(frame.scene_core.x - hud_x - gap), round4(Layout.HUD_WIDTH * scale)))
+  local hpad = s4(Layout.HUD_PAD, scale, 8)
+  local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 20), s4(Layout.HUD_ROW_GAP, scale, 4)
+  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 20), s4(Layout.HUD_STATUS_GAP, scale, 4)
+  local stats, statuses = Layout.HUD_STAT_ROWS, Layout.HUD_STATUS_ROWS
+  local available = frame.joystick.y - Layout.GAP - hud_top - gap - (stats - 1) * rgap - (statuses - 1) * stg
+  if stats * rh + statuses * sth + hpad * 4 > available then
+    hpad = Tokens.GRID
+    local limit = floor4((available - hpad * 4) / (stats + statuses))
+    local min_row = LayoutUtil.scaled_font(Tokens.FONT_SIZE.BODY, scale, Layout.MIN_FONT_SIZE)
+    rh, sth = math.max(min_row, math.min(rh, limit)), math.max(min_row, math.min(sth, limit))
   end
-  set_rect(frame.gm_drawer, gm_x, hud_top, gm_w, round4(math.min(L.GM_HEIGHT * scale, sh - bmargin - hud_top)))
-  local gmw, gmh = s4(L.GM_TOGGLE_WIDTH, scale, 80), s4(L.GM_TOGGLE_HEIGHT, scale, L.GM_TOGGLE_MIN_HEIGHT)
-  set_rect(frame.gm_toggle, gm_x, hud_top, gmw, gmh)
-  local clw = math.min(sw * 0.4, math.max(416 * core_scale, sw * 0.22))
-  local crw = math.min(sw * 0.4, math.max(280 * core_scale, sw * 0.16))
-  set_rect(frame.core_top_left, 0, 0, clw, tl)
-  set_rect(frame.core_top_right, sw - crw, 0, crw, tr)
+  local core_h = hpad * 2 + stats * rh + (stats - 1) * rgap
+  local st_total = hpad * 2 + statuses * sth + (statuses - 1) * stg
+  frame.hud_top, frame.hud_pad, frame.hud_row_height, frame.hud_row_gap = hud_top, hpad, rh, rgap
+  frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
+  set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
+  set_rect(frame.hud_status, hud_x, hud_top + core_h + gap, hud_w, st_total)
+
+  local rtop = frame.top_right_inset + s4(GAP_SM, scale, 4)
+  local tw = s4(Layout.TOGGLE_WIDTH, scale, Layout.TOGGLE_MIN_WIDTH)
+  local th = s4(Layout.TOGGLE_HEIGHT, scale, Layout.TOGGLE_MIN_HEIGHT)
+  set_rect(frame.leaderboard_toggle, frame.width - frame.margin - tw, rtop, tw, th)
+  local gmw = s4(Layout.GM_TOGGLE_WIDTH, scale, 80)
+  local gmh = s4(Layout.GM_TOGGLE_HEIGHT, scale, Layout.GM_TOGGLE_MIN_HEIGHT)
+  set_rect(frame.gm_toggle, Layout.rect_right(frame.hud_card) + gap, hud_top, gmw, gmh)
+end
+
+local function overlays(frame)
+  local sw, scale, gap = frame.width, frame.scale, s4(Layout.GAP, frame.scale, 8)
+  frame.modal_avail_width = sw - frame.margin * 2
+  frame.modal_avail_height = frame.height - frame.modal_top - frame.bottom_margin
+  local left, right = Layout.rect_right(frame.gm_toggle) + gap, frame.leaderboard_toggle.x - gap
+  local bw = math.max(1, math.min(floor4(right - left), round4(420 * scale)))
+  local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
+  set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
+  local gm_x = math.max(frame.gm_toggle.x, Layout.rect_right(frame.joystick) + gap)
+  local avail = math.min(right, frame.skill_button.x - gap) - gm_x
+  local gm_w = s4(Layout.GM_WIDTH, scale, frame.is_portrait and Layout.GM_PORTRAIT_MIN_WIDTH or 160)
+  local gm_h = math.min(floor4(frame.modal_avail_height), round4(Layout.GM_HEIGHT * scale))
+  set_rect(frame.gm_drawer, gm_x, frame.hud_top, math.max(1, math.min(gm_w, avail)), gm_h)
+end
+
+function Layout.compute_into(sw, sh, frame)
+  if not valid_resolution(sw) or not valid_resolution(sh) or type(frame) ~= "table" then return false end
+  if sw == frame.width and sh == frame.height then return true end
+  device_bounds(frame, sw, sh)
+  native_controls(frame)
+  hand_controls(frame)
+  protect_scene(frame)
+  persistent_info(frame)
+  overlays(frame)
   return true
 end
 
@@ -368,7 +410,7 @@ function Layout.compute_revive_into(sw, sh, out)
     feedback_h = round4(body_font + grid)
   end
   -- 复活界面左右安全边距对称取普通侧边距与左侧购物车避让边距的较大值，避开右上系统控件与刘海区。
-  local content_margin = cart_safe_left(sw, content_top, frame.margin, gap_sm)
+  local content_margin = frame.content_left
   local content_x = content_margin
   local inner_w = math.max(1.0, sw - content_margin * 2)
   local countdown_y = content_top

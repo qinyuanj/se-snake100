@@ -1914,6 +1914,7 @@ describe("真实引擎宿主接入与入口启动", function()
     local layout = UiLayout.new_frame()
     ok_t(UiLayout.compute_into(720, 1280, layout))
     rect(l_b, layout.leaderboard_toggle, 1280, "既有榜单开关")
+    rect(req("combat_banner_bg"), layout.combat_banner, 1280, "竖屏战斗通知避开 GM 入口")
     go({ "s", 1 }, { "jd", 1, 0 }, { "a", DT })
     ok_t(js_enabled() and not jump_enabled() and #dirs > 0)
 

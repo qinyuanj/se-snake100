@@ -434,7 +434,33 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("八档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
+  it("满状态 HUD 原地切换画幅，摇杆上方留出间隔并让出蛇头前方视野", function()
+    local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    local count, nodes = factory.create_count, factory.nodes
+    panel:Update(full_hud_snap())
+    for _, vp in ipairs(VIEWPORTS) do
+      local width, height = vp[1], vp[2]
+      local tag = width .. "x" .. height
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert.is_true(panel:Relayout(width, height))
+      local status = nodes.hud_status_bg:world_rect()
+      local clearance = frame.joystick.y - status.y - status.h
+      assert.is_true(clearance >= 12, tag .. " 摇杆间隔 " .. clearance)
+      local center = { x = width / 3, y = height * 0.3, w = width / 3, h = height * 0.4 }
+      for _, node in ipairs({ nodes.hud_card_bg, nodes.hud_status_bg, nodes.skill_cast_button }) do
+        assert.is_true(node:is_effectively_visible(), tag)
+        assert.is_false(overlaps(node:world_rect(), center), tag .. " " .. node.name)
+      end
+      assert.is_true(nodes.status_protection_name:is_effectively_visible(), tag)
+      assert_clean(factory.order, width, height, tag)
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("十二档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
     for _, vp in ipairs(VIEWPORTS) do
       for _, st in ipairs(project_full_states(vp[1], vp[2])) do
         assert_clean(st.factory.order, vp[1], vp[2], st.name .. " " .. vp[1] .. "x" .. vp[2])
@@ -703,7 +729,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("布局计算覆盖八档视口，各热区零越界且互不重叠", function()
+  it("布局计算覆盖十二档视口，各热区零越界且互不重叠", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
@@ -718,7 +744,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     }
     local zones = {
       "hud_card", "hud_status", "leaderboard_toggle",
-      "joystick", "skill_button", "gm_drawer", "gm_toggle",
+      "joystick", "skill_button", "gm_drawer", "gm_toggle", "scene_core", "combat_banner",
     }
     for _, vp in ipairs(VIEWPORTS) do
       assert.is_true(UiKit.Layout.compute_into(vp[1], vp[2], frame))
@@ -737,6 +763,13 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_false(overlaps(frame.gm_drawer, frame.joystick), "GM 抽屉与摇杆热区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下技能按钮区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.hud_card), "GM 抽屉与 HUD 热区重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.hud_status), "GM 抽屉与状态卡重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.leaderboard_toggle), "GM 抽屉与榜单开关重叠")
+      for _, key in ipairs({ "hud_card", "hud_status", "leaderboard_toggle", "gm_toggle", "joystick", "skill_button" }) do
+        assert.is_false(overlaps(frame.scene_core, frame[key]), key .. " 遮挡前方视野")
+        assert.is_false(overlaps(frame.combat_banner, frame[key]), key .. " 与通知重叠")
+      end
+      assert.is_false(overlaps(frame.combat_banner, frame.scene_core), "战斗通知遮挡前方视野")
       assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下技能按钮区与摇杆热区重叠")
       assert.is_false(overlaps(frame.skill_button, frame.leaderboard_toggle), "右下技能按钮区与榜单开关重叠")
       assert.are.equal(frame.skill_button.w, frame.skill_button.h, "右下技能按钮区等比")

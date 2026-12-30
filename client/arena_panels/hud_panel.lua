@@ -199,8 +199,7 @@ function HudPanel:Init()
   return self
 end
 
-local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
+local function layout_nodes(self, _, sh)
   local f = self._frame
   local scale, pad, row_h, row_gap = f.scale, f.hud_pad, f.hud_row_height, f.hud_row_gap
   local vgap, cap_f, val_f = s4(8, scale, 4), font(Tokens.FONT_SIZE.CAPTION, scale), font(Tokens.FONT_SIZE.BODY, scale)

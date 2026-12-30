@@ -236,8 +236,7 @@ function GmPanel:set_status(status)
   if self._initialized then PanelBase.sync(self) end
 end
 
-local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
+local function layout_nodes(self, _, sh)
   local f, n = self._frame, self._m.nodes
   local scale, tr, dr = f.scale, f.gm_toggle, f.gm_drawer
   place(self, n.toggle, tr.x, tr.y, tr.w, tr.h, font(Tokens.FONT_SIZE.BUTTON, scale), sh)

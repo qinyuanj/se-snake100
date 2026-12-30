@@ -185,7 +185,8 @@ function PanelBase.base(factory, name, methods, fields, cls)
   end
   if not ok then error(name .. ".new 需要注入提供 " .. table.concat(methods, "/") .. " 的 UI 工厂", 3) end
   fields._factory = factory._for_panel and factory:_for_panel() or factory
-  fields._initialized, fields._frame, fields._projection = false, Layout.new_frame(), { by_node = {}, slots = {} }
+  fields._frame = fields._factory.layout_frame or Layout.new_frame()
+  fields._initialized, fields._projection = false, { by_node = {}, slots = {} }
   fields._retry_state, fields._width, fields._height = Spoke.State.new(0), Spoke.State.new(0), Spoke.State.new(0)
   return setmetatable(fields, cls)
 end
@@ -339,6 +340,7 @@ end
 function PanelBase.apply_layout(panel, width, height, layout_fn, extra)
   if not valid_resolution(width) or not valid_resolution(height) then return false end
   if width == panel._layout_width and height == panel._layout_height then return false end
+  Layout.compute_into(width, height, panel._frame)
   if panel._factory.set_layout_size ~= nil then panel._factory:set_layout_size(width, height) end
   layout_fn(panel, width, height, extra)
   panel._layout_width, panel._layout_height = width, height
