@@ -1,6 +1,31 @@
 {
   "suite": "ReviveShop",
   "pages": {
+    "ReviveShop.PaidRevive": {
+      "domain": "paid-revive",
+      "tag": "paid-revive-exclusive",
+      "min_assertions": 10
+    },
+    "ReviveShop.StaleRevive": {
+      "domain": "paid-revive",
+      "tag": "stale-revive",
+      "min_assertions": 28
+    },
+    "ReviveShop.CallbackRace": {
+      "domain": "persistence",
+      "tag": "callback-race",
+      "min_assertions": 11
+    },
+    "ReviveShop.LeaderboardRetry": {
+      "domain": "persistence",
+      "tag": "leaderboard-retry",
+      "min_assertions": 13
+    },
+    "ReviveShop.AccountRetry": {
+      "domain": "persistence",
+      "tag": "account-retry",
+      "min_assertions": 14
+    },
     "ReviveShop.PurchasePaidQueue": {
       "domain": "revive-shop",
       "tag": "purchase-paid-queue",

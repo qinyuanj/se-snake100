@@ -4,7 +4,8 @@ import shutil
 import tempfile
 
 from results import SpecFailure, execute, require
-from suite import PAID_QUEUE_PAGE, PAGES, REPO, check, page_file
+from scenarios import SCENARIOS
+from suite import PAGES, REPO, check, page_file
 
 
 PROBES = REPO / "tests/agnesse/pages"
@@ -78,30 +79,32 @@ def integrity():
         repo = Path(directory)
         folder = repo / PAGES
         shutil.copytree(REPO / PAGES, folder)
-        page = page_file(folder, PAID_QUEUE_PAGE)
-        original = page.read_text(encoding="utf-8")
-        page.unlink()
-        expect_rejection(lambda: check(repo), "SPEC_MISSING")
-        page.write_text(original.replace('"type": "test"', '"type": "test", "prune": true', 1), encoding="utf-8")
-        expect_rejection(lambda: check(repo), "SPEC_DISABLED")
-        page.write_text(original.replace("| check |", "| show |", 1), encoding="utf-8")
-        expect_rejection(lambda: check(repo), "SPEC_ASSERTION_FLOOR")
+        for scenario in SCENARIOS:
+            check_integrity(repo, page_file(folder, scenario.page))
+
+
+def check_integrity(repo, page):
+    original = page.read_text(encoding="utf-8")
+    page.unlink()
+    expect_rejection(lambda: check(repo), "SPEC_MISSING")
+    page.write_text(original.replace('"type": "test"', '"type": "test", "prune": true', 1), encoding="utf-8")
+    expect_rejection(lambda: check(repo), "SPEC_DISABLED")
+    page.write_text(original.replace("| check |", "| show |"), encoding="utf-8")
+    expect_rejection(lambda: check(repo), "SPEC_ASSERTION_FLOOR")
+    page.write_text(original, encoding="utf-8")
 
 
 def isolation(evidence):
     suite, inventory = check()
-    path = PAID_QUEUE_PAGE
-    expected = {path: inventory[path]}
+    expected = dict(inventory)
     with tempfile.TemporaryDirectory(prefix="se-agnesse-isolation-") as directory:
         pages = Path(directory)
         suite_file = pages / f"{suite}.md"
-        shutil.copyfile(REPO / PAGES / suite_file.name, suite_file)
-        source = page_file(pages, path)
-        source.parent.mkdir()
-        shutil.copyfile(page_file(REPO / PAGES, path), source)
-        second = path + "Repeat"
-        shutil.copyfile(source, source.with_stem(source.stem + "Repeat"))
-        expected[second] = expected[path]
+        shutil.copytree(REPO / PAGES, pages, dirs_exist_ok=True)
+        for path, minimum in inventory.items():
+            source = page_file(pages, path)
+            shutil.copyfile(source, source.with_stem(source.stem + "Repeat"))
+            expected[path + "Repeat"] = minimum
         sequential = execute(REPO, pages, f"{suite}?suite", evidence, "isolation-sequential")
         sequential.verify(expected)
         require(len(sequential.run["servers"]) == 1, "CAPABILITY_REUSE: 未在同一工作进程重跑购买规格")

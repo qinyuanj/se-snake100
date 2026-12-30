@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "seed": 20102,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "SIZE", "request_id": "A" },
+    { "at_ms": 1, "op": "store", "outcome": "BEFORE" },
+    { "at_ms": 2, "op": "store", "outcome": "BEFORE" },
+    { "at_ms": 3, "op": "store", "outcome": "BEFORE" },
+    { "at_ms": 4, "op": "store", "outcome": "UNKNOWN" },
+    { "at_ms": 5, "op": "pay", "product": "SIZE" },
+    { "at_ms": 6, "op": "expect", "id": "uncertain", "field": "write_history", "value": "BEFORE:0,BEFORE:0,BEFORE:0,UNKNOWN:1" },
+    { "at_ms": 7, "op": "pay", "product": "SIZE" },
+    { "at_ms": 8, "op": "expect", "id": "pending", "field": "receipts", "value": 0 },
+    { "at_ms": 9, "op": "expect", "id": "no-auto-retry", "field": "writes", "value": 4 },
+    { "at_ms": 10, "op": "disconnect" },
+    { "at_ms": 11, "op": "expect", "id": "left", "field": "online", "value": false },
+    { "at_ms": 12, "op": "reconnect" },
+    { "at_ms": 13, "op": "expect", "id": "returned", "field": "online", "value": true },
+    { "at_ms": 14, "op": "retry_purchase" },
+    { "at_ms": 15, "op": "expect", "id": "completed", "field": "retry", "value": "true:completed" },
+    { "at_ms": 16, "op": "expect", "id": "account-once", "field": "SIZE", "value": 1 },
+    { "at_ms": 17, "op": "retry_purchase" },
+    { "at_ms": 18, "op": "expect", "id": "drained", "field": "retry", "value": "false:no_pending_purchase" },
+    { "at_ms": 19, "op": "expect", "id": "original", "field": "receipt_id", "value": "A" },
+    { "at_ms": 20, "op": "expect", "id": "single", "field": "receipts", "value": 1 },
+    { "at_ms": 21, "op": "expect", "id": "ledger", "field": "orders", "value": "A" }
+  ],
+  "choices": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "seed": 20104,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "SIZE", "request_id": "A" },
+    { "at_ms": 1, "op": "pay", "product": "SIZE", "delay_ms": 9 },
+    { "at_ms": 2, "op": "pay", "product": "SIZE", "delay_ms": 15 },
+    { "at_ms": 10, "op": "disconnect" },
+    { "at_ms": 12, "op": "reconnect" },
+    { "at_ms": 18, "op": "expect", "id": "online-receipt", "field": "receipts", "value": 1 },
+    { "at_ms": 19, "op": "expect", "id": "original", "field": "receipt_id", "value": "A" },
+    { "at_ms": 20, "op": "expect", "id": "acknowledged", "field": "ok", "value": true },
+    { "at_ms": 21, "op": "expect", "id": "single-write", "field": "writes", "value": 1 },
+    { "at_ms": 22, "op": "expect", "id": "single-order", "field": "orders", "value": "A" },
+    { "at_ms": 23, "op": "expect", "id": "once", "field": "SIZE", "value": 1 }
+  ],
+  "choices": [1,1,1,2,1,1,1,1,1,1,1,1,1]
+}
