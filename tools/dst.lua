@@ -7,45 +7,58 @@ local function write_new(path, trace)
   Dst.write(path, trace)
 end
 
-local function main(command, input, output, extra, trailing)
-  if command == "pin" and input and output and not extra then
-    local seed = Fixed.pin(Dst.read(input))
-    write_new(output, seed)
-    print(json.encode(seed))
-    return 0
+local function checked(trace)
+  assert(trace.assertions > 0, "未执行断言")
+  return trace
+end
+
+local function run(input, output)
+  local trace = checked(Dst.run(Dst.read(input)))
+  Dst.write(output, trace)
+  return trace
+end
+
+local function replay(input)
+  return checked(Dst.replay(Dst.read(input)))
+end
+
+local function explore(input, budget, output)
+  local report = Dst.explore(Dst.read(input), tonumber(budget) or budget)
+  if output and report.trace then
+    local ok, err = pcall(write_new, output, report.trace)
+    if not ok then report.error = tostring(err) end
   end
-  if command == "fixed" and not extra then
-    local report = Fixed.check(input, output)
-    print(json.encode(report))
-    return report.failure_id and 1 or 0
+  return report
+end
+
+local function save(transform)
+  return function(input, output)
+    local result = transform(Dst.read(input))
+    write_new(output, result)
+    return result
   end
-  if command == "explore" and input and output and not trailing then
-    local report = Dst.explore(Dst.read(input), tonumber(output) or output)
-    if extra and report.trace then
-      local ok, err = pcall(write_new, extra, report.trace)
-      if not ok then report.error = tostring(err) end
-    end
-    print(json.encode(report))
-    if report.error then return 2 end
-    return report.failure_id and 1 or 0
-  end
-  local trace
-  if command == "run" and input and output and not extra then
-    trace = Dst.run(Dst.read(input))
-  elseif command == "shrink" and input and output and not extra then
-    trace = Dst.shrink(Dst.read(input))
-  elseif command == "replay" and input and not output then
-    trace = Dst.replay(Dst.read(input))
-  else
+end
+
+local commands = {
+  run = { min = 2, max = 2, execute = run },
+  replay = { min = 1, max = 1, execute = replay },
+  shrink = { min = 2, max = 2, execute = save(Dst.shrink) },
+  pin = { min = 2, max = 2, execute = save(Fixed.pin) },
+  explore = { min = 2, max = 3, execute = explore },
+  fixed = { min = 0, max = 2, execute = Fixed.check },
+}
+
+local function main(command, ...)
+  local action, count = commands[command], select("#", ...)
+  if not action or count < action.min or count > action.max then
     error("用法: lua tools/dst.lua run <场景.json> <轨迹.json> | replay <轨迹.json>"
       .. " | shrink <轨迹.json> <新轨迹.json> | explore <场景.json> <预算> [新反例.json]"
       .. " | pin <缩减轨迹.json> <新种子.json> | fixed [域 [清单.json]]", 0)
   end
-  assert(trace.assertions > 0, "未执行断言")
-  if command == "shrink" then write_new(output, trace)
-  elseif output then Dst.write(output, trace) end
-  print(json.encode(trace))
-  return trace.failure_id and 1 or 0
+  local result = action.execute(...)
+  print(json.encode(result))
+  if result.error then return 2 end
+  return result.failure_id and 1 or 0
 end
 
 local ok, code = pcall(main, ...)
