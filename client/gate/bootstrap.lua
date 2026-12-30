@@ -8,6 +8,7 @@ local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 
 local Bootstrap, T, CH = {}, UiKit.Tokens, Protocol.CHANNELS
+local last_color_by_account = {}
 ---@type ClientBootstrapSession?
 local active_session = nil
 ---@type fun(s: ClientBootstrapSession)
@@ -1716,6 +1717,9 @@ local function write_panel_states(s, view)
     end
   end
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
+  if snake and not s.color_confirmed and s.local_account_id then
+    last_color_by_account[s.local_account_id] = snake.color_index
+  end
   if in_arena and s.death_hold_active then
     s.death_hold_active = false
     hide_combat_banner(s)
@@ -2527,6 +2531,7 @@ local PANEL_CREATORS = {
     local p
     p = UiKit.ColorPanel.new(fac, {
       palette = ArenaViewApi.Config.PALETTE,
+      preferred_color = s and last_color_by_account[s.local_account_id],
       on_shop = function()
         if s ~= nil and active_session == s and s.active_ui_mode == M_COLOR
           and s.revive_panel and s.revive_panel:open_color_shop() then

@@ -828,6 +828,35 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ false, 0 }, { jump_enabled(), jump_writes })
   end)
 
+  it("同账号重新开局与商城返回均恢复上次实际入场的高亮和蛇体预览", function()
+    boot(ACC_AUTO, { host = true })
+    click("color_10_card", false, "snap")
+    eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
+    Boot.dispose()
+    fake:remove_player(fake.local_player)
+    fake:add_player(fake.local_player)
+    boot(ACC_AUTO)
+    fake:advance_time(SNAP_DT)
+    local selects = collect_cmds(MSG.SELECT_COLOR)
+    local created = #engine.nodes
+    for _ = 1, 3 do
+      expect_ui({
+        "color_modal_mask", true, "color_10_card", { Color = rgba_t(UiTokens.COLOR.CARD_SELECTED), TouchEnabled = true },
+        "color_1_card", { Color = rgba_t(UiTokens.COLOR.CARD_CREAM) },
+        "color_preview_1", { Visible = true, Color = rgba_t({ 181, 23, 158 }) },
+        "color_preview_5", { Visible = true, Color = rgba_t({ 181, 23, 158 }) },
+      })
+      click("color_open_shop_button", false, "snap")
+      expect_ui({ "color_preview_5", false, "revive_shop_card", true })
+      click("revive_shop_back_button", false, DT)
+      eq(created, #engine.nodes)
+      eq(0, #selects)
+    end
+    click("color_10_card", false, "snap")
+    eq(1, #selects)
+    eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
+  end)
+
   it("选色往返永久强化不入场，满级禁购、待付跨页保留，到账后点击选色出生", function()
     fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, { SPEED = 30 })
     boot(AUTO, { host = true })

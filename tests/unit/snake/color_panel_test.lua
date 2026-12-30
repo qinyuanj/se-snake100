@@ -66,9 +66,14 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
       end })
       panel = current
       apply(panel, nil, make_view(nil), 800, 480)
+      assert.are.equal(1, panel:view().selected_color_index)
       local card = node(index .. "_card")
       assert.is_true(card:simulate_click(), card.name)
       assert.are.equal(index, chosen)
+      local rgb = ArenaViewApi.Config.PALETTE[index].rgb
+      for part = 1, 5 do
+        H.assert_fields(node("preview_" .. part).Color, { r = rgb.r, g = rgb.g, b = rgb.b })
+      end
       assert.are.equal("左手转向，右手放道具", node("hint").Text)
       assert.are.equal("正在入场…", node("status").Text)
       for _, suffix in ipairs({ "_card", "_swatch", "_button" }) do
@@ -106,7 +111,7 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
     local f, p, g, tree = new_panel({ on_select = function(ci) req[#req + 1] = ci end }, true)
     local init_cnt, bg, st, c5, b5 = f.create_count, g("modal_bg"), g("status"), g("5_card"), g("5_button")
     assert.is_true(g("modal_mask") ~= nil and bg ~= nil and g("modal_mask").parent == nil and bg.parent == nil
-      and g("open_shop_button").parent == bg and #bg.children == COLOR_COUNT + 4 and #f.order == 1 + count_tree(bg))
+      and g("open_shop_button").parent == bg and #bg.children == COLOR_COUNT + 9 and #f.order == 1 + count_tree(bg))
     for _, nd in ipairs(f.order) do assert.is_false(nd.Visible, nd.name) end
     p:Init()
     assert.is_true(f.create_count == init_cnt and #f.order == init_cnt)
