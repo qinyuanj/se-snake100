@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "seed": 197,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "SPEED" },
+    { "at_ms": 1, "op": "pay", "product": "SPEED", "delay_ms": 15000 },
+    { "at_ms": 15001, "op": "expect", "id": "late-paid", "field": "receipts", "value": 2 }
+  ],
+  "choices": [1, 1, 2, 1]
+}

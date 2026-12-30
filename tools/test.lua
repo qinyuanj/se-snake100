@@ -1,18 +1,13 @@
--- 测试统一入口：调度 fast_runner 与 busted 双引擎，内置 LPT 分片与增量依赖缓存。
-local json = require("dkjson")
-local lfs = require("lfs")
 local seam = require("tools.seam")
-local sha256 = require("tools.sha256")
 local exit_code = seam.exit_code
 local ci_scope = require("tools.ci_scope")
 
 local M = {
   LANES = {
-    { name = "quick", summary = "日常极速与 pre-commit 车道：L1–L3 轻量测试，工具链未变时跳过已通过的原生子进程测试" },
     { name = "fast", summary = "离线单测与原生测试（不含 tests/integration 与 slow，不跳过工具子进程测试）" },
     { name = "full", summary = "完整车道：native + unit（含 tests/integration 与 slow）" },
     { name = "native", summary = "原生门禁车道：tests/native 与 tests/native/slow" },
-    { name = "unit", summary = "玩法与集成车道：tests/unit/snake 与 tests/integration，供 CI 分片矩阵使用" },
+    { name = "unit", summary = "玩法与集成车道：tests/unit/snake 与 tests/integration，支持按作用域分片" },
     { name = "integration", summary = "跨模块宿主与整房集成车道：仅 tests/integration" },
   },
   DEFAULT_LANE = "fast", DEFAULT_JOBS = 1, DEFAULT_SHARD_TIMEOUT = 120, MAX_JOBS = 12,
@@ -20,8 +15,7 @@ local M = {
   SERIAL_ROOTS = { ["tests/native/slow"] = "固定路径 tmp/sync-transport-test 与 deploy-transport-test" },
   -- 历史慢测试耗时基线（毫秒），仅用于分片 LPT 分桶均衡，绝不跳过测试。
   WEIGHTS = {
-    ["tests/native/ci_gate_contract_test.lua"] = 4704,
-    ["tests/native/ci_scope_test.lua"] = 47096,
+    ["tests/native/ci_scope_test.lua"] = 2352,
     ["tests/native/cli_test.lua"] = 9964,
     ["tests/native/lint_test.lua"] = 4924,
     ["tests/native/repo_contracts_test.lua"] = 4516,
@@ -30,16 +24,15 @@ local M = {
     ["tests/native/shard_runner_test.lua"] = 18600,
     ["tests/native/slow/deploy_transport_test.lua"] = 14184,
     ["tests/native/slow/sync_transport_test.lua"] = 10131,
-    ["tests/native/test_cache_test.lua"] = 4931,
     ["tests/native/ui_contract_guard_test.lua"] = 815,
     ["tests/integration/host_adapter_test.lua"] = 1057,
-    ["tests/integration/host_persistence_queue_test.lua"] = 20870,
+    ["tests/integration/host_persistence_queue_test.lua"] = 6566,
     ["tests/integration/host_purchase_receipt_test.lua"] = 19470,
     ["tests/integration/host_purchase_timeout_test.lua"] = 5904,
     ["tests/integration/movement_test.lua"] = 830,
     ["tests/integration/npc_test.lua"] = 5802,
     ["tests/integration/performance_test.lua"] = 9847,
-    ["tests/integration/purchase_interleaving_test.lua"] = 22007,
+    ["tests/integration/purchase_interleaving_test.lua"] = 9455,
     ["tests/integration/r5_phase_boundary_test.lua"] = 6110,
     ["tests/integration/r7_phase_boundary_test.lua"] = 10127,
     ["tests/integration/real_engine_adapter_test.lua"] = 17002,
@@ -62,220 +55,11 @@ local M = {
     ["tests/unit/snake/server_core_test.lua"] = 1896,
     ["tests/unit/snake/skills_test.lua"] = 2119,
   },
-  cache = { SCHEMA_VERSION = 2 },
 }
 
 local VALID_SCOPES, LANE_SET = {}, {}
 for _, sc in ipairs(ci_scope.SCOPES) do VALID_SCOPES[sc] = true end
 for _, l in ipairs(M.LANES) do LANE_SET[l.name] = true end
-
--- 内联依赖增量缓存（M.cache）：stat + racy-git 同秒内容哈希防止假绿。
-local cache_mod = M.cache
-local CORE_FILES = { ".busted", "tests/native/helper.lua", "tools/fast_runner.lua", "tools/seam.lua", "tools/test.lua" }
-local TOOLING_DIRS = { "tools", ".github", "tests/native", "tests/support" }
-local TOOLING_FILES = { ".busted", ".luacheckrc", ".emmyrc.json", "eggy.json" }
-local IGNORED_DIRS = { [".git"] = true, tmp = true, [".toolcache"] = true }
-local ENV_KEYS = { "SNAKE_PERF_GATE", "EGGY_WORKSPACE", "EGGITOR_CLI", "LUA_PATH", "LUA_CPATH" }
-
-local function ensure_hash(root, st, rel)
-  if st.hash == nil then
-    local abs = seam.is_absolute(rel) and rel or (root .. "/" .. rel)
-    local body = seam.read_file(abs)
-    st.hash = body and sha256.hex(body) or false
-  end
-  return st.hash or nil
-end
-
-local function memo_stat(root, m, rel)
-  if m[rel] == nil then
-    local abs = seam.is_absolute(rel) and rel or (root .. "/" .. rel)
-    local a = lfs.attributes(abs)
-    m[rel] = (a and a.mode == "file") and { size = a.size or 0, mtime = a.modification or 0 } or false
-  end
-  return m[rel]
-end
-
-local function memo_dir(root, m, rel)
-  if m[rel] ~= nil then return m[rel] end
-  local abs = (rel == "." or rel == "") and root or (root .. "/" .. rel)
-  if seam.is_dir(abs) then
-    local names = {}
-    for _, e in ipairs(seam.list_entries(abs)) do
-      if not IGNORED_DIRS[e.name] then names[#names + 1] = e.name end
-    end
-    m[rel] = table.concat(names, "\n")
-  else m[rel] = false end
-  return m[rel]
-end
-
-local function current_meta(root, ts)
-  local parts, sm = { tostring(cache_mod.SCHEMA_VERSION), _VERSION }, {}
-  for _, k in ipairs(ENV_KEYS) do parts[#parts + 1] = k .. "=" .. (os.getenv(k) or "") end
-  for _, rel in ipairs(CORE_FILES) do
-    local st = memo_stat(root, sm, rel)
-    local h = st and ensure_hash(root, st, rel) or nil
-    if not st or not h then return nil end
-    parts[#parts + 1] = string.format("%s:%d:%d:%s", rel, st.size, st.mtime, h)
-  end
-  return { version = cache_mod.SCHEMA_VERSION, saved_at = ts or os.time(), sig = table.concat(parts, "\n") }
-end
-
-local function is_native_fast_file(rel)
-  return type(rel) == "string" and rel:match("^tests/native/[^/]+%.lua$") ~= nil
-end
-
-local function verify_snapshot(root, snap, fallback_ts, sm, dm)
-  if type(snap) ~= "table" or type(snap.deps) ~= "table" or not next(snap.deps) then return false end
-  local ts, now = tonumber(snap.run_at) or fallback_ts or 0, os.time()
-  for dep, sv in pairs(snap.deps) do
-    local cur = memo_stat(root, sm, dep)
-    if not cur or cur.size ~= sv.size or cur.mtime ~= sv.mtime then return false end
-    if cur.mtime >= ts or cur.mtime >= now then
-      if type(sv.hash) ~= "string" or ensure_hash(root, cur, dep) ~= sv.hash then return false end
-    end
-  end
-  for d, fp in pairs(type(snap.scan_dirs) == "table" and snap.scan_dirs or {}) do
-    if memo_dir(root, dm, d) ~= fp then return false end
-  end
-  return true
-end
-
--- 采集工具链基础设施指纹：覆盖 tools、.github、tests/native、tests/support 与根配置。
-local function build_tooling_snapshot(root, ts, sm, dm)
-  local deps, dirs, sig_parts = {}, {}, {}
-  local function add_file(rel)
-    local st = memo_stat(root, sm, rel)
-    if not st or st.mtime > ts then return false end
-    local h = st.mtime >= ts and ensure_hash(root, st, rel) or st.hash
-    deps[rel] = { size = st.size, mtime = st.mtime, hash = h }
-    sig_parts[#sig_parts + 1] = string.format("f:%s:%d:%d:%s", rel, st.size, st.mtime, h or "")
-    return true
-  end
-  local function walk_dir(rel)
-    local fp = memo_dir(root, dm, rel)
-    dirs[rel] = fp
-    sig_parts[#sig_parts + 1] = "d:" .. rel .. ":" .. tostring(fp)
-    if fp == false then return true end
-    for _, e in ipairs(seam.list_entries(root .. "/" .. rel)) do
-      if not IGNORED_DIRS[e.name] then
-        local child = rel .. "/" .. e.name
-        if e.dir then
-          if not walk_dir(child) then return false end
-        elseif not add_file(child) then return false end
-      end
-    end
-    return true
-  end
-  for _, rel in ipairs(TOOLING_FILES) do
-    if memo_stat(root, sm, rel) and not add_file(rel) then return nil end
-  end
-  for _, d in ipairs(TOOLING_DIRS) do
-    if not walk_dir(d) then return nil end
-  end
-  if not next(deps) then return nil end
-  table.sort(sig_parts)
-  return { run_at = ts, sig = sha256.hex(table.concat(sig_parts, "\n")), deps = deps, scan_dirs = dirs }
-end
-
-function cache_mod.cache_path(root) return root .. "/.toolcache/test-cache.lua" end
-
-function cache_mod.load(root)
-  local cur, data = current_meta(root), json.decode(seam.read_file(cache_mod.cache_path(root)) or "")
-  local timings = {}
-  if type(data) == "table" and type(data.files) == "table" then
-    if cur and type(data.meta) == "table" and data.meta.sig == cur.sig then
-      return {
-        meta = cur, files = data.files, meta_valid = true, saved_at = tonumber(data.meta.saved_at) or 0,
-        tooling = type(data.tooling) == "table" and data.tooling or nil,
-      }
-    end
-    for f, e in pairs(data.files) do
-      if type(e) == "table" and type(e.ms) == "number" then timings[f] = { ms = e.ms } end
-    end
-  end
-  return { meta = cur, files = timings, meta_valid = false, saved_at = 0, tooling = nil }
-end
-
-function cache_mod.check_hit(root, cache, rel, sm, dm)
-  local e = (cache and cache.meta_valid) and cache.files[rel] or nil
-  if type(e) ~= "table" or e.uncacheable then return nil end
-  if (e.failures or 0) ~= 0 or (e.errors or 0) ~= 0 or (e.successes or 0) <= 0 then return nil end
-  return verify_snapshot(root, e, cache.saved_at, sm, dm) and e or nil
-end
-
--- 仅 quick 车道调用：当工具链基础设施零改动且目标原生子进程测试上次已通过时允许跳过。
-function cache_mod.check_tooling_skip(root, cache, rel, sm, dm)
-  if not is_native_fast_file(rel) or not (cache and cache.meta_valid) then return false end
-  local e, tooling = cache.files[rel], cache.tooling
-  if type(e) ~= "table" or not e.uncacheable or type(e.tooling_sig) ~= "string" then return false end
-  if type(tooling) ~= "table" or e.tooling_sig ~= tooling.sig then return false end
-  if cache._tooling_valid == nil then
-    cache._tooling_valid = verify_snapshot(root, tooling, cache.saved_at, sm, dm)
-  end
-  return cache._tooling_valid == true
-end
-
--- run_started_at 必须早于执行开始，避免运行期间文件被改导致旧结果绑定新 stat。
-function cache_mod.update_from_report(root, cache, reports, run_started_at)
-  if not cache or type(reports) ~= "table" then return end
-  local ts, sm, dm, tooling_snap = run_started_at or os.time(), {}, {}, nil
-  local function get_tooling_snap()
-    if tooling_snap == nil then tooling_snap = build_tooling_snapshot(root, ts, sm, dm) or false end
-    return tooling_snap or nil
-  end
-  local function snap(r)
-    if (r.failures or 0) ~= 0 or (r.errors or 0) ~= 0 or r.uncacheable or (r.successes or 0) <= 0 then return nil end
-    local deps, dirs = {}, {}
-    for _, dep in ipairs(r.deps or {}) do
-      local st = memo_stat(root, sm, dep)
-      if not st or st.mtime > ts then return nil end
-      deps[dep] = { size = st.size, mtime = st.mtime, hash = st.mtime >= ts and ensure_hash(root, st, dep) or st.hash }
-    end
-    for _, d in ipairs(r.scan_dirs or {}) do
-      dirs[d] = memo_dir(root, dm, d)
-      if dirs[d] == false then return nil end
-    end
-    return { successes = r.successes, pending = r.pending or 0,
-      ms = r.ms or 0, run_at = ts, deps = deps, scan_dirs = dirs }
-  end
-  for _, rep in ipairs(reports) do
-    if type(rep.file) == "string" and rep.file ~= "" then
-      local entry = snap(rep)
-      if entry then
-        cache.files[rep.file] = entry
-      else
-        local uncached = { ms = rep.ms or 0, uncacheable = true }
-        if rep.uncacheable and is_native_fast_file(rep.file)
-          and (rep.failures or 0) == 0 and (rep.errors or 0) == 0 and (rep.successes or 0) > 0
-        then
-          local tsnap = get_tooling_snap()
-          if tsnap then
-            cache.tooling = tsnap
-            uncached.tooling_sig = tsnap.sig
-          end
-        end
-        cache.files[rep.file] = uncached
-      end
-    end
-  end
-  cache.meta = current_meta(root, ts)
-  cache.saved_at, cache.meta_valid, cache._tooling_valid = ts, cache.meta ~= nil, nil
-end
-
-function cache_mod.save(root, cache)
-  if not cache or not cache.meta then return false end
-  local path = cache_mod.cache_path(root)
-  local tmp = string.format("%s.tmp.%d.%d", path, os.time(), math.floor(os.clock() * 1e6))
-  local payload = { meta = cache.meta, files = cache.files, tooling = cache.tooling }
-  local ok, err = seam.write_file(tmp, json.encode(payload))
-  if ok and not os.rename(tmp, path) then
-    os.remove(path)
-    ok, err = os.rename(tmp, path), "无法替换缓存"
-  end
-  if ok then return true end
-  seam.remove(tmp)
-  return false, err
-end
 
 local function current_lua_exe()
   for i = -1, type(arg) == "table" and -8 or 0, -1 do
@@ -289,7 +73,7 @@ end
 function M.usage()
   local lanes = {}
   for i, l in ipairs(M.LANES) do lanes[i] = string.format("  %-11s %s", l.name, l.summary) end
-  return "用法: lua tools/cli.lua test [quick|fast|full|native|unit|integration] [--jobs N] [--shard k/N] [--scope "
+  return "用法: lua tools/cli.lua test [fast|full|native|unit|integration] [--jobs N] [--shard k/N] [--scope "
     .. ci_scope.scope_list_pattern() .. "] [--engine auto|fast|busted] [--no-cache|--fresh]"
     .. " [--shard-timeout SEC] [--compact] [-- <参数>...]\n" .. table.concat(lanes, "\n") .. "\n"
 end
@@ -405,17 +189,14 @@ local function scan_rest(root, rest)
   return fast_ok, has_filter, exp_arg, has_file, exp_dir
 end
 
--- LPT（最长耗时优先）确定性分桶：缓存 ms -> 历史基线 -> 文件字节数。
-local function build_buckets(root, files, count, cfiles, dedup)
+local function build_buckets(root, files, count, dedup)
   local base, seen, items = type(M.WEIGHTS) == "table" and M.WEIGHTS or nil, {}, {}
   for _, file in ipairs(files) do
     if not dedup or not seen[file] then
       seen[file] = true
-      local ce, ref = cfiles and cfiles[file], base and base[file]
-      local w = (seam.size(root .. "/" .. file) or 0) / 100.0
-      if type(ce) == "table" and type(ce.ms) == "number" and ce.ms > 0 then w = ce.ms
-      elseif type(ref) == "number" and ref > 0 then w = ref end
-      items[#items + 1] = { file = file, weight = w }
+      local weight = base and base[file]
+      if type(weight) ~= "number" or weight <= 0 then weight = (seam.size(root .. "/" .. file) or 0) / 100 end
+      items[#items + 1] = { file = file, weight = weight }
     end
   end
   table.sort(items, function(a, b)
@@ -435,10 +216,10 @@ local function build_buckets(root, files, count, cfiles, dedup)
   return buckets
 end
 
-function M.shard_files(root, files, jobs, cache)
-  return build_buckets(root, files, math.min(jobs, #files), cache and cache.files or nil, false)
+function M.shard_files(root, files, jobs)
+  return build_buckets(root, files, math.min(jobs, #files), false)
 end
-function M.plan_global_shards(root, files, n) return build_buckets(root, files, n, nil, true) end
+function M.plan_global_shards(root, files, n) return build_buckets(root, files, n, true) end
 
 local SUMMARY = "(%d+) successe?s? / (%d+) failures? / (%d+) errors? / (%d+) pending : ([%d%.]+) second"
 local ZERO_CASES_NOTE = "test: 这次一条用例都没有跑到（--filter 是否写错？），0 成功不等于通过\n"
@@ -511,17 +292,16 @@ local function run_shards(ctx, plans)
   return failed
 end
 
--- 0 用例 Fail-Closed 失败（--shard 空桶在入口提前退 0；quick 仅跳过已通过工具文件时不误报）。
-local function finish_run(ctx, failed, note, skipped_tooling)
+local function finish_run(ctx, failed)
   local t = ctx.totals
   if t.crashed > 0 then io.stdout:write(string.format("test: %d 个分片超时或崩溃\n", t.crashed)) end
-  if not failed and t.successes == 0 and (skipped_tooling or 0) == 0 then
+  if not failed and t.successes == 0 then
     failed = true
     io.stdout:write(ZERO_CASES_NOTE)
   end
   io.stdout:write(string.format(
-    "%d successes / %d failures / %d errors / %d pending : %.2f seconds%s\n",
-    t.successes, t.failures, t.errors, t.pending, seam.wall_time() - ctx.started, note or ""
+    "%d successes / %d failures / %d errors / %d pending : %.2f seconds\n",
+    t.successes, t.failures, t.errors, t.pending, seam.wall_time() - ctx.started
   ))
   return (failed or t.failures + t.errors > 0) and exit_code.FAILURE or exit_code.OK
 end
@@ -536,30 +316,13 @@ end
 local function run_bucketed(ctx, files, spec)
   if #files == 0 then return false end
   local jobs = math.min(spec.jobs, #files)
-  local cache = spec.cache or (jobs > 1 and cache_mod.load(ctx.root) or nil)
-  local buckets = jobs <= 1 and { { files = files } } or M.shard_files(ctx.root, files, jobs, cache)
-  local rdir = spec.reports and string.format("%s/tmp/fast-rep-%d", ctx.root, math.floor(ctx.started * 1000)) or nil
-  if rdir then seam.ensure_dir(rdir) end
+  if jobs == 1 then return capture_one(ctx, append_argv(spec.base, spec.rest, files), ctx.child_env()) end
   local plans = {}
-  for idx, b in ipairs(buckets) do
-    local rep = rdir and string.format("%s/s-%d.lua", rdir, idx) or nil
-    local env = (jobs <= 1 and rdir ~= nil) and ctx.child_env() or ctx.child_env(tostring(idx))
-    plans[idx] = { argv = append_argv(spec.base, rep and { "--report-out=" .. rep } or nil, spec.rest, b.files),
-      cwd = ctx.root, tmp_dir = ctx.root .. "/tmp", files = b.files, report_path = rep, env = env }
+  for index, bucket in ipairs(M.shard_files(ctx.root, files, jobs)) do
+    plans[index] = { argv = append_argv(spec.base, spec.rest, bucket.files), cwd = ctx.root,
+      tmp_dir = ctx.root .. "/tmp", env = ctx.child_env(tostring(index)) }
   end
-  local failed
-  if #plans == 1 then failed = capture_one(ctx, plans[1].argv, plans[1].env)
-  else failed = run_shards(ctx, plans) end
-  if rdir then
-    for _, p in ipairs(plans) do
-      local ok, data = pcall(dofile, p.report_path)
-      if ok and type(data) == "table" then
-        for _, r in ipairs(data) do spec.reports[#spec.reports + 1] = r end
-      end
-    end
-    seam.remove(rdir)
-  end
-  return failed
+  return run_shards(ctx, plans)
 end
 
 function M.main(args, env)
@@ -581,8 +344,7 @@ function M.main(args, env)
   end
   local ok_cfg, cfg = pcall(dofile, root .. "/.busted")
   if not ok_cfg or type(cfg) ~= "table" then return fail(exit_code.FAILURE, "读取 .busted 失败: " .. tostring(cfg)) end
-  local cfg_lane = opts.lane == "quick" and "fast" or opts.lane
-  local task, all = cfg[cfg_lane] or cfg.default, cfg._all or {}
+  local task, all = cfg[opts.lane] or cfg.default, cfg._all or {}
   if type(task) ~= "table" or type(task.ROOT) ~= "table" or #task.ROOT == 0 then
     return fail(exit_code.FAILURE, ".busted 车道 " .. opts.lane .. " 没有 ROOT")
   end
@@ -626,25 +388,13 @@ function M.main(args, env)
   if opts.engine == "fast" or (opts.engine == "auto" and fast_ok) then
     local runner = root .. "/tools/fast_runner.lua"
     if not seam.exists(runner) then return fail(exit_code.FAILURE, "找不到轻量执行器 " .. runner) end
-    local base = { current_lua_exe(), runner, "--run=" .. cfg_lane, opts.compact and "--compact" or nil }
+    local base = { current_lua_exe(), runner, "--run=" .. opts.lane, opts.compact and "--compact" or nil }
     if has_file then return finish_run(ctx, capture_one(ctx, append_argv(base, opts.rest), child_env())) end
     local cpus = math.floor(tonumber(os.getenv("NUMBER_OF_PROCESSORS")) or 0)
     local jobs = opts.jobs or (has_filter and 1 or (cpus < 1 and 4 or (cpus >= 12 and 8 or math.min(cpus, M.MAX_JOBS))))
-    local can_cache, t0 = opts.scope == "full" and #opts.rest == 0 and not opts.shard, os.time()
-    local allow_tooling_skip = opts.lane == "quick" and can_cache and not opts.no_cache
-    local cache, sm, dm, reports, all_files = cache_mod.load(root), {}, {}, {}, only_files
-    if not all_files then all_files, err = discover(task.ROOT, "_test", false) end
-    if not all_files then return fail(exit_code.FAILURE, err) end
-    local to_run, hits, skipped_tooling, tot = {}, 0, 0, ctx.totals
-    for _, file in ipairs(all_files) do
-      local hit = (can_cache and not opts.no_cache) and cache_mod.check_hit(root, cache, file, sm, dm) or nil
-      if hit then
-        hits, tot.successes = hits + 1, tot.successes + (hit.successes or 0)
-        tot.pending = tot.pending + (hit.pending or 0)
-      elseif allow_tooling_skip and cache_mod.check_tooling_skip(root, cache, file, sm, dm) then
-        skipped_tooling = skipped_tooling + 1
-      else to_run[#to_run + 1] = file end
-    end
+    local to_run = only_files
+    if not to_run then to_run, err = discover(task.ROOT, "_test", false) end
+    if not to_run then return fail(exit_code.FAILURE, err) end
     -- 待跑集含墙钟/CPU 采样敏感元测试 shard_runner_test 时限流并发 <= 2 消除 Windows 超订假红；
     -- 待跑集全为 tests/native/ 时多含嵌套子进程，默认并发封顶 4 以减轻进程创建争抢。
     local all_native, has_timing_sensitive = #to_run > 0, false
@@ -654,26 +404,12 @@ function M.main(args, env)
     end
     if not opts.jobs and has_timing_sensitive and jobs > 2 then jobs = 2
     elseif not opts.jobs and all_native and jobs > 4 then jobs = 4 end
-    local failed = run_bucketed(ctx, to_run, {
-      jobs = jobs, cache = cache, base = base, rest = opts.rest, reports = can_cache and reports or nil,
-    })
-    if #reports > 0 then
-      cache_mod.update_from_report(root, cache, reports, t0)
-      cache_mod.save(root, cache)
-    end
-    local note = ""
-    if hits > 0 or skipped_tooling > 0 then
-      local parts = { string.format("ran %d files", #to_run) }
-      if hits > 0 then parts[#parts + 1] = string.format("cached %d files", hits) end
-      if skipped_tooling > 0 then parts[#parts + 1] = string.format("skipped %d tooling files", skipped_tooling) end
-      note = " (" .. table.concat(parts, ", ") .. ")"
-    end
-    return finish_run(ctx, failed, note, skipped_tooling)
+    return finish_run(ctx, run_bucketed(ctx, to_run, { jobs = jobs, base = base, rest = opts.rest }))
   end
 
   local busted = seam.which("busted")
   if not busted then return fail(exit_code.UNAVAILABLE, "找不到 busted，请确认在 PATH 中") end
-  local jobs, base_argv = opts.jobs or M.DEFAULT_JOBS, append_argv({ busted, "--run=" .. cfg_lane }, opts.rest)
+  local jobs, base_argv = opts.jobs or M.DEFAULT_JOBS, append_argv({ busted, "--run=" .. opts.lane }, opts.rest)
   if only_files then return finish_run(ctx, run_bucketed(ctx, only_files, { jobs = jobs, base = base_argv })) end
   if jobs <= 1 then return finish_run(ctx, capture_one(ctx, base_argv, child_env())) end
   if exp_dir then return fail(2, "-- 后目录 " .. exp_dir .. " 与 --jobs 分片冲突") end

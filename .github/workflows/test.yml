@@ -6,6 +6,8 @@ on:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: '23 18 * * *'
 
 permissions:
   contents: read
@@ -15,180 +17,233 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  VERIFY_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'push' || github.event_name }}
+
 jobs:
-  scope:
-    name: scope
-    runs-on: ubuntu-latest
+  plan:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      LANE: static
     outputs:
-      tier: ${{ steps.route.outputs.tier }}
-      scope: ${{ steps.route.outputs.scope }}
-      run_unit: ${{ steps.route.outputs.run_unit }}
-      native_mode: ${{ steps.route.outputs.native_mode }}
-      unit_shards: ${{ steps.route.outputs.unit_shards }}
-      unit_shard_count: ${{ steps.route.outputs.unit_shard_count }}
-      reason: ${{ steps.route.outputs.reason }}
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
+      run_unit: ${{ steps.verify.outputs.run_unit }}
+      run_agnesse: ${{ steps.verify.outputs.run_agnesse }}
+      run_fixed: ${{ steps.verify.outputs.run_fixed }}
+      run_special: ${{ steps.verify.outputs.run_special }}
+      run_mutation: ${{ steps.verify.outputs.run_mutation }}
+      run_deep: ${{ steps.verify.outputs.run_deep }}
+      run_transport: ${{ steps.verify.outputs.run_transport }}
+    steps: &verify
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: 计算四级变更范围（Fail-Closed 分类兜底 T3，内部写入失败显式失败）
-        id: route
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & ./.github/scripts/ci-scope.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  static-and-native:
-    name: static-and-native
-    needs: [scope]
-    runs-on: windows-latest
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
+      - &python
+        uses: actions/setup-python@v7
         with:
-          persist-credentials: false
-
-      - name: 装配预构建工具链
-        uses: ./.github/actions/setup-ci-toolchain
+          python-version: '3.12.10'
+      - id: verify
+        uses: ./.github/actions/verify-lane
         with:
           token: ${{ github.token }}
+          lane: ${{ env.LANE }}
+          java: ${{ env.WITH_JAVA }}
 
-      - name: 缓存 Luacheck 静态文件哈希缓存
-        if: needs.scope.outputs.native_mode != 'docs-contract'
-        uses: actions/cache@v4
-        with:
-          path: .toolcache/luacheck-lint-cache.lua
-          key: ${{ runner.os }}-luacheck-1.2.0-1-${{ hashFiles('.luacheckrc') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-luacheck-1.2.0-1-${{ hashFiles('.luacheckrc') }}-
-            ${{ runner.os }}-luacheck-1.2.0-1-
-
-      - name: 运行 T0 工程配置契约与配置语法检查
-        if: needs.scope.outputs.native_mode == 'docs-contract'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native/repo_contracts_test.lua --filter=工程
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native/lint_test.lua --filter=配置文件语法契约
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 运行 EmmyLua 门禁（T1/T2/T3）
-        if: needs.scope.outputs.native_mode != 'docs-contract'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua emmylua
-
-      - name: 运行原生门禁（不含 slow）
-        if: needs.scope.outputs.native_mode == 'native-only'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native
-
-      - name: 运行原生静态、契约与 slow transport 测试
-        if: needs.scope.outputs.native_mode == 'native-with-slow'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test native --jobs 2 --shard-timeout 120 --no-cache --compact
-
-  unit:
-    name: unit (${{ needs.scope.outputs.scope }} ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }})
-    needs: [scope]
-    if: needs.scope.outputs.run_unit == 'true'
+  rules:
+    needs: plan
+    if: needs.plan.outputs.run_unit == 'true'
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.scope.outputs.unit_shards) }}
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+    timeout-minutes: 20
+    env:
+      LANE: unit
+    steps: *verify
 
-      - name: 装配预构建工具链
-        uses: ./.github/actions/setup-ci-toolchain
-        with:
-          token: ${{ github.token }}
+  agnesse:
+    needs: plan
+    if: needs.plan.outputs.run_agnesse == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LANE: agnesse
+      WITH_JAVA: 'true'
+    steps: *verify
 
-      - name: 运行第 ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }} 路玩法单元测试分片
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test unit --scope ${{ needs.scope.outputs.scope }} --shard ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }} --jobs 2 --no-cache --compact
+  fixed:
+    needs: plan
+    if: needs.plan.outputs.run_fixed == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      LANE: fixed
+    steps: *verify
+
+  special:
+    needs: plan
+    if: needs.plan.outputs.run_special == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LANE: special
+      WITH_JAVA: ${{ needs.plan.outputs.run_mutation }}
+    steps: *verify
+
+  deep:
+    needs: [plan, rules, agnesse, fixed, special]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_deep == 'true' &&
+      needs.rules.result == (needs.plan.outputs.run_unit == 'true' && 'success' || 'skipped') &&
+      needs.agnesse.result == (needs.plan.outputs.run_agnesse == 'true' && 'success' || 'skipped') &&
+      needs.fixed.result == (needs.plan.outputs.run_fixed == 'true' && 'success' || 'skipped') &&
+      needs.special.result == (needs.plan.outputs.run_special == 'true' && 'success' || 'skipped')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      LANE: deep
+      WITH_JAVA: ${{ needs.plan.outputs.run_transport }}
+    steps: *verify
 
   gate:
     name: gate
-    runs-on: ubuntu-latest
-    needs: [scope, static-and-native, unit]
+    runs-on: windows-latest
+    needs: [plan, rules, agnesse, fixed, special, deep]
     if: always()
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
-      - name: 校验四级路由声明与上游 Job 结果严格一致
+      - name: 仅接受主线基线或管理员独立审定的引导版本
+        id: trusted
         shell: pwsh
         env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          STATIC_AND_NATIVE_RESULT: ${{ needs.static-and-native.result }}
-          UNIT_RESULT: ${{ needs.unit.result }}
-          RUN_UNIT: ${{ needs.scope.outputs.run_unit }}
-          TIER: ${{ needs.scope.outputs.tier }}
-          ROUTE_SCOPE: ${{ needs.scope.outputs.scope }}
-          NATIVE_MODE: ${{ needs.scope.outputs.native_mode }}
+          GH_TOKEN: ${{ github.token }}
+          SE_TRUSTED_VERIFIER: ${{ vars.SE_TRUSTED_VERIFIER }}
         run: |
           $ErrorActionPreference = 'Stop'
-          Write-Host "tier: $env:TIER, scope: $env:ROUTE_SCOPE, native_mode: $env:NATIVE_MODE, run_unit: $env:RUN_UNIT, unit: $env:UNIT_RESULT"
-          $expected = switch -CaseSensitive ($env:TIER) {
-            'T0'  { @{ scope = 'docs';   runUnit = 'false'; nativeMode = 'docs-contract';    unitResult = 'skipped' } }
-            'T1'  { @{ scope = 'tools';  runUnit = 'false'; nativeMode = 'native-with-slow'; unitResult = 'skipped' } }
-            'T2a' { @{ scope = 'client'; runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T2b' { @{ scope = 'gate';   runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T2c' { @{ scope = 'arena';  runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T3'  { @{ scope = 'full';   runUnit = 'true';  nativeMode = 'native-with-slow'; unitResult = 'success' } }
-            default { $null }
-          }
-          $ok = $true
-          if ($env:SCOPE_RESULT -cne 'success') {
-            Write-Host "scope Job 未成功（$env:SCOPE_RESULT）"
-            $ok = $false
-          }
-          if ($env:STATIC_AND_NATIVE_RESULT -cne 'success') {
-            Write-Host "static-and-native Job 未成功（$env:STATIC_AND_NATIVE_RESULT）"
-            $ok = $false
-          }
-          if ($null -eq $expected) {
-            Write-Host "tier 输出缺失或非法（Fail-Closed）: $env:TIER"
-            $ok = $false
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_EVENT_NAME -ceq 'pull_request') {
+            if ($env:GITHUB_BASE_REF -cne 'main') { throw '核验基线必须是 main' }
+            $sha = $env:BASE_SHA
+            if ($env:SE_TRUSTED_VERIFIER) {
+              if ($env:SE_TRUSTED_VERIFIER -cnotmatch '^([1-9][0-9]*):([0-9a-f]{40})\z') {
+                throw 'SE_TRUSTED_VERIFIER 必须是 PR编号:已审计SHA'
+              }
+              if ($Matches[1] -ceq $env:PR_NUMBER) {
+                $sha = $Matches[2]
+                if ($sha -in @($env:HEAD_SHA, $env:GITHUB_SHA)) { throw '须使用独立复核提交，不能钉选 PR' }
+                $branch = gh api "repos/$env:GITHUB_REPOSITORY/branches/ci-verifier" | ConvertFrom-Json
+                if ($branch.protected -isnot [bool] -or !$branch.protected -or $branch.commit.sha -cne $sha) {
+                  throw '引导版本不是受保护 ci-verifier 的已审计提交'
+                }
+              }
+            }
           } else {
-            if ($env:ROUTE_SCOPE -cne $expected.scope) {
-              Write-Host "scope 与 tier 不匹配：tier=$env:TIER scope=$env:ROUTE_SCOPE（期望 $($expected.scope)）"
-              $ok = $false
-            }
-            if ($env:RUN_UNIT -cne $expected.runUnit) {
-              Write-Host "run_unit 与 tier 不匹配：tier=$env:TIER run_unit=$env:RUN_UNIT"
-              $ok = $false
-            }
-            if ($env:NATIVE_MODE -cne $expected.nativeMode) {
-              Write-Host "native_mode 与 tier 不匹配：tier=$env:TIER native_mode=$env:NATIVE_MODE"
-              $ok = $false
-            }
-            if ($env:UNIT_RESULT -cne $expected.unitResult) {
-              Write-Host "unit 结果与 tier 不匹配：tier=$env:TIER unit_result=$env:UNIT_RESULT（期望 $($expected.unitResult)）"
-              $ok = $false
+            if ($env:GITHUB_REF -cne 'refs/heads/main') { throw '仅在主线执行冷跑判定' }
+            $sha = $env:GITHUB_SHA
+          }
+          if ($sha -cnotmatch '^[0-9a-f]{40}\z') { throw '缺少可信 SHA' }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.trusted.outputs.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: 禁止缺失核验器时降级
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath trusted/tools/verification_gate.py -PathType Leaf)) {
+            throw '主线尚无核验器，须由管理员配置 SE_TRUSTED_VERIFIER，拒绝信任 PR'
+          }
+      - *python
+      - uses: ./trusted/.github/actions/setup-ci-toolchain
+        with:
+          token: ${{ github.token }}
+      - uses: actions/checkout@v7
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: verify-*
+          path: ${{ runner.temp }}/reports
+      - name: 汇总上游作业真实状态
+        working-directory: trusted
+        shell: pwsh
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RULES: ${{ needs.rules.result }}
+          AGNESSE: ${{ needs.agnesse.result }}
+          FIXED: ${{ needs.fixed.result }}
+          SPECIAL: ${{ needs.special.result }}
+          DEEP: ${{ needs.deep.result }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @{plan=$env:PLAN; unit=$env:RULES; agnesse=$env:AGNESSE; fixed=$env:FIXED;
+            special=$env:SPECIAL; deep=$env:DEEP} | ConvertTo-Json > jobs.json
+      - name: 重算计划并核验各项结果与受保护实机凭证
+        working-directory: trusted
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.id || 0 }}
+          SE_DEVICE_GATE_MODE: ${{ github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git -C ../candidate rev-parse HEAD) -cne $env:GITHUB_SHA) { throw '候选提交不符' }
+          $trustedPaths = @(
+            '.github/workflows/test.yml',
+            '.github/actions/verify-lane/action.yml',
+            '.github/actions/setup-ci-toolchain/action.yml',
+            'tools/verification_gate.py',
+            'tools/verify_ci.py',
+            'tools/verification_runner.py',
+            'tools/verify.py',
+            'tools/verification.lua',
+            'tools/ci_scope.lua',
+            'tools/lua_scan.lua',
+            'tools/sha256.lua',
+            'tools/fast_runner.lua',
+            'tools/cli.lua',
+            'tools/emmylua.lua',
+            'tools/verification_device.py',
+            'tools/device_receipt.lua',
+            'tools/dst.lua',
+            'tools/agnesse/run.py',
+            'tools/agnesse/results.py',
+            'tools/agnesse/suite.py',
+            'tools/agnesse/scenarios.py',
+            'tools/agnesse/install.py',
+            'tools/agnesse/mutation.py',
+            'tools/agnesse/capabilities.py',
+            'tools/agnesse/worker.lua',
+            'tools/agnesse/bridge.py',
+            'tools/agnesse/fixtures.py',
+            'tools/agnesse/slim_entry.py',
+            'tests/support/dst.lua'
+          )
+          foreach ($rel in $trustedPaths) {
+            $audited = git rev-parse "HEAD:$rel"
+            $actual = git -C ../candidate rev-parse "HEAD:$rel"
+            if ($actual -cne $audited) {
+              throw "受保护执行入口或校验器与可信版本不符，须通过受保护 ci-verifier 独立复核并配置 SE_TRUSTED_VERIFIER：$rel"
             }
           }
-          if (-not $ok) {
-            Write-Host "gate 判定失败"
-            exit 1
+          if ($env:VERIFY_EVENT -eq 'pull_request') {
+            git -C ../candidate diff --name-only --no-renames -z --output=../trusted/changes.nul "$env:BASE_SHA...$env:HEAD_SHA"
+          } else {
+            New-Item changes.nul -ItemType File
+            $env:PR_NUMBER = '0'
           }
-          Write-Host "gate 校验通过"
-          exit 0
+          python -m tools.verification_gate --event $env:VERIFY_EVENT --jobs-json jobs.json `
+            --candidate-root ../candidate --artifacts-dir "$env:RUNNER_TEMP/reports" --files-nul changes.nul `
+            --sha $env:GITHUB_SHA --repository $env:GITHUB_REPOSITORY --pr-number $env:PR_NUMBER `
+            --pr-author-id $env:PR_AUTHOR --summary-file $env:GITHUB_STEP_SUMMARY

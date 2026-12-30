@@ -40,7 +40,9 @@ return {
 }
 ]])
   fs.mkdirp(rt .. "/tools")
-  fs.write_file(rt .. "/tools/fast_runner.lua", assert(seam.read_file(REPO .. "/tools/fast_runner.lua")))
+  for _, path in ipairs({ "tools/fast_runner.lua", "tools/test.lua", "tools/seam.lua", "tests/native/helper.lua" }) do
+    fs.write_file(rt .. "/" .. path, assert(seam.read_file(REPO .. "/" .. path)))
+  end
   local spec_files = {
     { path = "tests/native/n1_test.lua", cases = { "n1_a", "n1_b" } },
     { path = "tests/native/n2_test.lua", cases = { "n2_a" } },
@@ -108,7 +110,8 @@ local function run_and_collect(args)
   return { code = code, out = out, counts = counts, suc = tonumber(suc), fail = tonumber(fail), err = tonumber(err), pend = tonumber(pend) }
 end
 local res = {}
-res.full = run_and_collect({ "full", "--engine", "fast", "--jobs", "1", "--no-cache", "--compact" })
+res.full = run_and_collect({ "full", "--engine", "fast", "--jobs", "1", "--compact" })
+res.repeat_full = run_and_collect({ "full", "--engine", "fast", "--jobs", "1", "--compact" })
 res.native = run_and_collect({ "native", "--engine", "fast", "--jobs", "1", "--no-cache", "--compact" })
 res.unit_shards = {}
 for k = 1, 4 do
@@ -445,31 +448,25 @@ describe("tools.test 历史耗时权重基线与本地分桶", function()
     end
   end)
 
-  it("本地分桶权重优先取缓存有效 ms（含 timings_only），缺失时回退基线再回退字节数", function()
+  it("本地分桶只按固定基线和文件字节数分配，忽略旧缓存权重", function()
     local slow = "tests/integration/host_purchase_timeout_test.lua"
     fs.write_file(SANDBOX .. "/" .. slow, "-- 仅十个字节左右\n")
     local baseline_ms = test_weights[slow]
 
-    local cold = test.shard_files(SANDBOX, { slow }, 1, { files = {} })
+    local cold = test.shard_files(SANDBOX, { slow }, 1)
     assert.are.equal(baseline_ms, cold[1].weight)
-
-    local timings_only = test.shard_files(SANDBOX, { slow }, 1, {
-      files = { [slow] = { ms = 1234 } },
-      meta_valid = false,
-    })
-    assert.are.equal(1234, timings_only[1].weight)
 
     local valid_cache = test.shard_files(SANDBOX, { slow }, 1, {
       files = { [slow] = { ms = 5678 } },
       meta_valid = true,
     })
-    assert.are.equal(5678, valid_cache[1].weight)
+    assert.are.equal(baseline_ms, valid_cache[1].weight)
 
     local fresh = "tests/unit/snake/unlisted_new_test.lua"
     fs.write_file(SANDBOX .. "/" .. fresh, string.rep("x", 2500))
     local bench = "tests/ai_perf_bench_legacy_test.lua"
     fs.write_file(SANDBOX .. "/" .. bench, string.rep("y", 1000))
-    local fallback = test.shard_files(SANDBOX, { fresh, bench }, 1, { files = {} })
+    local fallback = test.shard_files(SANDBOX, { fresh, bench }, 1)
     assert.are.equal(25 + 10, fallback[1].weight)
   end)
 
@@ -689,7 +686,9 @@ io.stdout:write(json.encode(results))
       assert.are.equal(0, empty_res.err)
       assert.are.equal(0, empty_res.pend)
     end
-    assert.is_false(res.cache_exists, "分片与 --no-cache 不得写沙箱缓存")
+    assert.are.equal(0, res.repeat_full.code, res.repeat_full.out)
+    assert.are.same(res.full.counts, res.repeat_full.counts, "全量复跑必须再次执行相同用例")
+    assert.is_false(res.cache_exists, "分片和默认全量复跑均不得写旧缓存")
 
     -- busted 引擎同分片桶内 --jobs 1 与 --jobs 2 执行的用例身份与计数完全一致。
     assert.are.equal(0, res.busted_j1.code, res.busted_j1.out)

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "seed": 20105,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "mark_entity" },
+    { "at_ms": 1, "op": "buy", "product": "keep_revive", "request_id": "K" },
+    { "at_ms": 2, "op": "buy", "product": "paradise_coin", "request_id": "C" },
+    { "at_ms": 3, "op": "expect", "id": "one-panel", "field": "panels", "value": 1 },
+    { "at_ms": 4, "op": "expect", "id": "other-conflicts", "field": "revive_result", "value": "C:paradise_coin:false:conflict" },
+    { "at_ms": 5, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 6, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 207, "op": "expect", "id": "paid", "field": "revive_result", "value": "K:keep_revive:true" },
+    { "at_ms": 208, "op": "expect", "id": "new-entity", "field": "same_entity", "value": false },
+    { "at_ms": 209, "op": "expect", "id": "once", "field": "session_revives", "value": 1 },
+    { "at_ms": 210, "op": "expect", "id": "one-increment", "field": "lifetime", "value": 7 },
+    { "at_ms": 211, "op": "expect", "id": "no-extra-receipt", "field": "revive_receipts", "value": 2 }
+  ],
+  "choices": [1,1,1,1,1,1,1,1,1,1,1,1]
+}

@@ -38,7 +38,45 @@ describe("实机试玩冒烟 smoke 快速门禁", function()
     assert.are.equal(1, smoke.run(deps, { tier = "quick", timeout = 5 }))
     assert.are.equal("skill_cast_badge", report_of(calls).missing_node)
   end)
+  it("快车道只允许定向热调，部署必须显式选择构建", function()
+    local opts = assert(smoke.parse_args({ "--fast", "--apply", "--expect-mode", "dev" }))
+    assert.is_true(opts.no_restart)
+    assert.is_true(opts.apply)
+    assert.is_nil(smoke.parse_args({ "--apply" }))
+    assert.is_nil(smoke.parse_args({ "--fast", "--apply" }))
+    assert.is_nil(smoke.parse_args({ "--fast", "--tier", "pointer" }))
+    assert.is_nil(smoke.parse_args({ "--fast", "--tier", "matrix" }))
+  end)
+  it("生产态快车道只观察挂载、拍推进、双端模式与日志，不干预当前对局", function()
+    local deps, calls = fake.make({ server_gm = false })
+    local opts = assert(smoke.parse_args({ "--fast", "--expect-mode", "prod" }))
+    assert.are.equal(0, smoke.run(deps, opts))
+    local report = report_of(calls)
+    assert.are.equal("tuning", report.purpose)
+    assert.is_nil(report.prod_boundary)
+    assert.are.equal(0, #calls.directions)
+    assert.are.equal(0, #calls.remote_fires)
+    assert.are.equal(1, #calls.traces)
+    assert.is_false(report.mode.client_gm_enabled)
+    assert.is_truthy(report.geom[1]:find("latest_tick", 1, true))
+  end)
+  it("版本校验失败时不启动，运行中切换会话时不接受结果", function()
+    local deps, calls = fake.make()
+    deps.prepare = function() error("地图未校验") end
+    assert.are.equal(1, smoke.run(deps, { timeout = 2 }))
+    assert.is_false(called_play(calls, "start"))
+    assert.is_false(report_of(calls).ok)
 
+    local changed, trace = fake.make({
+      initial_status = { in_game_runtime = false, play_session = "before" },
+      statuses = {
+        { in_game_runtime = true, editor_state = "playing", play_session = "first" },
+        { in_game_runtime = true, editor_state = "playing", play_session = "second" },
+      },
+    })
+    assert.are.equal(1, smoke.run(changed, { timeout = 2 }))
+    assert.is_false(report_of(trace).ok)
+  end)
   it("帮助退出 0 含用法与新参数说明，非法参数与互斥冲突退出 2", function()
     assert.are.equal(0, smoke.main({ "--help" }, {}))
     assert.are.equal(0, smoke.main({ "-h" }, {}))
@@ -199,6 +237,12 @@ describe("实机试玩冒烟 smoke 快速门禁", function()
     end
     assert.are.equal(1, smoke.run(deps, { timeout = 2 }))
     assert.is_truthy(all_logs(calls):find("warningCount", 1, true))
+  end)
+
+  it("log trace 的 runWindowComplete=false 拒绝，与实机回执共用同一失败判定", function()
+    local deps, calls = fake.make({ trace_sequence = { { run_window_complete = false } } })
+    assert.are.equal(1, smoke.run(deps, { timeout = 2 }))
+    assert.is_truthy(all_logs(calls):find("窗口未完成", 1, true), all_logs(calls))
   end)
 
   it("双端 GM_ENABLED 不一致、非布尔返回或不符合 --expect-mode 时退出 1", function()

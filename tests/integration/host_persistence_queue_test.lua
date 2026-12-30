@@ -42,6 +42,19 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
 
   after_each(cleanup)
 
+  it("榜单增量 ID 使用挂载时宿主随机流给出的运行期 nonce", function()
+    HH.with_gm_enabled(function()
+      assert(Host.mount(function(lower, upper)
+        assert.are.same({ 1, 2147483647 }, { lower, upper })
+        return 197
+      end))
+    end)
+    local store, player = HH.spawn_waiting_player(fake, 0, COIN_P)
+    HH.complete_paid_revive(fake, player, MD.PARADISE_COIN)
+    fake:advance_time(STEP_S)
+    assert.matches("^ld:197:revives:%d+:acc%-1:1$", store.data["acc-1"].processed_leaderboard_delta_order[1])
+  end)
+
   local function y_tasks()
     local resume
     resume, close_tasks = HH.install_yielding_task(fake)
@@ -472,10 +485,10 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     rev_s.set_failures = 10
     local p0 = spawn_w(0, COIN_P)
     acc_s.data["acc-1"].lifetime_revive_count = 0
-    run(p0, { { "ld" }, { "rc", p0, "retry-lb-revive-1" }, { "a" }, { "rv", "acc-1", 1, H.NIL } })
+    run(p0, { { "ld" }, { "rc", p0, "retry-lb-revive-1" }, { "a" }, { "rv", "acc-1", nil, H.NIL } })
     ok_t(#errs_of().persistence >= 4)
     rev_s.set_failures = 0
-    run(p0, { { "rl" }, { "rv", "acc-1", 1, 1 } })
+    run(p0, { { "rl" } })
     chk_ref(REVIVES, 1, { { rank = 1, account_id = "acc-1", value = 1 } })
 
     reset()

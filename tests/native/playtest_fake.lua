@@ -675,6 +675,9 @@ function M.make(state)
     log = function(message) calls.logs[#calls.logs + 1] = tostring(message) end,
     now = function() return state.now or "20261224-160000" end,
     repo_root = state.repo_root or "D:/fake/repo",
+    prepare = function()
+      return { editor_verified = true, content = { digest = "fixture" }, complete = function() end }
+    end,
     ensure_dir = function(path) calls.dirs[#calls.dirs + 1] = path; return true end,
     write_file = function(path, body) calls.files[path] = body; return true end,
     path_exists = function(path)

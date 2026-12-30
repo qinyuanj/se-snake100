@@ -342,6 +342,11 @@ function Purchase:_emit_receipt(fields, is_timeout)
   return self:_send_outbox_item(key, item)
 end
 
+local function order_before(left, right)
+  if left.account_id ~= right.account_id then return left.account_id < right.account_id end
+  return left.request_id < right.request_id
+end
+
 -- 心跳推进：空表 O(1) 零分配早退，满足千次零脏心跳分配基线。
 function Purchase:advance(delta_seconds)
   local now = self._time_s + delta_seconds
@@ -355,6 +360,7 @@ function Purchase:advance(delta_seconds)
       end
     end
   end
+  if #expired > 1 then table.sort(expired, order_before) end
   for i = 1, #expired do self:_release(expired[i]) end
   for _, o in ipairs(expired) do
     local acct = self._accounts[o.account_id]
@@ -364,6 +370,7 @@ function Purchase:advance(delta_seconds)
     end
   end
   for key, item in pairs(self._outbox) do if now >= item.retry_at_s then due[#due + 1] = key end end
+  if #due > 1 then table.sort(due) end
   for _, key in ipairs(due) do
     local item = self._outbox[key]
     if item and now >= item.retry_at_s then self:_send_outbox_item(key, item) end

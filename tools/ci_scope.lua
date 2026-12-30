@@ -1,10 +1,3 @@
--- 四级 Fail-Closed 改动范围分类与静态 require 依赖闭包（零 luarocks 依赖，支持裸 Lua 5.4 直跑）。
-local script_root = type(arg) == "table" and type(arg[0]) == "string"
-  and arg[0]:gsub("\\", "/"):match("^(.*)/tools/ci_scope%.lua$") or nil
-if script_root then
-  script_root = script_root == "" and "." or script_root
-  package.path = script_root .. "/?.lua;" .. script_root .. "/?/init.lua;" .. package.path
-end
 local lua_scan = require("tools.lua_scan")
 
 local function read_text(path)
@@ -16,33 +9,23 @@ local function read_text(path)
 end
 
 local function starts(s, p) return s:sub(1, #p) == p end
-local function route(tier, scope, run_unit, mode, shards)
-  return { tier = tier, scope = scope, run_unit = run_unit, native_mode = mode, unit_shards = shards }
-end
-
 local M = {
   SCOPES = { "full", "client", "gate", "arena", "native" },
-  OUTPUT_KEYS = { "tier", "scope", "run_unit", "native_mode", "unit_shards", "unit_shard_count", "reason" },
-  ROUTES = {
-    T0 = route("T0", "docs", false, "docs-contract", {}),
-    T1 = route("T1", "tools", false, "native-with-slow", {}),
-    T2a = route("T2a", "client", true, "native-only", { 1, 2 }),
-    T2b = route("T2b", "gate", true, "native-only", { 1, 2 }),
-    T2c = route("T2c", "arena", true, "native-only", { 1, 2, 3 }),
-    T3 = route("T3", "full", true, "native-with-slow", { 1, 2, 3, 4 }),
-  },
 }
 local VALID_SCOPES = {}
 for _, sc in ipairs(M.SCOPES) do VALID_SCOPES[sc] = true end
 function M.scope_list_pattern() return table.concat(M.SCOPES, "|") end
-function M.scope_list_csv() return table.concat(M.SCOPES, ", ") end
-
--- 测试执行、分桶与路由核心文件：改动它们必须走 T3 全量，不能走 T1 裁剪门禁。
 local CORE_TOOLS = {
   ["tools/test.lua"] = true, ["tools/fast_runner.lua"] = true, ["tools/seam.lua"] = true,
   ["tools/ci_scope.lua"] = true, ["tools/lua_scan.lua"] = true, ["tools/cli.lua"] = true,
+  ["tools/verification.lua"] = true, ["tools/verify.py"] = true, ["tools/git_hooks.lua"] = true,
+  ["tests/native/repo_contracts_test.lua"] = true, ["tests/native/lint_test.lua"] = true,
+  ["tests/native/ui_contract_guard_test.lua"] = true, ["tests/native/verification_test.lua"] = true,
+  ["tests/native/ci_scope_test.lua"] = true, ["tests/native/shard_runner_test.lua"] = true,
+  ["tools/test_pyramid_baseline.txt"] = true, ["tools/emmylua_baseline.txt"] = true,
+  ["tests/native/runner_assert_contract_test.lua"] = true, ["tests/native/helper.lua"] = true,
+  ["tools/sha256.lua"] = true, ["tools/emmylua.lua"] = true,
 }
-local T2_PLAN = { client = M.ROUTES.T2a, gate = M.ROUTES.T2b, arena = M.ROUTES.T2c }
 local WORDS = {
   require = "loader", dofile = "loader", loadfile = "loader",
   load = "code", loadstring = "code", _G = "env", _ENV = "env",
@@ -51,8 +34,17 @@ local EXTERNAL_MODS = {
   lfs = true, dkjson = true, luacheck = true, ["luacheck.config"] = true,
   luassert = true, ["luassert.util"] = true, system = true,
 }
+local EXPLICIT_DEPS = {
+  ["tests/support/dst_host.lua"] = {
+    "tests/support/host_test_helpers.lua",
+    "server/gate/api.lua",
+    "tests/support/server_gate_harness.lua",
+    "common/arena_rules/api.lua",
+    "common/arena_messages/api.lua",
+    "client/gate/api.lua",
+  },
+}
 
--- 单端单测与集成测试由静态 require 依赖闭包自动推导归属（Fail-Closed：uncertain / 跨端 / 纯 common 一律 T3）。
 
 local scan_lua, skip_space, read_str = lua_scan.scan, lua_scan.skip_space, lua_scan.read_string_literal
 local function uncertain_dep(msg) return { deps = {}, uncertain = true, reason = msg } end
@@ -126,6 +118,7 @@ local function scan_direct_deps(root, rel_file, src, depth)
 
   local function classify_call(loader, word, last_pos)
     local p = skip_space(nc, last_pos + 1)
+    if nc:sub(p, p) == "=" and nc:sub(p + 1, p + 1) ~= "=" then return end
     local parens = code:sub(p, p) == "("
     local lit = parens and skip_space(nc, p + 1) or p
     if WORDS[loader] == "code" then
@@ -168,13 +161,15 @@ local function scan_direct_deps(root, rel_file, src, depth)
       elseif kind == "env" then
         local p = skip_space(nc, last + 1)
         local ch = nc:sub(p, p)
-        if ch == "." then
-          local member = code:match("^%.%s*([%a_][%w_]*)", p)
-          if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
-        elseif ch == "[" then
-          local key = read_str(src, skip_space(nc, p + 1))
-          if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
-        else mark("环境传递: " .. word) end
+        if not (ch == "=" and nc:sub(p + 1, p + 1) ~= "=") then
+          if ch == "." then
+            local member = code:match("^%.%s*([%a_][%w_]*)", p)
+            if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
+          elseif ch == "[" then
+            local key = read_str(src, skip_space(nc, p + 1))
+            if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
+          else mark("环境传递: " .. word) end
+        end
       end
     end
   end
@@ -191,6 +186,10 @@ function M.new_graph(root)
     if memo[rel] ~= nil then return memo[rel] end
     local src = read_text(base .. "/" .. rel)
     if not src then memo[rel] = uncertain_dep("无法读取 " .. rel)
+    elseif EXPLICIT_DEPS[rel] then
+      local deps = {}
+      for index, dep in ipairs(EXPLICIT_DEPS[rel]) do deps[index] = dep end
+      memo[rel] = { deps = deps, uncertain = false }
     else
       local ok, res = pcall(scan_direct_deps, base, rel, src)
       memo[rel] = (ok and type(res) == "table") and res or uncertain_dep("扫描异常: " .. tostring(res))
@@ -247,17 +246,20 @@ function M.filter_files(files, scope, opts)
   return out
 end
 
-local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/" }
+local FULL_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/",
+  "specs/", "tests/agnesse/", "tools/agnesse/", "tools/arch_policy/", "tools/verification_", "tools/verify_",
+  "tests/verification/" }
 
 local function is_forced_full(rel)
-  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or CORE_TOOLS[rel] then return true end
-  for _, p in ipairs(T3_PREFIXES) do
+  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or rel == "tools/dst.lua"
+    or CORE_TOOLS[rel] then return true end
+  for _, p in ipairs(FULL_PREFIXES) do
     if starts(rel, p) or rel == p:sub(1, -2) then return true end
   end
   return false
 end
 
-local function t2_file_target(graph, rel)
+local function single_domain(graph, rel)
   if starts(rel, "client/") and #rel > 7 then return "client" end
   if (starts(rel, "server/gate/") and #rel > 12) or rel == "server/main.lua" then return "gate" end
   if starts(rel, "server/arena/") and #rel > 13 then return "arena" end
@@ -270,133 +272,35 @@ local function t2_file_target(graph, rel)
     or (c.arena and not c.gate and not c.client and "arena") or nil
 end
 
-local function make_result(plan, reason)
-  return {
-    tier = plan.tier, scope = plan.scope, run_unit = plan.run_unit,
-    native_mode = plan.native_mode, unit_shards = { table.unpack(plan.unit_shards) }, reason = reason,
-  }
+local function route(scope, reason)
+  return { scope = scope, reason = reason }
 end
 
-function M.is_valid_route(r)
-  local exp = type(r) == "table" and M.ROUTES[r.tier] or nil
-  if not exp or r.scope ~= exp.scope or r.native_mode ~= exp.native_mode then return false end
-  if r.run_unit ~= exp.run_unit or type(r.unit_shards) ~= "table" or #r.unit_shards ~= #exp.unit_shards then
-    return false
-  end
-  for i, v in ipairs(exp.unit_shards) do
-    if r.unit_shards[i] ~= v then return false end
-  end
-  return type(r.reason) == "string" and r.reason ~= "" and not r.reason:find("[\r\n]")
-end
-
--- 四级 Fail-Closed 分类纯函数：仅 PR 非空变更且全部命中同一白名单等级才裁剪，其余一律 T3。
 function M.classify(event_name, changed_files, opts)
-  local function t3(msg) return make_result(M.ROUTES.T3, msg) end
-  if event_name ~= "pull_request" then return t3("非 PR 事件: " .. tostring(event_name)) end
-  if type(changed_files) ~= "table" or #changed_files == 0 then return t3("变更列表为空") end
-  local rels, docs, all_t1 = {}, 0, true
+  if event_name ~= "pull_request" then return route("full", "非 PR 事件: " .. tostring(event_name)) end
+  if type(changed_files) ~= "table" or #changed_files == 0 then return route("full", "变更列表为空") end
+  local rels, docs, all_tools = {}, 0, true
   for i = 1, #changed_files do
     local raw = changed_files[i]
     local rel = normalize_rel(raw)
-    if not rel or raw:find("%c") then return t3("路径非法或越界") end
-    if is_forced_full(rel) then return t3("触及强制全量路径") end
+    if not rel or raw:find("%c") then return route("full", "路径非法或越界") end
+    if is_forced_full(rel) then return route("full", "触及强制全量路径") end
     if starts(rel, "docs/") or rel:match("%.md$") or starts(rel, "evidence/") then docs = docs + 1 end
-    local is_t1 = (starts(rel, "tools/") and #rel > 6 and not CORE_TOOLS[rel])
+    local is_tool = (starts(rel, "tools/") and #rel > 6 and not CORE_TOOLS[rel])
       or (starts(rel, "tests/native/") and #rel > 13 and not starts(rel, "tests/native/slow/"))
-    if not is_t1 then all_t1 = false end
+    if not is_tool then all_tools = false end
     rels[i] = rel
   end
-  if docs == #rels then return make_result(M.ROUTES.T0, "纯文档变更") end
-  if docs > 0 then return t3("文档混改") end
-  if all_t1 then return make_result(M.ROUTES.T1, "非核心 tools/native") end
+  if docs == #rels then return route("docs", "纯文档变更") end
+  if docs > 0 then return route("full", "文档混改") end
+  if all_tools then return route("tools", "非核心 tools/native") end
   local graph = M.new_graph((opts and opts.root) or ".")
-  local target = t2_file_target(graph, rels[1])
+  local target = single_domain(graph, rels[1])
   for i = 2, #rels do
-    if not target or t2_file_target(graph, rels[i]) ~= target then target = nil end
+    if not target or single_domain(graph, rels[i]) ~= target then target = nil end
   end
-  if target then return make_result(T2_PLAN[target], "单端 " .. target .. " 闭包") end
-  return t3("跨等级或白名单外")
-end
-
-local function json_quote(s)
-  return '"' .. tostring(s):gsub('[%z\1-\31\\"]', function(ch)
-    if ch == "\\" then return "\\\\" end
-    if ch == '"' then return '\\"' end
-    return string.format("\\u%04x", string.byte(ch))
-  end) .. '"'
-end
-
-local function fmt_route(r, tpl, q)
-  return string.format(
-    tpl, q(r.tier), q(r.scope), r.run_unit and "true" or "false",
-    q(r.native_mode), table.concat(r.unit_shards, ","), #r.unit_shards, q(r.reason)
-  )
-end
-
-local JSON_TPL = '{"tier":%s,"scope":%s,"run_unit":%s,"native_mode":%s,'
-  .. '"unit_shards":[%s],"unit_shard_count":%d,"reason":%s}'
-local GH_TPL = "tier=%s\nscope=%s\nrun_unit=%s\nnative_mode=%s\n"
-  .. "unit_shards=[%s]\nunit_shard_count=%d\nreason=%s\n"
-
-function M.encode_json_result(r) return fmt_route(r, JSON_TPL, json_quote) end
-
-function M.usage()
-  return "用法: lua tools/ci_scope.lua --event <事件> [--files-file <路径> | --files-nul <路径>]"
-    .. " [--root <目录>] [--github-output <路径>]\n四级 Fail-Closed CI 路由，参数错误退 2。\n"
-end
-
-local function read_file_list(path, nul_mode)
-  local body = path and read_text(path) or nil
-  if not body or body == "" then return (not body and nul_mode) and nil or {} end
-  local files = {}
-  if nul_mode then
-    for item in (body .. "\0"):gmatch("([^\0]*)\0") do files[#files + 1] = item end
-    return files
-  end
-  for line in body:gmatch("[^\r\n]+") do
-    local t = line:gsub("^%s+", ""):gsub("%s+$", "")
-    if t ~= "" then files[#files + 1] = t end
-  end
-  return files
-end
-
-local CLI_OPTS = { event = true, files_file = true, files_nul = true, root = true, github_output = true }
-
-function M.main(args)
-  local function fail(code, msg)
-    io.stderr:write("ci_scope: " .. msg .. "\n")
-    return code
-  end
-  local opts, i = {}, 1
-  while i <= #args do
-    local a = args[i]
-    if a == "--help" or a == "-h" then
-      io.stdout:write(M.usage())
-      return 0
-    end
-    local eq_k, eq_v = a:match("^%-%-([%w%-]+)=(.*)$")
-    local key = (eq_k or (starts(a, "--") and a:sub(3) or "")):gsub("-", "_")
-    if not CLI_OPTS[key] then return fail(2, "未知参数 " .. tostring(a)) end
-    local val = eq_k and eq_v or args[i + 1]
-    if val == nil or val == "" or (not eq_k and starts(val, "--")) then return fail(2, a .. " 缺值") end
-    opts[key], i = val, i + (eq_k and 1 or 2)
-  end
-  if not opts.event then return fail(2, "必须指定 --event") end
-  local files = read_file_list(opts.files_nul or opts.files_file, opts.files_nul ~= nil)
-  local r = M.classify(opts.event, files, { root = opts.root or script_root or "." })
-  if opts.github_output then
-    local out = io.open(opts.github_output, "ab")
-    if not out then return fail(1, "无法写入 " .. opts.github_output) end
-    local ok_w = out:write(fmt_route(r, GH_TPL, function(s) return tostring(s):gsub("[\r\n]", " ") end))
-    local ok_c = out:close()
-    if not ok_w or not ok_c then return fail(1, "写入失败 " .. opts.github_output) end
-  end
-  io.stdout:write(M.encode_json_result(r) .. "\n")
-  return 0
-end
-
-if type(arg) == "table" and type(arg[0]) == "string" and arg[0]:gsub("\\", "/"):match("tools/ci_scope%.lua$") then
-  os.exit(M.main({ table.unpack(arg, 1, #arg) }))
+  if target then return route(target, "单端 " .. target .. " 闭包") end
+  return route("full", "跨等级或白名单外")
 end
 
 return M

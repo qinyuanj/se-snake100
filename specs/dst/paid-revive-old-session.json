@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "seed": 20107,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "keep_revive", "request_id": "OLD" },
+    { "at_ms": 1, "op": "buy", "product": "paradise_coin", "request_id": "OLD-WIRE", "delay_ms": 449 },
+    { "at_ms": 2, "op": "pay", "product": "keep_revive", "delay_ms": 499 },
+    { "at_ms": 3, "op": "pay", "product": "keep_revive", "delay_ms": 499 },
+    { "at_ms": 4, "op": "disconnect" },
+    { "at_ms": 5, "op": "reconnect" },
+    { "at_ms": 205, "op": "kill" },
+    { "at_ms": 405, "op": "mark_entity" },
+    { "at_ms": 451, "op": "expect", "id": "old-wire-ignored", "field": "panels", "value": 1 },
+    { "at_ms": 452, "op": "expect", "id": "old-wire-no-receipt", "field": "revive_receipts", "value": 0 },
+    { "at_ms": 453, "op": "buy", "product": "keep_revive", "request_id": "NEW" },
+    { "at_ms": 503, "op": "expect", "id": "session-rejected", "field": "revive_result", "value": "OLD:keep_revive:false:invalid_state" },
+    { "at_ms": 504, "op": "expect", "id": "only-review", "field": "review", "value": "OLD:keep_revive:invalid_state" },
+    { "at_ms": 704, "op": "expect", "id": "same-snake", "field": "same_entity", "value": true },
+    { "at_ms": 705, "op": "expect", "id": "still-waiting", "field": "waiting", "value": true },
+    { "at_ms": 706, "op": "expect", "id": "no-increment", "field": "lifetime", "value": 6 },
+    { "at_ms": 707, "op": "expect", "id": "not-revived", "field": "session_revives", "value": 0 },
+    { "at_ms": 708, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 909, "op": "expect", "id": "new-revived", "field": "revive_result", "value": "NEW:keep_revive:true" },
+    { "at_ms": 910, "op": "expect", "id": "one-revive", "field": "session_revives", "value": 1 },
+    { "at_ms": 911, "op": "expect", "id": "new-snake", "field": "same_entity", "value": false },
+    { "at_ms": 912, "op": "expect", "id": "two-receipts", "field": "revive_receipts", "value": 2 }
+  ],
+  "choices": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+}

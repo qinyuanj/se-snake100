@@ -2,7 +2,6 @@ local lfs = require("lfs")
 local luacheck = require("luacheck")
 local luacheck_config = require("luacheck.config")
 
-local CACHE_PATH = ".toolcache/luacheck-lint-cache.lua"
 local SYNTAX_ROOTS = { "client", "common", "server", "tools", "tests", "data", "types" }
 local LINT_ROOTS = { "common", "server", "client", "tools", "tests", "types" }
 
@@ -19,15 +18,6 @@ local function read_text(path)
   f:close()
   textCache[path] = content
   return content
-end
-
-local function fnv64(body)
-  local h = 0xcbf29ce484222325
-  local prime = 0x100000001b3
-  for i = 1, #body do
-    h = (h ~ body:byte(i)) * prime
-  end
-  return string.format("%016x", h)
 end
 
 local function walk_lua_files(root, out)
@@ -85,60 +75,6 @@ local function format_issue(path, issue)
   )
 end
 
-local function load_lint_cache(metaKey)
-  local f = io.open(CACHE_PATH, "rb")
-  if not f then
-    return {}
-  end
-  local raw = f:read("*a")
-  f:close()
-  local fn = load(raw, "@" .. CACHE_PATH, "t", {})
-  if not fn then
-    return {}
-  end
-  local ok, data = pcall(fn)
-  if not ok or type(data) ~= "table" or data.meta ~= metaKey or type(data.clean) ~= "table" then
-    return {}
-  end
-  return data.clean
-end
-
-local function save_lint_cache(metaKey, clean)
-  lfs.mkdir(".toolcache")
-  local keys = {}
-  for k in pairs(clean) do
-    keys[#keys + 1] = k
-  end
-  table.sort(keys)
-  local lines = {
-    "return {",
-    string.format("  meta = %q,", metaKey),
-    "  clean = {",
-  }
-  for _, k in ipairs(keys) do
-    lines[#lines + 1] = string.format("    [%q] = %q,", k, clean[k])
-  end
-  lines[#lines + 1] = "  },"
-  lines[#lines + 1] = "}"
-  local body = table.concat(lines, "\n") .. "\n"
-  local token = tostring(os.getenv("SE_TEST_PROCESS") or "local"):gsub("[^%w_%-]", "_")
-  local tmpPath = string.format("%s.%s.%d.tmp", CACHE_PATH, token, math.floor(os.clock() * 1000000))
-  local f = io.open(tmpPath, "wb")
-  if not f then
-    return
-  end
-  f:write(body)
-  f:close()
-  local renamed = os.rename(tmpPath, CACHE_PATH)
-  if not renamed then
-    os.remove(CACHE_PATH)
-    renamed = os.rename(tmpPath, CACHE_PATH)
-  end
-  if not renamed then
-    os.remove(tmpPath)
-  end
-end
-
 describe("repo Lua syntax & Luacheck static lint", function()
   it("配置文件语法契约：.busted / .luacheckrc / .emmyrc.json 可解析", function()
     for _, path in ipairs({ ".busted", ".luacheckrc" }) do
@@ -171,10 +107,6 @@ describe("repo Lua syntax & Luacheck static lint", function()
 
   it("Luacheck 静态检查：全仓一方 Lua 文件零告警零错误（共享 .luacheckrc 单一真源）", function()
     local stack = load_luacheck_stack()
-    local metaKey = luacheck._VERSION .. ":" .. fnv64(read_text(".luacheckrc"))
-    local prevClean = load_lint_cache(metaKey)
-    local nextClean = {}
-    local cacheDirty = false
 
     local files = { ".busted" }
     for _, root in ipairs(LINT_ROOTS) do
@@ -190,25 +122,11 @@ describe("repo Lua syntax & Luacheck static lint", function()
     local violations = {}
     for _, path in ipairs(files) do
       local src = read_text(path)
-      local digest = string.format("%d:%s", #src, fnv64(src))
-      if prevClean[path] == digest then
-        nextClean[path] = digest
-      else
-        cacheDirty = true
-        local issues = check_source_with_stack(stack, path, src)
-        if #issues == 0 then
-          nextClean[path] = digest
-        else
-          for _, issue in ipairs(issues) do
-            violations[#violations + 1] = format_issue(path, issue)
-          end
-        end
+      for _, issue in ipairs(check_source_with_stack(stack, path, src)) do
+        violations[#violations + 1] = format_issue(path, issue)
       end
     end
 
-    if cacheDirty then
-      save_lint_cache(metaKey, nextClean)
-    end
     assert.are.same({}, violations, table.concat(violations, "\n"))
   end)
 

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "seed": 20106,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "mark_entity" },
+    { "at_ms": 1, "op": "buy", "product": "keep_revive", "request_id": "OLD" },
+    { "at_ms": 8101, "op": "expect", "id": "free-revive", "field": "same_entity", "value": false },
+    { "at_ms": 8102, "op": "kill" },
+    { "at_ms": 8303, "op": "mark_entity" },
+    { "at_ms": 8304, "op": "expect", "id": "next-death", "field": "waiting", "value": true },
+    { "at_ms": 8305, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 8306, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 8307, "op": "expect", "id": "generation-rejected", "field": "revive_result", "value": "OLD:keep_revive:false:invalid_state" },
+    { "at_ms": 8308, "op": "expect", "id": "only-review", "field": "review", "value": "OLD:keep_revive:invalid_state" },
+    { "at_ms": 8509, "op": "expect", "id": "same-snake", "field": "same_entity", "value": true },
+    { "at_ms": 8510, "op": "expect", "id": "still-waiting", "field": "waiting", "value": true },
+    { "at_ms": 8511, "op": "expect", "id": "no-increment", "field": "lifetime", "value": 7 },
+    { "at_ms": 8512, "op": "expect", "id": "one-rejection", "field": "revive_receipts", "value": 1 }
+  ],
+  "choices": [1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+}

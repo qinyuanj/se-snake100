@@ -27,7 +27,7 @@ M.exit_code = exit_code
 
 local function load_system()
   if sys_cache == nil then
-    local ok, s = pcall(require, "system")
+    local ok, s = pcall(function() return require("system") end)
     sys_cache = (ok and type(s) == "table") and s or false
   end
   return sys_cache or nil
