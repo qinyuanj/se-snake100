@@ -288,7 +288,7 @@ local function layout_nodes(self, _, sh)
   PanelBase.place_rect(self, self._status_bg, f.hud_status, nil, sh)
   for index, badge in ipairs(self._badges) do
     place(self, badge.background, Layout.hud_badge(f, index))
-    if badge.icon then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
+    if badge.icon and not f.tight_hud then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
     PanelBase.place_rect(self, badge.name, badge.icon and f.badge_name or f.badge_protection_name, cap_f)
     PanelBase.place_rect(self, badge.time, f.badge_time, cap_f)
   end
@@ -364,7 +364,7 @@ project = function(self, width, height, visible, mask)
     expect(self, badge.background, "set_visible", shown)
     expect(self, badge.name, "set_visible", shown)
     expect(self, badge.time, "set_visible", shown)
-    if badge.icon then expect(self, badge.icon, "set_visible", shown) end
+    if badge.icon then expect(self, badge.icon, "set_visible", shown and not self._frame.tight_hud) end
     expect(self, badge.time, "set_text", entry.active and entry.text or EMPTY_TEXT)
   end
   self._badge_mask = mask

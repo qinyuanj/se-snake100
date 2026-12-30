@@ -1123,7 +1123,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("换手、完整成长卡、大号和四角极限微调在十二档视口原地重排，名签与操作区互不侵占", function()
+  it("换手、完整成长卡、大号和四角极限微调在十三档视口原地重排，名签与操作区互不侵占", function()
     local layout = UiKit.Layout
     local function check(frame, nodes, tag)
       local areas = {
@@ -1173,7 +1173,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       local hud = UiKit.HudPanel.new(factory):Init()
       local count = factory.create_count
       hud:Update(full_hud_snap())
-      for _, viewport in ipairs(VIEWPORTS) do
+      for _, viewport in ipairs({ { 844, 390 }, table.unpack(VIEWPORTS) }) do
         assert.is_true(hud:Relayout(viewport[1], viewport[2]))
         check(frame, factory.nodes, viewport[1] .. "×" .. viewport[2] .. " 组合 " .. mask .. " ")
         assert.are.equal(count, factory.create_count)
