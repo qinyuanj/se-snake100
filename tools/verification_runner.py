@@ -104,7 +104,14 @@ def inventory(deadline):
     names = output.removesuffix("\0").split("\0")
     if not output or any("\n" in name or name.count("\t") > 1 for name in names):
         raise ValueError("无法识别的 Git 文件清单")
-    return {Path(name.split("\t")[-1]): "\t" in name for name in names}
+    entries = {}
+    for name in names:
+        meta, _, rel = name.rpartition("\t")
+        path = Path(rel)
+        if path in entries:
+            raise ValueError(f"存在未解决冲突或重复索引项：{rel}")
+        entries[path] = meta
+    return entries
 
 
 def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=None, files=None):

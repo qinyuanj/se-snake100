@@ -1,10 +1,13 @@
 from dataclasses import replace
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
-from tools.verification_runner import Check, execute
+from tools.verification_runner import Check, execute, inventory
 
 
 class Reuse(unittest.TestCase):
@@ -20,6 +23,18 @@ class Reuse(unittest.TestCase):
 
     def hit(self, check=None, **options):
         return execute([check or self.check], self.root, **options)[0]["cached"]
+
+    def test_index_only_drift_rejects_even_when_worktree_bytes_match(self):
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        subprocess.run(["git", "init", "-q"], check=True)
+        subprocess.run(["git", "add", "nested.lua"], check=True)
+        files = inventory(time.monotonic() + 10)
+        command = ("import subprocess; subprocess.run(['git','update-index','--chmod=+x','nested.lua'],check=True);"
+                   + self.check.command[2])
+        check = replace(self.check, command=(sys.executable, "-c", command), inputs=(Path("nested.lua"),))
+        with self.assertRaisesRegex(ValueError, "漂移"):
+            execute([check], Path(".git/results"), files=files)
 
     def test_only_same_command_protocol_inputs_and_owner_can_hit(self):
         self.assertFalse(self.hit())
