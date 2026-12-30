@@ -17,6 +17,54 @@ describe("DST 独立进程回放", function()
   before_each(function() fs.mkdirp(sandbox) end)
   after_each(function() fs.rmrf(sandbox) end)
 
+  it("固定层不接受随机补步、断言缩水或空计划", function()
+    local seed = {
+      version = 1, seed = 0, initial = { account_id = "pinned", revives = 0 },
+      choices = {},
+      events = { { at_ms = 0, op = "expect", id = "ready", field = "online", value = true } },
+    }
+    local entry = { domain = "shop", path = output, assertions = 1 }
+    local function check(manifest)
+      fs.write_file(input, json.encode(manifest))
+      fs.write_file(output, json.encode(seed))
+      return run("fixed", "shop", input)
+    end
+    assert.are.equal(2, (check({})))
+    assert.are.equal(2, (check({ ready = entry })))
+    seed.choices = { 1 }
+    entry.assertions = 2
+    assert.are.equal(2, (check({ ready = entry })))
+    entry.assertions = 1
+    local code, out = check({ ready = entry })
+    assert.are.equal(0, code, out)
+    assert.are.same({ {
+      id = "ready", domain = "shop", seed = 0, steps = 1, assertions = 1, failure_id = false,
+    } }, json.decode(out).results)
+  end)
+
+  it("缩减反例直接固化，快速命令重跑原断言而不认可历史失败", function()
+    local reduced, pinned = sandbox .. "/short.json", sandbox .. "/seed.json"
+    assert.are.equal(1, (run("run", "docs/examples/dst_failure.json", output)))
+    assert.are.equal(1, (run("shrink", output, reduced)))
+    local code, out = run("pin", reduced, pinned)
+    assert.are.equal(0, code, out)
+    local trace, seed = json.decode(fs.slurp(reduced)), json.decode(fs.slurp(pinned))
+    assert.are.same({
+      version = 1, initial = trace.initial, events = trace.events, seed = 197, choices = trace.choices,
+    }, seed)
+    fs.write_file(input, json.encode({
+      twice = { domain = "revive-shop", path = pinned, assertions = 1 },
+      unrelated = { domain = "other", path = sandbox .. "/missing.json", assertions = 1 },
+    }))
+    local status, result = run("fixed", "revive-shop", input)
+    assert.are.equal(1, status, result)
+    local report = assert(json.decode(result))
+    assert.are.same({ 1, 1, "twice", "expect:twice:SIZE" },
+      { report.executed, report.assertions, report.results[1].id, report.failure_id })
+    assert.are.equal(2, (run("fixed", "unknown", input)))
+    assert.are.equal(2, (run("fixed", "other", input)))
+  end)
+
   it("零预算、无断言或中途异常均为工具失败，保留中断前的实际执行量", function()
     local spec = {
       seed = 199, initial = { account_id = "interrupt", revives = 0 },

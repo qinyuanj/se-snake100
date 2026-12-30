@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "seed": 199,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "SIZE" },
+    { "at_ms": 1, "op": "store", "outcome": "UNKNOWN" },
+    { "at_ms": 2, "op": "pay", "product": "SIZE" },
+    { "at_ms": 3, "op": "expect", "id": "once", "field": "SIZE", "value": 1 }
+  ],
+  "choices": [1, 1, 1, 1]
+}
