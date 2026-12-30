@@ -54,10 +54,38 @@ def changed(opts, deadline):
     return git(*diff, "HEAD") + others
 
 
+def validate(document, paths):
+    plan = document["plan"]
+    items = plan["items"]
+    identifiers = {"static", "unit", "agnesse", "fixed", "integration", "dst", "load", "transport",
+                   "mutation", "tla", "quick", "core", "matrix", "pointer"}
+    if (plan["version"] != 1 or plan["paths"] != paths or len(items) != len(identifiers)
+            or {item["id"] for item in items} != identifiers or not document["versions"]):
+        raise ValueError("计划版本、输入或检查清单不完整")
+    for item in items:
+        if type(item["required"]) is not bool or not item["reason"].strip():
+            raise ValueError("检查缺少必跑决定或理由")
+    required = {item["id"] for item in items if item["required"]}
+    if "static" not in required:
+        raise ValueError("缺少静态止损")
+    for profile, layers in (("edit", {"L0", "L1"}), ("precommit", {"L0", "L1", "L2"})):
+        checks = {item["id"] for item in items if item["required"] and item["layer"] in layers}
+        if profile == "precommit":
+            checks.add("emmy")
+        if checks != set(plan["profiles"][profile]):
+            raise ValueError(f"档位与计划不一致：{profile}")
+    for group in required.intersection(("static", "unit", "integration", "transport", "agnesse", "fixed")):
+        entries = document["files"][group]
+        targets = entries["paths"] if group in ("agnesse", "fixed") else entries
+        if not targets or not all(Path(name).is_file() for name in targets):
+            raise ValueError(f"必跑文件缺失：{group}")
+
+
 def generate(opts, deadline):
     paths = sorted(set(changed(opts, deadline)))
     data = json.dumps({"event": opts.event, "paths": paths}).encode()
     document = json.loads(invoke(["lua", "tools/verification.lua"], deadline - time.monotonic(), data))
+    validate(document, paths)
     if opts.check_plan:
         expected = json.loads(opts.check_plan.read_text(encoding="utf-8-sig"))
         if json.dumps(expected, sort_keys=True) != json.dumps(document, sort_keys=True):
@@ -81,12 +109,13 @@ def runtime_inputs():
 
 
 def selection(document, opts, files):
-    required = {item["id"] for item in document["plan"]["items"] if item["required"]}
-    if "static" not in required or (opts.item and opts.item not in required):
-        raise ValueError("必跑项缺失或指定项不适用")
-    active = document["plan"]["profiles"]["precommit" if opts.item else opts.profile]
+    profiles = document["plan"]["profiles"]
     if opts.item:
-        active = [opts.item] if opts.item != "static" else ["static", "emmy"]
+        if opts.item not in profiles["precommit"]:
+            raise ValueError("指定项不适用")
+        active = [opts.item, "emmy"] if opts.item == "static" else [opts.item]
+    else:
+        active = profiles[opts.profile]
     groups = document["files"]
     base = (executable("lua"), Path(sys.executable), Path("tools/verify.py"), Path("tools/verification_runner.py"),
             Path("tools/verification.lua"), Path("tools/ci_scope.lua"), Path("tools/lua_scan.lua"))

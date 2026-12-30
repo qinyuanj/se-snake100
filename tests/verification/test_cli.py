@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,18 @@ def cli(*args):
 
 
 class Plan(unittest.TestCase):
+    def test_generator_exit_zero_with_empty_plan_is_not_success(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            tools = Path(folder) / "tools"
+            tools.mkdir()
+            for name in ("verify.py", "verification_runner.py"):
+                shutil.copy(Path("tools") / name, tools)
+            (tools / "verification.lua").write_text("io.write('{}')")
+            result = subprocess.run([sys.executable, "tools/verify.py", "plan", "--path", "docs/dst.md"],
+                                    cwd=folder, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+
     def test_isolated_hook_invokes_staged_profile_and_propagates_failure(self):
         Path("tmp").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir="tmp") as folder:
