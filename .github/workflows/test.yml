@@ -308,6 +308,7 @@ jobs:
               }
               if ($Matches[1] -ceq $env:PR_NUMBER) {
                 $sha = $Matches[2]
+                if ($sha -in @($env:HEAD_SHA, $env:GITHUB_SHA)) { throw '须使用独立复核提交，不能钉选 PR' }
                 $branch = gh api "repos/$env:GITHUB_REPOSITORY/branches/ci-verifier" | ConvertFrom-Json
                 if ($branch.protected -isnot [bool] -or !$branch.protected -or $branch.commit.sha -cne $sha) {
                   throw '引导版本不是受保护 ci-verifier 的已审计提交'
@@ -360,6 +361,10 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git -C ../candidate rev-parse HEAD) -cne $env:GITHUB_SHA) { throw '候选提交不符' }
+          $audited = git rev-parse HEAD:.github/workflows/test.yml
+          if ((git -C ../candidate rev-parse HEAD:.github/workflows/test.yml) -cne $audited) {
+            throw '工作流与可信版本不符，须独立复核并配置 SE_TRUSTED_VERIFIER'
+          }
           if ($env:VERIFY_EVENT -eq 'pull_request') {
             git -C ../candidate diff --name-only --no-renames -z --output=../trusted/changes.nul "$env:BASE_SHA...$env:HEAD_SHA"
           } else {

@@ -214,20 +214,22 @@ function gh {
             audited = "a" * 40
             base = "b" * 40
             pin = f"202:{audited}"
-            for value, protected, event, expected in (
-                ("", True, "pull_request", base),
-                (f"205:{audited}", True, "pull_request", base),
-                (pin, True, "pull_request", audited),
-                (pin, False, "pull_request", None),
-                (f"202:{base}", True, "pull_request", None),
-                ("202:main", True, "pull_request", None),
-                ("", True, "workflow_dispatch", None),
+            for value, protected, event, revision, expected in (
+                ("", True, "pull_request", audited, base),
+                (f"205:{audited}", True, "pull_request", audited, base),
+                (pin, True, "pull_request", audited, audited),
+                (pin, False, "pull_request", audited, None),
+                (f"202:{base}", True, "pull_request", audited, None),
+                ("202:" + "c" * 40, True, "pull_request", "c" * 40, None),
+                ("202:" + "d" * 40, True, "pull_request", "d" * 40, None),
+                ("202:main", True, "pull_request", audited, None),
+                ("", True, "workflow_dispatch", audited, None),
             ):
                 output.unlink(missing_ok=True)
                 env = dict(os.environ, SE_TRUSTED_VERIFIER=value, GITHUB_REPOSITORY="test/demo",
                            GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME=event, GITHUB_SHA="c" * 40,
                            PR_NUMBER="202", BASE_SHA=base, GITHUB_BASE_REF="main", GITHUB_REF="refs/pull/202/merge",
-                           BRANCH=json.dumps({"protected": protected, "commit": {"sha": audited}}))
+                           HEAD_SHA="d" * 40, BRANCH=json.dumps({"protected": protected, "commit": {"sha": revision}}))
                 result = subprocess.run(["pwsh", "-NoProfile", "-File", script], env=env, capture_output=True)
                 with self.subTest(value=value, protected=protected, event=event):
                     if expected:

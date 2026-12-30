@@ -1327,6 +1327,7 @@ describe("repo mechanical contracts", function()
       "needs.scope.outputs.scope", "needs.scope.outputs.native_mode",
       "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER", "ref: ${{ steps.trusted.outputs.sha }}",
       "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
+      "git -C ../candidate rev-parse HEAD:.github/workflows/test.yml", "git rev-parse HEAD:.github/workflows/test.yml",
       "'T0'", "'T1'", "'T2a'", "'T2b'", "'T2c'", "'T3'",
     }) do
       assert.is_not_nil(gate_block:find(token, 1, true), "gate 缺少 " .. token)
