@@ -41,6 +41,13 @@ function M.scope_list_csv() return table.concat(M.SCOPES, ", ") end
 local CORE_TOOLS = {
   ["tools/test.lua"] = true, ["tools/fast_runner.lua"] = true, ["tools/seam.lua"] = true,
   ["tools/ci_scope.lua"] = true, ["tools/lua_scan.lua"] = true, ["tools/cli.lua"] = true,
+  ["tools/verification.lua"] = true, ["tools/verify.py"] = true, ["tools/git_hooks.lua"] = true,
+  ["tests/native/repo_contracts_test.lua"] = true, ["tests/native/lint_test.lua"] = true,
+  ["tests/native/ui_contract_guard_test.lua"] = true, ["tests/native/verification_test.lua"] = true,
+  ["tests/native/ci_scope_test.lua"] = true, ["tests/native/ci_gate_contract_test.lua"] = true,
+  ["tests/native/shard_runner_test.lua"] = true, ["tests/native/test_cache_test.lua"] = true,
+  ["tests/native/runner_assert_contract_test.lua"] = true, ["tests/native/helper.lua"] = true,
+  ["tools/sha256.lua"] = true, ["tools/emmylua.lua"] = true,
 }
 local T2_PLAN = { client = M.ROUTES.T2a, gate = M.ROUTES.T2b, arena = M.ROUTES.T2c }
 local WORDS = {
@@ -181,6 +188,17 @@ local function scan_direct_deps(root, rel_file, src, depth)
   return { deps = deps, uncertain = uncertain, reason = reason }
 end
 
+local function host_dependencies(source)
+  source = source:gsub("\r\n", "\n")
+  local loader = source:match("local function isolated_environment%(%)%s.-\nend\n")
+  if not loader or require("tools.sha256").hex(loader) ~=
+    "fe377e5b941d80c84166a4500c9686dda1d462e79524f1f891156d3962336dea" then return source end
+  local body = source:gsub("local function isolated_environment%(%)%s.-\nend\n", "", 1)
+    :gsub("local env = isolated_environment%(%)", "", 1):gsub("%f[%w_]env%.require%(", "require(")
+  if body:find("%f[%w_]env%f[^%w_]") or body:find("isolated_environment") then return source end
+  return body
+end
+
 function M.new_graph(root)
   local base = (root or "."):gsub("\\", "/"):gsub("/+$", "")
   base = base == "" and "." or base
@@ -192,6 +210,7 @@ function M.new_graph(root)
     local src = read_text(base .. "/" .. rel)
     if not src then memo[rel] = uncertain_dep("无法读取 " .. rel)
     else
+      if rel == "tests/support/dst_host.lua" then src = host_dependencies(src) end
       local ok, res = pcall(scan_direct_deps, base, rel, src)
       memo[rel] = (ok and type(res) == "table") and res or uncertain_dep("扫描异常: " .. tostring(res))
     end
@@ -247,10 +266,13 @@ function M.filter_files(files, scope, opts)
   return out
 end
 
-local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/" }
+local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/",
+  "specs/", "tests/agnesse/", "tools/agnesse/", "tools/arch_policy/", "tools/verification_", "tools/verify_",
+  "tests/verification/" }
 
 local function is_forced_full(rel)
-  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or CORE_TOOLS[rel] then return true end
+  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or rel == "tools/dst.lua"
+    or CORE_TOOLS[rel] then return true end
   for _, p in ipairs(T3_PREFIXES) do
     if starts(rel, p) or rel == p:sub(1, -2) then return true end
   end

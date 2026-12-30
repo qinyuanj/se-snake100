@@ -286,6 +286,11 @@ return {
       return code, table.concat(chunks), #(fs.slurp(unit_marker) or ""), #(fs.slurp(tool_marker) or "")
     end
 
+    local cold, output, units, tools = run_lane({ "quick", "--jobs", "1", "--compact", "--no-cache" })
+    assert.are.equal(0, cold, output)
+    assert.are.same({ 1, 1 }, { units, tools })
+    assert.is_false(fs.exists(test_cache.cache_path(SANDBOX)), "冷跑不应生成缓存")
+
     -- 1. 首次 quick 无缓存：业务单测与工具子进程测试均实跑。
     local c1, out1, u1, t1 = run_lane({ "quick", "--jobs", "1", "--compact" })
     assert.are.equal(0, c1, out1)

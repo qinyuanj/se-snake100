@@ -8,7 +8,7 @@ local ci_scope = require("tools.ci_scope")
 
 local M = {
   LANES = {
-    { name = "quick", summary = "日常极速与 pre-commit 车道：L1–L3 轻量测试，工具链未变时跳过已通过的原生子进程测试" },
+    { name = "quick", summary = "兼容车道：工具链未变时跳过已通过的原生子进程测试；日常验证用 python tools/verify.py edit" },
     { name = "fast", summary = "离线单测与原生测试（不含 tests/integration 与 slow，不跳过工具子进程测试）" },
     { name = "full", summary = "完整车道：native + unit（含 tests/integration 与 slow）" },
     { name = "native", summary = "原生门禁车道：tests/native 与 tests/native/slow" },
@@ -536,7 +536,7 @@ end
 local function run_bucketed(ctx, files, spec)
   if #files == 0 then return false end
   local jobs = math.min(spec.jobs, #files)
-  local cache = spec.cache or (jobs > 1 and cache_mod.load(ctx.root) or nil)
+  local cache = spec.cache or (jobs > 1 and not ctx.opts.no_cache and cache_mod.load(ctx.root) or nil)
   local buckets = jobs <= 1 and { { files = files } } or M.shard_files(ctx.root, files, jobs, cache)
   local rdir = spec.reports and string.format("%s/tmp/fast-rep-%d", ctx.root, math.floor(ctx.started * 1000)) or nil
   if rdir then seam.ensure_dir(rdir) end
@@ -630,14 +630,14 @@ function M.main(args, env)
     if has_file then return finish_run(ctx, capture_one(ctx, append_argv(base, opts.rest), child_env())) end
     local cpus = math.floor(tonumber(os.getenv("NUMBER_OF_PROCESSORS")) or 0)
     local jobs = opts.jobs or (has_filter and 1 or (cpus < 1 and 4 or (cpus >= 12 and 8 or math.min(cpus, M.MAX_JOBS))))
-    local can_cache, t0 = opts.scope == "full" and #opts.rest == 0 and not opts.shard, os.time()
-    local allow_tooling_skip = opts.lane == "quick" and can_cache and not opts.no_cache
-    local cache, sm, dm, reports, all_files = cache_mod.load(root), {}, {}, {}, only_files
+    local can_cache = not opts.no_cache and opts.scope == "full" and #opts.rest == 0 and not opts.shard
+    local allow_tooling_skip, t0 = opts.lane == "quick" and can_cache, os.time()
+    local cache, sm, dm, reports, all_files = can_cache and cache_mod.load(root), {}, {}, {}, only_files
     if not all_files then all_files, err = discover(task.ROOT, "_test", false) end
     if not all_files then return fail(exit_code.FAILURE, err) end
     local to_run, hits, skipped_tooling, tot = {}, 0, 0, ctx.totals
     for _, file in ipairs(all_files) do
-      local hit = (can_cache and not opts.no_cache) and cache_mod.check_hit(root, cache, file, sm, dm) or nil
+      local hit = can_cache and cache_mod.check_hit(root, cache, file, sm, dm) or nil
       if hit then
         hits, tot.successes = hits + 1, tot.successes + (hit.successes or 0)
         tot.pending = tot.pending + (hit.pending or 0)
