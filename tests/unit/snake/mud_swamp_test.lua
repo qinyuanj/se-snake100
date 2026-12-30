@@ -270,6 +270,35 @@ describe("server.arena 公开门面：MudSwamp 控场与减速优先级", functi
     assert_mud_state(sim:snapshot(), "acc-b", true, true, b103, MUD_STEP_M)
   end)
 
+  it("权威快照直接下发泥坑减速剩余拍数：与泥坑剩余同步，离开或免疫归零", function()
+    local sim = stage_pair({
+      [1] = { roll = ROLLS.MUD_SWAMP, x_m = NAT_INT * BASE_STEP_M + COLLISION_OFFSET_M, y_m = 0 },
+    })
+    step_to(sim, 91)
+    assert.are.equal(0, H.find_snake(sim:snapshot(), "acc-b").buffs.mud_slowed_ticks)
+    submit_cast(sim, "acc-a", 3, SKILLS.MUD_SWAMP, 92)
+    step_to(sim, 92)
+    assert.are.equal(DURATION_TICKS, sim:snapshot().placed[1].remaining_ticks)
+    step_to(sim, 103)
+    local b103 = H.find_snake(sim:snapshot(), "acc-b")
+    assert.is_true(not b103.buffs.mud_slowed and b103.buffs.mud_slowed_ticks == 0)
+    step_to(sim, 104)
+    local snap104 = sim:snapshot()
+    local b104, a104 = H.find_snake(snap104, "acc-b"), H.find_snake(snap104, "acc-a")
+    assert.is_true(b104.buffs.mud_slowed)
+    assert.are.equal(DURATION_TICKS, b104.buffs.mud_slowed_ticks)
+    assert.are.equal(snap104.placed[1].remaining_ticks, b104.buffs.mud_slowed_ticks)
+    assert.are.equal(0, a104.buffs.mud_slowed_ticks)
+    step_to(sim, 105)
+    local snap105 = sim:snapshot()
+    local b105 = H.find_snake(snap105, "acc-b")
+    assert.is_true(b105.buffs.mud_slowed)
+    assert.are.equal(DURATION_TICKS - 1, snap105.placed[1].remaining_ticks)
+    assert.are.equal(snap105.placed[1].remaining_ticks, b105.buffs.mud_slowed_ticks)
+    assert.are.equal(b105.buffs.mud_slowed_ticks,
+      H.find_snake(H.round_trip_snapshot(snap105, 1), "acc-b").buffs.mud_slowed_ticks)
+  end)
+
   it("释放者离房时清理其留在场上的泥巴沼泽", function()
     local sim = H.stage_skill_cast(Core.Simulation.new, {
       spawns = { { account_id = "acc-1", color_index = 5, x_m = 0, y_m = 0, heading_rad = 0 } },

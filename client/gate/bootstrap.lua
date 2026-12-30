@@ -1757,10 +1757,11 @@ local function write_panel_states(s, view)
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
+  local cast_seq = snake and snake.skill_cast_seq or 0
   local changed = shop_closed or in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
-    or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
+    or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill or cast_seq ~= s.skill_cast_seq
   s.in_arena, s.color_confirmed, s.revive_waiting = in_arena, confirmed, waiting
-  s.panel_intent, s.release_capture, s.held_skill = intent, release, skill
+  s.panel_intent, s.release_capture, s.held_skill, s.skill_cast_seq = intent, release, skill, cast_seq
   if s.hud_panel ~= nil then s.hud_panel:Update(view) end
   if s.gm_panel ~= nil then s.gm_panel:Update(view) end
   if changed then mark_sync(s) end

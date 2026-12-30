@@ -26,6 +26,7 @@ local function fill_snake_fields(target, snake)
   target.color_index, target.x_m, target.y_m = snake.color_index, snake.x_m, snake.y_m
   target.heading_rad, target.score, target.held_skill, target.leaving =
     snake.heading_rad, snake.score, snake.held_skill, snake.leaving
+  target.skill_cast_seq = snake.skill_cast_seq
   local attrs, counts, buffs = target.attributes, target.stat_pickup_counts, target.buffs
   attrs.speed_tier, attrs.size_tier, attrs.magnet_tier =
     Attributes.speed_tier(snake), Attributes.size_tier(snake), Attributes.magnet_tier(snake)
@@ -33,6 +34,7 @@ local function fill_snake_fields(target, snake)
   buffs.speed_boots_ticks, buffs.giantize_ticks = snake.speed_boots_ticks, snake.giantize_ticks
   buffs.vacuum_ticks, buffs.golden_bell_ticks = snake.vacuum_ticks, snake.golden_bell_ticks
   buffs.protection_ticks, buffs.mud_slowed = snake.protection_ticks, snake.mud_slowed
+  buffs.mud_slowed_ticks = snake.mud_slowed_ticks
 end
 
 local function fill_pickup_row(row, slot)

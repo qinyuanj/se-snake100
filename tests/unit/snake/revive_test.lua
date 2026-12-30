@@ -14,7 +14,7 @@ local ALL_MODES = { MODES.FREE, MODES.PARADISE_COIN, MODES.KEEP_REVIVE }
 local ZERO_UP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD = 0 }
 local FRESH_BUFFS = {
   protection_ticks = PROT_TICKS, speed_boots_ticks = 0, giantize_ticks = 0,
-  vacuum_ticks = 0, golden_bell_ticks = 0, mud_slowed = false,
+  vacuum_ticks = 0, golden_bell_ticks = 0, mud_slowed = false, mud_slowed_ticks = 0,
 }
 
 local function lp(sim)

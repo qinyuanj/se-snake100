@@ -146,8 +146,9 @@ local SNAKE_SCHEMA = t_obj({
   { "buffs", t_obj({
     { "speed_boots_ticks", TICKS }, { "giantize_ticks", TICKS }, { "vacuum_ticks", TICKS },
     { "golden_bell_ticks", TICKS }, { "protection_ticks", TICKS }, { "mud_slowed", T_BOOL },
+    { "mud_slowed_ticks", TICKS },
   }) },
-  { "held_skill", SKILL_ENUM, true }, { "leaving", T_BOOL },
+  { "held_skill", SKILL_ENUM, true }, { "leaving", T_BOOL }, { "skill_cast_seq", TICKS },
 })
 
 local PICKUP_SCHEMA = t_obj({

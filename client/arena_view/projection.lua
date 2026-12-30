@@ -41,10 +41,11 @@ local REVIVE_FIELDS = {
   "death_x_m", "death_y_m", "remaining_ticks", "total_ticks",
   "death_cause", "pre_death_score", "pre_death_segments", "pre_death_held_skill",
 }
-local SNAKE_FIELDS = { "entity_id", "kind", "account_id", "color_index", "score", "held_skill", "leaving" }
+local SNAKE_FIELDS = { "entity_id", "kind", "account_id", "color_index", "score", "held_skill", "leaving", "skill_cast_seq" }
 local ATTR_FIELDS = { "speed_tier", "size_tier", "magnet_tier" }
 local BUFF_FIELDS = {
   "speed_boots_ticks", "giantize_ticks", "vacuum_ticks", "golden_bell_ticks", "protection_ticks", "mud_slowed",
+  "mud_slowed_ticks",
 }
 local PICKUP_FIELDS = { "entity_id", "pickup_kind", "pool", "expires_in_ticks", "cooldown_entity_id", "cooldown_ticks" }
 
@@ -285,20 +286,6 @@ local function sync_out_list(
   return write_idx
 end
 
-local function covering_mud_ticks(snake, placed)
-  if not snake.buffs.mud_slowed then return nil end
-  local remaining = 0
-  for index = 1, #placed do
-    local pool = placed[index]
-    if pool.kind == Protocol.PLACED_KINDS.MUD_SWAMP and pool.owner_id ~= snake.entity_id
-      and pool.activation_ticks == 0 and pool.remaining_ticks > remaining then
-      local dx, dy = snake.x_m - pool.x_m, snake.y_m - pool.y_m
-      if dx * dx + dy * dy <= pool.radius_m * pool.radius_m then remaining = pool.remaining_ticks end
-    end
-  end
-  return remaining > 0 and remaining or nil
-end
-
 local function update_local_entity_id(self)
   local current, local_entity_id = self._curr, nil
   if current ~= nil then
@@ -314,8 +301,6 @@ local function update_local_entity_id(self)
     end
   end
   self._local_entity_id = local_entity_id
-  local snake = current and current.snake_by_id[local_entity_id]
-  self._view_backing.local_mud_pool_ticks = snake and covering_mud_ticks(snake, current.placed)
 end
 
 local function ring_slot(self, offset)

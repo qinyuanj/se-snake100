@@ -555,7 +555,8 @@ local function reset_snake_runtime(s)
   s.vacuum_ticks, s.vacuum_start_tick, s.vacuum_expires_tick = 0, 0, 0
   s.golden_bell_ticks, s.golden_bell_start_tick, s.golden_bell_expires_tick = 0, 0, 0
   s.protection_ticks, s.protection_start_tick, s.protection_expires_tick = 0, 0, 0
-  s.mud_slowed, s.held_skill, s.leaving, s.spawn_tick = false, nil, false, 0
+  s.mud_slowed, s.mud_slowed_ticks, s.held_skill, s.leaving, s.spawn_tick = false, 0, nil, false, 0
+  s.skill_cast_seq = 0
   s.has_direction_input, s.release_after_move, s.last_direction_input_tick, s.target_heading_rad = false, false, nil, 0
   s.leaving_corner, s.wall_turn_sign, s.wall_tangent_rad = false, 0, 0
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0

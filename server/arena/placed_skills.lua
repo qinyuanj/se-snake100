@@ -88,6 +88,7 @@ local function deploy_placed(
   local entity_id = state.next_entity_id
   state.next_entity_id = entity_id + 1
   snake.held_skill = nil
+  snake.skill_cast_seq = (snake.skill_cast_seq or 0) + 1
   extra.entity_id, extra.kind = entity_id, kind
   extra.owner_id, extra.owner_account_id = snake.entity_id, snake.account_id
   extra.created_tick, extra.color_index = state.tick, snake.color_index
@@ -179,7 +180,9 @@ function PlacedSkills.update_slowed(state)
   if not has_active_mud then
     for i = 1, state.snake_capacity do
       local snake = snakes[i]
-      if snake ~= nil and snake.mud_slowed then snake.mud_slowed = false end
+      if snake ~= nil and (snake.mud_slowed or snake.mud_slowed_ticks ~= 0) then
+        snake.mud_slowed, snake.mud_slowed_ticks = false, 0
+      end
     end
     return
   end
@@ -190,6 +193,8 @@ function PlacedSkills.update_slowed(state)
     local snake = snakes[i]
     if snake ~= nil then
       local slowed = false
+      ---@type number
+      local slowed_ticks = 0
       if snake.in_use and not Collision.is_invulnerable(snake, tick) then
         local x_m, y_m, eid, aid = snake.x_m, snake.y_m, snake.entity_id, snake.account_id
         local min_col, max_col, min_row, max_row = SpatialGrid.cell_range(x_m, y_m, MUD_CFG.RADIUS_M)
@@ -197,7 +202,7 @@ function PlacedSkills.update_slowed(state)
           local row_offset = (row - 1) * GRID_COLS
           for col = min_col, max_col do
             local idx = placed_head[row_offset + col] or 0
-            while idx ~= 0 and not slowed do
+            while idx ~= 0 do
               local e = placed[idx]
               if e ~= nil and e.kind == MUD_KIND and e.remaining_ticks > 0
                 and (e.activation_tick ~= nil and tick >= e.activation_tick
@@ -206,16 +211,19 @@ function PlacedSkills.update_slowed(state)
                 and not matches_owner(e, eid, aid)
               then
                 local dx, dy = x_m - e.x_m, y_m - e.y_m
-                if dx * dx + dy * dy <= e.radius_m * e.radius_m then slowed = true end
+                if dx * dx + dy * dy <= e.radius_m * e.radius_m then
+                  slowed = true
+                  -- 与快照中泥坑 remaining_ticks 对齐：本拍仍会推进的剩余拍数已由阶段⑨扣减。
+                  local ticks = e.remaining_ticks - ((e.activation_ticks or 0) == 0 and 1 or 0)
+                  if ticks > slowed_ticks then slowed_ticks = ticks end
+                end
               end
               idx = placed_next[idx] or 0
             end
-            if slowed then break end
           end
-          if slowed then break end
         end
       end
-      snake.mud_slowed = slowed
+      snake.mud_slowed, snake.mud_slowed_ticks = slowed, slowed_ticks
     end
   end
 end

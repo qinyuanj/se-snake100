@@ -219,36 +219,29 @@ describe("client.arena_panels HUD 面板", function()
     panel:dispose()
   end)
 
-  it("泥巴沼泽只在权威减速时显示覆盖本蛇的敌方泥坑剩余时间，离开或缺失时不沿用旧秒数", function()
+  it("泥巴沼泽只显示服务端权威减速剩余拍数，不按客户端泥坑几何自行推算", function()
     local _, panel, nodes = boot_hud(false, 800, 480)
     local arena = ArenaViewApi.ArenaView.new({ local_account_id = "acc-1" })
-    local function pool(entity_id, owner, distance, delay, remaining)
-      return {
-        entity_id = entity_id, kind = "MudSwamp", owner_id = owner, color_index = 2,
-        x_m = distance, y_m = 0, radius_m = 10, activation_ticks = delay, remaining_ticks = remaining,
-      }
-    end
-    local pools = {
-      pool(21, 8, 10, 0, 150), pool(22, 9, 1, 0, 30), pool(23, 7, 0, 0, 900),
-      pool(24, 8, 11, 0, 800), pool(25, 9, 0, 1, 700),
-    }
-    local function project_mud(sequence, slowed, placed, expected)
+    local covering = { {
+      entity_id = 21, kind = "MudSwamp", owner_id = 8, color_index = 2,
+      x_m = 0, y_m = 0, radius_m = 10, activation_ticks = 0, remaining_ticks = 900,
+    } }
+    local function project_mud(sequence, slowed, ticks, expected)
       assert.is_true(arena:receive_message(H.make_snapshot({
-        seq = sequence, tick = sequence * 3, placed = placed,
-        snakes = { make_snake({ buffs = { mud_slowed = slowed } }) },
+        seq = sequence, tick = sequence * 3, placed = covering,
+        snakes = { make_snake({ entity_id = 7, x_m = 0, y_m = 0, buffs = { mud_slowed = slowed, mud_slowed_ticks = ticks } }) },
       })))
       panel:Update(arena:view())
       assert.are.equal(slowed, nodes.status_mud_swamp_badge:is_effectively_visible())
       assert.are.equal(expected, nodes.status_mud_swamp_time.Text)
     end
-    project_mud(1, true, pools, "5.0s")
+    project_mud(1, true, 150, "5.0s")
     arena:advance(0.1)
     panel:Update(arena:view())
     assert.are.equal("5.0s", nodes.status_mud_swamp_time.Text)
-    pools[1].remaining_ticks = 147
-    project_mud(2, true, pools, "4.9s")
-    project_mud(3, true, {}, "生效中")
-    project_mud(4, false, pools, "")
+    project_mud(2, true, 147, "4.9s")
+    project_mud(3, true, 0, "生效中")
+    project_mud(4, false, 120, "")
     panel:dispose()
   end)
 

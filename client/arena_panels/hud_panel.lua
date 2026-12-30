@@ -26,12 +26,12 @@ local STATUS_ROWS = {
   { id = "giantize", label = skills.Giantize.label, icon = skills.Giantize.icon, field = "giantize_ticks" },
   { id = "vacuum", label = skills.Vacuum.label, icon = skills.Vacuum.icon, field = "vacuum_ticks" },
   { id = "golden_bell", label = skills.GoldenBell.label, icon = skills.GoldenBell.icon, field = "golden_bell_ticks" },
-  { id = "mud_swamp", label = skills.MudSwamp.label, icon = skills.MudSwamp.icon, field = "mud_slowed", mud = true },
+  { id = "mud_swamp", label = skills.MudSwamp.label, icon = skills.MudSwamp.icon, field = "mud_slowed_ticks", mud = true },
   { id = "protection", label = "出生保护", field = "protection_ticks" },
 }
 local EMPTY_BUFFS = {
   speed_boots_ticks = 0, giantize_ticks = 0, vacuum_ticks = 0,
-  golden_bell_ticks = 0, protection_ticks = 0, mud_slowed = false,
+  golden_bell_ticks = 0, protection_ticks = 0, mud_slowed = false, mud_slowed_ticks = 0,
 }
 
 ---@class ClientHudPanel: ClientPanelRuntime
@@ -41,21 +41,25 @@ local EMPTY_BUFFS = {
 ---@field _stat_rows table[]
 ---@field _badges table[]
 ---@field _skill_cast_nodes ClientPanelNode[]
----@field _cast { phase: string, remaining: number, entity_id: integer? }
+---@field _cast { phase: string, remaining: number, entity_id: integer?, cast_seq: integer? }
 local HudPanel = {}
 HudPanel.__index = HudPanel
 PanelBase.bind_runtime(HudPanel)
 
 local project
 
-local function write_status(entry, def, value, pool_ticks)
+local function write_status(entry, def, value, mud_active)
   if def.mud then
-    if value ~= true or not pool_ticks then
-      entry.active, entry.remaining_ticks, entry.remaining_s = value == true, nil, nil
-      entry.text = entry.active and MUD_SLOWED_TEXT or EMPTY_TEXT
+    if mud_active ~= true then
+      entry.active, entry.remaining_ticks, entry.remaining_s = false, nil, nil
+      entry.text = EMPTY_TEXT
       return
     end
-    value = pool_ticks
+    if (value or 0) <= 0 then
+      entry.active, entry.remaining_ticks, entry.remaining_s = true, nil, nil
+      entry.text = MUD_SLOWED_TEXT
+      return
+    end
   end
   local rem = (value or 0) > 0 and value or 0
   entry.active, entry.remaining_ticks, entry.remaining_s = rem > 0, rem, rem / TICK_RATE
@@ -99,17 +103,25 @@ local function sync_cast(self, snake, skill)
   local cast = self._cast
   local entity = snake and snake.entity_id
   local same = entity ~= nil and entity == cast.entity_id
+  if not same then cast.cast_seq = nil end
   cast.entity_id = entity
   if not snake or self._visible:now() == false then
     set_cast(self, "hidden")
-  elseif skill ~= nil then
-    if not same or skill ~= self._view.held_skill or cast.phase == "hidden" then
-      set_cast(self, "pickup", PICKUP_POP_S)
+  else
+    local seq = snake.skill_cast_seq or 0
+    local confirmed = cast.phase == "pending" and same and (seq > (cast.cast_seq or 0) or skill == nil)
+    cast.cast_seq = seq
+    if confirmed then
+      set_cast(self, "success", CAST_WAVE_S)
+    elseif skill ~= nil then
+      if not same or skill ~= self._view.held_skill or cast.phase == "hidden" then
+        set_cast(self, "pickup", PICKUP_POP_S)
+      end
+    elseif same and cast.phase == "pending" then
+      set_cast(self, "success", CAST_WAVE_S)
+    elseif not same or cast.phase ~= "success" then
+      set_cast(self, "hidden")
     end
-  elseif same and cast.phase == "pending" then
-    set_cast(self, "success", CAST_WAVE_S)
-  elseif not same or cast.phase ~= "success" then
-    set_cast(self, "hidden")
   end
 end
 
@@ -120,7 +132,8 @@ end
 
 local function cast_ready(self)
   local phase = self._cast.phase
-  return not self._disposed and (phase == "pickup" or phase == "ready" or phase == "pressed")
+  return not self._disposed and (phase == "pickup" or phase == "ready" or phase == "pressed"
+    or (phase == "success" and self._view.held_skill ~= nil))
 end
 
 function HudPanel:cast_skill()
@@ -406,11 +419,11 @@ function HudPanel:Update(source)
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
   b.held_skill_icon = skills[skill] and skills[skill].icon or nil
 
-  local mask, pool_ticks = 0, type(source) == "table" and source.local_mud_pool_ticks
+  local mask = 0
   for i = 1, #STATUS_ROWS do
     local def, entry = STATUS_ROWS[i], m.status[i]
     local prev_active, prev_text = entry.active, entry.text
-    write_status(entry, def, sb[def.field], pool_ticks)
+    write_status(entry, def, sb[def.field], sb.mud_slowed)
     if entry.active ~= prev_active or entry.text ~= prev_text then changed = true end
     if entry.active then mask = mask | (1 << (i - 1)) end
   end

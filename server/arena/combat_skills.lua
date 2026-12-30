@@ -71,6 +71,7 @@ function CombatSkills.cast_ink_bomb(state, snake, events)
   slot.radius_m = INK_CFG.RADIUS_M
   slot.remaining_ticks, slot.total_ticks, slot.created_tick = INK_FLIGHT_TICKS, INK_FLIGHT_TICKS, state.tick
   snake.held_skill = nil
+  snake.skill_cast_seq = (snake.skill_cast_seq or 0) + 1
   push_cast_event(events, state.tick, snake, Protocol.SKILLS.INK_BOMB, INK_FLIGHT_TICKS, INK_CFG.RADIUS_M, tx, ty)
   return true
 end
@@ -82,6 +83,7 @@ function CombatSkills.cast_fire_ring(state, snake, events)
   slot.kind, slot.owner_id, slot.x_m, slot.y_m = Protocol.EFFECT_KINDS.FIRE_RING, snake.entity_id, cx, cy
   slot.radius_m, slot.remaining_ticks, slot.created_tick = FIRE_CFG.RADIUS_M, FIRE_EFFECT_TICKS, state.tick
   snake.held_skill = nil
+  snake.skill_cast_seq = (snake.skill_cast_seq or 0) + 1
   push_cast_event(events, state.tick, snake, Protocol.SKILLS.FIRE_RING, FIRE_EFFECT_TICKS, FIRE_CFG.RADIUS_M)
   kill_snakes_in_radius(
     state, events, snake.entity_id, snake.kind, snake.account_id,
@@ -140,6 +142,7 @@ function CombatSkills.cast_scalpel(state, snake, events)
   slot.length_m, slot.width_m, slot.remaining_ticks, slot.created_tick =
     SCALPEL_LEN_M, SCALPEL_W_M, SLASH_EFFECT_TICKS, state.tick
   snake.held_skill = nil
+  snake.skill_cast_seq = (snake.skill_cast_seq or 0) + 1
   push_cast_event(events, state.tick, snake, Protocol.SKILLS.SCALPEL, SLASH_EFFECT_TICKS, nil, nil, nil, SCALPEL_LEN_M, SCALPEL_W_M)
   local dir_x, dir_y = math.cos(heading), math.sin(heading)
   local grid = SpatialGrid.ensure(state)

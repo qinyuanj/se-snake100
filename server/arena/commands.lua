@@ -97,7 +97,7 @@ local function clear_temp_buffs(snake)
   snake.giantize_ticks, snake.giantize_start_tick, snake.giantize_expires_tick = 0, 0, 0
   snake.vacuum_ticks, snake.vacuum_start_tick, snake.vacuum_expires_tick = 0, 0, 0
   snake.golden_bell_ticks, snake.golden_bell_start_tick, snake.golden_bell_expires_tick = 0, 0, 0
-  snake.mud_slowed = false
+  snake.mud_slowed, snake.mud_slowed_ticks = false, 0
 end
 
 local function place_snake(state, snake, color_index, score, body_levels, permanent_levels, restore, rng, first_active_tick)
@@ -114,6 +114,7 @@ local function place_snake(state, snake, color_index, score, body_levels, perman
   snake.protection_ticks, snake.protection_start_tick, snake.protection_expires_tick =
     SPAWN_PROTECTION_TICKS, prot_start, prot_start + SPAWN_PROTECTION_TICKS
   snake.held_skill = restore ~= nil and restore.held_skill or nil
+  snake.skill_cast_seq = 0
   snake.leaving = false
   local blocker_count = collect_blockers(state, snake)
   local heading_rad = rng:range_float(-math.pi, math.pi)

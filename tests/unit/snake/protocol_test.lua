@@ -230,8 +230,8 @@ describe("双端协议与安全编解码", function()
           entity_id = 1, kind = "player", account_id = "acc-1", color_index = 3, x_m = -50.5, y_m = 25.25,
           heading_rad = 1.5, score = 40, segments = { { x_m = -51, y_m = 24 }, { x_m = -51.5, y_m = 23 } },
           attributes = { speed_tier = 2, size_tier = 1, magnet_tier = 3 },
-          buffs = { speed_boots_ticks = 900, golden_bell_ticks = 30, protection_ticks = 90, mud_slowed = true },
-          held_skill = "InkBomb", leaving = false,
+          buffs = { speed_boots_ticks = 900, golden_bell_ticks = 30, protection_ticks = 90, mud_slowed = true, mud_slowed_ticks = 42 },
+          held_skill = "InkBomb", leaving = false, skill_cast_seq = 7,
         }),
         H.make_snake({
           entity_id = 2, kind = "npc", account_id = H.NIL, color_index = 12,
@@ -393,6 +393,35 @@ describe("双端协议与安全编解码", function()
         },
       },
     }), E.INVALID_FIELD)
+  end)
+
+  it("v4 权威施放计数与泥坑减速剩余拍数可编解码往返并拒绝负值或缺失", function()
+    local snap = H.make_snapshot({
+      seq = 33, tick = 30,
+      snakes = { H.make_snake({
+        held_skill = "GoldenBell", skill_cast_seq = 9,
+        buffs = { mud_slowed = true, mud_slowed_ticks = 147 },
+      }) },
+    })
+    local dec = assert_rt(snap)
+    H.assert_fields(dec.snakes[1], { held_skill = "GoldenBell", skill_cast_seq = 9 })
+    H.assert_fields(dec.snakes[1].buffs, { mud_slowed = true, mud_slowed_ticks = 147 })
+    for _, case in ipairs({
+      { function(s) s.snakes[1].skill_cast_seq = -1 end, E.INVALID_FIELD },
+      { function(s) s.snakes[1].skill_cast_seq = nil end, E.MISSING_FIELD },
+      { function(s) s.snakes[1].buffs.mud_slowed_ticks = -1 end, E.INVALID_FIELD },
+      { function(s) s.snakes[1].buffs.mud_slowed_ticks = nil end, E.MISSING_FIELD },
+    }) do
+      local bad = H.make_snapshot({
+        seq = 34, tick = 30,
+        snakes = { H.make_snake({
+          held_skill = "GoldenBell", skill_cast_seq = 9,
+          buffs = { mud_slowed = true, mud_slowed_ticks = 147 },
+        }) },
+      })
+      case[1](bad)
+      expect_err(Protocol.encode, bad, case[2])
+    end
   end)
 
   it("现行协议版本明确拒绝上一版 v3 报文", function()
@@ -656,7 +685,7 @@ describe("双端协议与安全编解码", function()
     copy_into(r, {
       entity_id = 1, kind = Protocol.ENTITY_KINDS.PLAYER, account_id = "acc-1", color_index = 4,
       x_m = 12.3456, y_m = -7.8904, heading_rad = 1.23456, score = 20,
-      held_skill = Protocol.SKILLS.INK_BOMB, leaving = false,
+      held_skill = Protocol.SKILLS.INK_BOMB, leaving = false, skill_cast_seq = 3,
     })
     r.segments[1], r.segments[2] = { x_m = 11.3456, y_m = -7.8904 }, { x_m = 10.3456, y_m = -7.8904 }
     r.segments[3] = { x_m = -0.0005, y_m = -0.0004 }
@@ -665,7 +694,7 @@ describe("双端协议与安全编解码", function()
     copy_into(r.stat_pickup_counts, { speed = 1, size = 0, magnet = 2 })
     copy_into(r.buffs, {
       speed_boots_ticks = 0, giantize_ticks = 0, vacuum_ticks = 0,
-      golden_bell_ticks = 0, protection_ticks = 84, mud_slowed = false,
+      golden_bell_ticks = 0, protection_ticks = 84, mud_slowed = false, mud_slowed_ticks = 0,
     })
     enc:add_snake()
     end_all()
