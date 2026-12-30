@@ -83,4 +83,61 @@ function M.validate(plan, paths, event)
   return same(plan, M.plan(paths, event))
 end
 
+local transport = {
+  ci_gate_contract_test = true, ci_scope_test = true, cli_test = true, runner_assert_contract_test = true,
+  seam_test = true, shard_runner_test = true, test_cache_test = true,
+}
+
+local function discover(directory, visit)
+  local count = 0
+  for name in require("lfs").dir(directory) do
+    if name:match("_test%.lua$") then
+      visit(directory .. "/" .. name, name:sub(1, -5))
+      count = count + 1
+    end
+  end
+  assert(count > 0, "没有找到测试：" .. directory)
+end
+
+function M.resolve(paths, event)
+  local plan = M.plan(paths, event)
+  local graph, required = scope.new_graph("."), {}
+  for _, item in ipairs(plan.items) do required[item.id] = item.required end
+  local files = { static = {}, unit = {}, transport = {}, integration = {} }
+  for _, name in ipairs({ "lint", "repo_contracts", "ui_contract_guard" }) do
+    files.static["tests/native/" .. name .. "_test.lua"] = true
+  end
+  if required.transport then
+    discover("tests/native/slow", function(path) files.transport[path] = true end)
+    discover("tests/native", function(path, name)
+      if transport[name] then files.transport[path] = true
+      elseif not files.static[path] then files.unit[path] = graph.closure(path) end
+    end)
+  end
+  if required.integration then
+    local target = plan.route.scope
+    discover("tests/integration", function(path)
+      if target == "full" or scope.matches_scope(graph.closure(path), target) then files.integration[path] = true end
+    end)
+    discover("tests/unit/snake", function(path)
+      local closure = graph.closure(path)
+      if scope.matches_scope(closure, target) then files.unit[path] = closure end
+    end)
+    files.agnesse = graph.closure("tools/agnesse/worker.lua")
+    files.fixed = graph.closure("tools/dst.lua")
+  end
+  for id, entries in pairs(files) do
+    if required[id] then assert(next(entries), "必跑项为空：" .. id) end
+  end
+  return files
+end
+
+if arg and arg[0] and arg[0]:gsub("\\", "/"):match("tools/verification%.lua$") then
+  local json = require("dkjson")
+  local input = assert(json.decode(io.read("*a")))
+  local plan = M.plan(input.paths, input.event)
+  if input.expected then assert(M.validate(input.expected, input.paths, input.event), "验证计划不匹配") end
+  io.write(json.encode({ plan = plan, files = M.resolve(input.paths, input.event) }))
+end
+
 return M

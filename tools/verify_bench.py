@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,14 +19,15 @@ def summarize(samples):
 
 
 def successes(output):
-    results = re.findall(r"(\d+) successes? / (\d+) failures? / (\d+) errors? / (\d+) pending", output)
+    results = re.findall(r"(\d+) success(?:es)? / (\d+) failures? / (\d+) errors? / (\d+) pending", output)
     if not results or results[-1][1:] != ("0", "0", "0") or not int(results[-1][0]):
         raise ValueError("双运行器未全绿：" + output[-1600:])
     return int(results[-1][0])
 
 
 def run(*command):
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    result = subprocess.run([shutil.which(command[0]) or command[0], *command[1:]],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             encoding="utf-8", errors="replace", timeout=900)
     if result.returncode:
         raise RuntimeError(f"{command}: {result.returncode}\n{result.stdout[-2000:]}")

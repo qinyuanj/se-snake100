@@ -1,6 +1,20 @@
 local verification = require("tools.verification")
 
 describe("改动集验证计划", function()
+  it("同一份计划提供单端闭包与真实工具边界，动态依赖显式不可复用", function()
+    local client = verification.resolve({ "client/arena_panels/ui_layout.lua" })
+    assert.is_table(client.unit["tests/unit/snake/hud_panel_test.lua"])
+    assert.is_nil(client.unit["tests/unit/snake/purchase_test.lua"])
+    assert.is_nil(client.unit["tests/native/shard_runner_test.lua"])
+    assert.is_true(client.fixed.uncertain)
+    assert.is_true(client.agnesse.paths["tools/agnesse/worker.lua"])
+    local tools = verification.resolve({ "tools/docs.lua" })
+    assert.is_table(tools.unit["tests/native/smoke_test.lua"])
+    assert.is_nil(tools.unit["tests/native/ci_scope_test.lua"])
+    assert.is_nil(tools.unit["tests/unit/snake/purchase_test.lua"])
+    assert.is_true(tools.transport["tests/native/shard_runner_test.lua"])
+  end)
+
   it("空改动取全量，非法路径、必跑缺项及擅改跳过理由不生成有效计划", function()
     assert.are.equal("full", verification.plan({}).domain)
     for _, path in ipairs({ "", "a//b", "./docs/a.md", "../outside", "D:/wrong", "a\nb", "/abs", "a/../b" }) do
