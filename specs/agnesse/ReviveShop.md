@@ -6,7 +6,7 @@
 
 ```agnesse
 define COMMAND_PATTERN
-python -u tools/agnesse/slim_entry.py
+"${SE_AGNESSE_PYTHON}" -u tools/agnesse/slim_entry.py
 ```
 
 ```agnesse

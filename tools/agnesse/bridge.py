@@ -26,12 +26,12 @@ class Worker:
 
     def __exit__(self, *_):
         try:
-            if self.process.poll() is None:
-                self.process.stdin.close()
+            self.request("shutdown")
             self.process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             self.abort()
             self.process.wait()
+            raise RuntimeError(f"LUA_WORKER_EXIT ({self.process.returncode}): {error}") from error
         finally:
             self.reader.join()
             self.process.stdin.close()

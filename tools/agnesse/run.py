@@ -1,19 +1,32 @@
 import argparse
-from urllib.error import URLError
+from pathlib import Path
 import subprocess
 import sys
 
+from capabilities import capabilities
 from install import REVISION, install
+from suite import REPO, business_run, check
 
 
 def main():
     parser = argparse.ArgumentParser(description="独立运行 AgNesse 业务规格")
-    parser.add_argument("command", choices=("install",))
-    parser.parse_args()
+    parser.add_argument("command", choices=("install", "check", "run", "capabilities"))
+    parser.add_argument("--out", type=Path, help="保存原始 AgNesse JSON 与运行日志")
+    args = parser.parse_args()
     try:
-        print(f"AgNesse {REVISION}：{install()}")
-    except (OSError, ValueError, URLError, subprocess.SubprocessError) as error:
-        print(f"AgNesse 安装失败：{error}", file=sys.stderr)
+        if args.command == "install":
+            print(f"AgNesse {REVISION}：{install()}")
+        elif args.command == "check":
+            _, expected = check()
+            print(f"AgNesse 规格守卫：{len(expected)} 页")
+        elif args.command == "capabilities":
+            capabilities(args.out)
+        else:
+            execution, expected = business_run(REPO, args.out)
+            assertions = execution.verify(expected)
+            print(f"AgNesse 业务规格：{len(expected)} 页通过，{assertions} 个断言（不计入 Lua 用例）")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f"AgNesse {args.command} 失败：{error}", file=sys.stderr)
         return 1
     return 0
 

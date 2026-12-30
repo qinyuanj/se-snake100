@@ -1,6 +1,9 @@
 _G.assert = require("luassert")
 local json = require("dkjson")
-local factories = { purchase = require("tests.support.agnesse_purchase") }
+local factories = {
+  purchase = require("tests.support.agnesse_purchase"),
+  probe = require("tests.agnesse.probe"),
+}
 
 local scene, fixture
 
@@ -10,6 +13,10 @@ local function close_scene()
 end
 
 local function dispatch(request)
+  if request.op == "shutdown" then
+    close_scene()
+    return true
+  end
   if request.op == "new" then
     close_scene()
     local factory = assert(factories[request.args[1]], "未知夹具")
@@ -34,5 +41,6 @@ for line in io.lines() do
   local request, _, err = json.decode(line)
   assert(request, err)
   assert(coroutine.resume(coroutine.create(answer), request))
+  if request.op == "shutdown" then break end
 end
 close_scene()

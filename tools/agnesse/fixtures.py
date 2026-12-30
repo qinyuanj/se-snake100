@@ -1,39 +1,103 @@
-class Purchase:
-    def __init__(self):
-        self.scene = worker.request("new", "purchase")
+from bridge import Worker
 
-    def call(self, operation, *args):
+
+worker: Worker | None = None
+
+
+class LuaFixture:
+    def __init__(self, name):
+        self.scene = worker.request("new", name)
+
+    def _call(self, operation, *args):
         return worker.request(operation, *args, scene=self.scene)
 
+
+class Purchase(LuaFixture):
+    def __init__(self):
+        super().__init__("purchase")
+
     def wait_for_revive(self):
-        self.call("wait_for_revive")
+        self._call("wait_for_revive")
 
     def buy(self, order_id, product):
-        self.call("buy", order_id, product)
+        self._call("buy", order_id, product)
 
     def advance_time(self, seconds: float):
-        self.call("advance_time", seconds)
+        self._call("advance_time", seconds)
 
     def receipt_at(self, index: int):
-        return self.call("receipt_at", index)
+        return self._call("receipt_at", index)
 
     def suspend_next_write(self):
-        self.call("suspend_next_write")
+        self._call("suspend_next_write")
 
     def start_late_payment(self, product):
-        self.call("start_late_payment", product)
+        self._call("start_late_payment", product)
 
     def pay(self, product):
-        self.call("pay", product)
+        self._call("pay", product)
 
     def payment_panels(self):
-        return self.call("payment_panels")
+        return self._call("payment_panels")
 
     def resume_late_payment(self):
-        self.call("resume_late_payment")
+        self._call("resume_late_payment")
 
     def receipt_count(self):
-        return self.call("receipt_count")
+        return self._call("receipt_count")
 
     def saved_level(self, product):
-        return self.call("saved_level", product)
+        return self._call("saved_level", product)
+
+
+class Probe(LuaFixture):
+    def __init__(self):
+        super().__init__("probe")
+
+    def set_text(self, text):
+        self.remember(text)
+
+    def echo(self):
+        return self.current()
+
+    def remember(self, text):
+        return self._call("remember", text)
+
+    def current(self):
+        return self._call("current")
+
+    def worker_pid(self):
+        return worker.process.pid
+
+    def query(self):
+        return self._call("query")
+
+    def do_table(self, rows: list):
+        return self._call("do_table", rows)
+
+    def meet(self):
+        return self._call("meet")
+
+    def set_number(self, number: int):
+        self._call("set_number", number)
+
+    def below_bound(self):
+        return self._call("below_bound")
+
+    def open(self):
+        return self._call("open")
+
+    def block(self):
+        return self._call("block")
+
+    def ping(self):
+        return self._call("ping")
+
+    def release(self):
+        return self._call("release")
+
+    def raise_error(self):
+        return self._call("raise_error")
+
+    def exit_worker(self):
+        return self._call("exit_worker")

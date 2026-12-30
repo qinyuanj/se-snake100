@@ -1,0 +1,9 @@
+{
+  "suite": "ReviveShop",
+  "pages": {
+    "ReviveShop.PurchasePaidQueue": {
+      "tag": "purchase-paid-queue",
+      "min_assertions": 8
+    }
+  }
+}
