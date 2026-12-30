@@ -226,9 +226,9 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
     base = counts()
     assert.is_false(p:apply_purchase_result(rcpt))
     flush(base, {})
-    assert.is_true(p:Relayout(720, 1280))
+    assert.is_true(p:Relayout(540, 960))
     flush()
-    assert.is_true(root.set_size_calls > base.revive_root[5] and root.Size.width == 720 and root.Size.height == 1280)
+    assert.is_true(root.set_size_calls > base.revive_root[5] and root.Size.width == 540 and root.Size.height == 960)
     for _, name in ipairs({ "revive_mode_paradise_coin_effect", "revive_mode_keep_revive_effect" }) do
       assert.matches("\n", raw[name].Text)
       base[name][1] = base[name][1] + 1
@@ -237,7 +237,7 @@ describe("client.arena_panels RevivePanel 复活等待与商城面板", function
       for _, idx in ipairs({ 1, 2, 3, 7 }) do assert.are.equal(base[name][idx], c[idx], name) end
     end
     local portrait = counts()
-    assert.is_true(p:Relayout(720, 1280))
+    assert.is_true(p:Relayout(540, 960))
     flush(portrait, {})
     assert.is_true(f.create_count == created and g("root") == root)
     p:dispose()

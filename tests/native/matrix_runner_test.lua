@@ -124,6 +124,16 @@ describe("smoke --tier matrix 参数契约", function()
 end)
 
 describe("smoke --tier matrix 多画幅编排与证据汇总", function()
+  it("截图后释放仍有界面节点时保留证据并判失败", function()
+    local deps, calls = fake.make({ log_pages_by_call = end_pages(1), leaked_ui = true })
+    local opts = assert(smoke.parse_args({ "--tier", "matrix", "--scenes", "color", "--viewports", "4x3" }))
+    assert.are.equal(1, smoke.run(deps, opts))
+    local round = report_of(calls).rounds[1]
+    assert.are.equal(1, #round.screenshots)
+    assert.is_false(round.disposed)
+    assert.is_true(round.stop_ok)
+  end)
+
   it("默认 5 场景乘 2 画幅共 10 轮：逐轮先停再切画幅、独立新会话、游标轮询、截图在停止前、报告字段齐全", function()
     local pages = end_pages(10, 15)
     local deps, calls = fake.make({ log_pages_by_call = pages })

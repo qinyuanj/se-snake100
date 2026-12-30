@@ -1544,6 +1544,9 @@ describe("真实引擎宿主接入与入口启动", function()
       SpeedBoots = boost, Giantize = boost, Vacuum = boost,
     }
     local scene, world, hud = req("skill_scene_1"), req("skill_scene_1_icon"), req("skill_cast_icon")
+    eq(0.5, scene.Anchor.x)
+    eq(0, scene.Anchor.y)
+    ok_t(scene.Size.x > 0 and scene.Size.x == scene.Size.y)
     local count, casts = #engine.nodes, collect_cmds(MSG.CAST_SKILL)
     local function check_icon(node, skill)
       eq(SKILL_UI[skill][2], node.Image, skill)

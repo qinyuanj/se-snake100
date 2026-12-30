@@ -33,6 +33,12 @@ local function report_of(calls)
 end
 
 describe("实机试玩冒烟 smoke 快速门禁", function()
+  it("quick 在 UI 树非空但缺少独立技能名签时拒绝旧版宿主", function()
+    local deps, calls = fake.make({ missing_node = "skill_cast_badge" })
+    assert.are.equal(1, smoke.run(deps, { tier = "quick", timeout = 5 }))
+    assert.are.equal("skill_cast_badge", report_of(calls).missing_node)
+  end)
+
   it("帮助退出 0 含用法与新参数说明，非法参数与互斥冲突退出 2", function()
     assert.are.equal(0, smoke.main({ "--help" }, {}))
     assert.are.equal(0, smoke.main({ "-h" }, {}))
