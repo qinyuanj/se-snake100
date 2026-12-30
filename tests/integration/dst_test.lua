@@ -8,6 +8,16 @@ local function scenario(events, choices, seed)
 end
 
 describe("交易确定性模拟", function()
+  it("自动复活触发的档案写入由模拟器恢复，不向场景调用方泄漏让出", function()
+    local trace = Dst.run(scenario({
+      { at_ms = 0, op = "store", outcome = "OK", pause_ms = 5 },
+      { at_ms = 8100, op = "observe" },
+    }))
+    local tick, resumed = trace.observations[2], trace.observations[3]
+    assert.are.same({ 5, 0 }, { tick.clock_yield_ms, tick.writes })
+    assert.are.same({ "resume_clock", 8105, 1 }, { resumed.op, resumed.at_ms, resumed.writes })
+  end)
+
   it("断言失败绑定业务标识而非步号，回放拒绝同标识但观察已漂移的轨迹", function()
     local spec = scenario({
       { at_ms = 0, op = "buy", product = "SIZE", drop = true },

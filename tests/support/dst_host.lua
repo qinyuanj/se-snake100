@@ -80,19 +80,24 @@ function World:advance(delta_ms)
   self.fake:advance_time(delta_ms / 1000)
 end
 
+function World:buy(event, observation)
+  local player = self.player
+  if not self.online then observation.rejected = "offline"; return end
+  local ok, err, message = self.input:purchase_request(event.product)
+  if not ok then observation.rejected = err; return end
+  observation.request_id = message.request_id
+  if event.drop then observation.dropped = true; return end
+  if event.delay_ms then
+    local delivered = coroutine.yield(event.delay_ms, "deliver")
+    delivered.request_id = message.request_id
+  end
+  self.helpers.send_command_as(self.fake, player, message)
+end
+
 function World:dispatch(event, observation)
   local player = self.player
   if event.op == "buy" then
-    if not self.online then observation.rejected = "offline"; return end
-    local ok, err, message = self.input:purchase_request(event.product)
-    if not ok then observation.rejected = err; return end
-    observation.request_id = message.request_id
-    if event.drop then observation.dropped = true; return end
-    if event.delay_ms then
-      local delivered = coroutine.yield(event.delay_ms, "deliver")
-      delivered.request_id = message.request_id
-    end
-    self.helpers.send_command_as(self.fake, player, message)
+    self:buy(event, observation)
   elseif event.op == "store" then
     self.faults[#self.faults + 1] = event
   elseif event.op == "disconnect" then

@@ -28,17 +28,25 @@ local function take(queue, draw, choice)
   return table.remove(queue, ready[rank]), rank
 end
 
-local function dispatch(queue, task, world)
-  local result = { at_ms = task.at_ms, op = task.op, event = task.event }
-  local ok, delay, operation = coroutine.resume(task.thread, result)
+local function resume(queue, thread, result, continuation)
+  local ok, delay, operation = coroutine.resume(thread, result)
   assert(ok, delay)
-  if coroutine.status(task.thread) == "suspended" then
-    assert(task.at_ms + delay <= Spec.MAX_MS, "超出虚拟时间上限")
-    result.yield_ms = delay
-    queue[#queue + 1] = {
-      at_ms = task.at_ms + delay, op = operation or "resume", event = task.event, thread = task.thread,
-    }
+  if coroutine.status(thread) == "dead" then return nil end
+  assert(result.at_ms + delay <= Spec.MAX_MS, "超出虚拟时间上限")
+  queue[#queue + 1] = {
+    at_ms = result.at_ms + delay, op = operation or continuation, event = result.event, thread = thread,
+  }
+  return delay
+end
+
+local function dispatch(queue, task, world, delta_ms)
+  local result = { at_ms = task.at_ms, op = task.op, event = task.event }
+  if delta_ms > 0 then
+    local clock = coroutine.create(function() world:advance(delta_ms) end)
+    result.clock_yield_ms = resume(queue, clock, result, "resume_clock")
   end
+  local continuation = task.op == "resume_clock" and "resume_clock" or "resume"
+  result.yield_ms = resume(queue, task.thread, result, continuation)
   world:observe(result)
   return result
 end
@@ -51,15 +59,9 @@ local function check(trace, event, result)
   end
 end
 
-function Dst.run(spec, on_step)
-  Spec.validate(spec)
-  local world = World.new(spec.initial, stream(spec.seed))
-  local trace = {
-    version = Spec.VERSION, initial = copy(spec.initial), seed = spec.seed, nonce = world.nonce,
-    events = {}, choices = {}, observations = {}, assertions = 0, failure_id = false,
-  }
-  local queue, now, draw = {}, 0, stream(spec.seed ~ 0x80000000)
-  for index, source in ipairs(spec.events) do
+local function enqueue(world, events, trace)
+  local queue = {}
+  for index, source in ipairs(events) do
     local event = copy(source)
     trace.events[index] = event
     queue[index] = {
@@ -69,18 +71,35 @@ function Dst.run(spec, on_step)
       end),
     }
   end
+  return queue
+end
+
+local function drive(world, spec, on_step)
+  local trace = {
+    version = Spec.VERSION, initial = copy(spec.initial), seed = spec.seed, nonce = world.nonce,
+    events = {}, choices = {}, observations = {}, assertions = 0, failure_id = false,
+  }
+  local queue, now, draw = enqueue(world, spec.events, trace), 0, stream(spec.seed ~ 0x80000000)
   while #queue > 0 do
     local step = #trace.choices + 1
     local task, rank = take(queue, draw, spec.choices and spec.choices[step])
     trace.choices[step] = rank
-    world:advance(task.at_ms - now)
+    trace.observations[step] = dispatch(queue, task, world, task.at_ms - now)
     now = task.at_ms
-    trace.observations[step] = dispatch(queue, task, world)
     check(trace, trace.events[task.event], trace.observations[step])
     if on_step then on_step(step) end
     if trace.failure_id then break end
   end
+  assert(trace.failure_id or not spec.choices or #spec.choices <= #trace.choices, "存在未执行的调度选择")
+  return trace
+end
+
+function Dst.run(spec, on_step)
+  Spec.validate(spec)
+  local world = World.new(spec.initial, stream(spec.seed))
+  local ok, trace = pcall(drive, world, spec, on_step)
   world:close()
+  if not ok then error(trace, 0) end
   return trace
 end
 

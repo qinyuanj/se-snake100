@@ -17,10 +17,36 @@ describe("DST 独立进程回放", function()
   before_each(function() fs.mkdirp(sandbox) end)
   after_each(function() fs.rmrf(sandbox) end)
 
+  it("有效断言返回成功；未知版本、坏选择和多余选择不得冒充成功", function()
+    local spec = {
+      seed = 0, initial = { account_id = "valid", revives = 0 },
+      events = { { op = "expect", id = "connected", field = "online", value = true, at_ms = 0 } },
+    }
+    fs.write_file(input, json.encode(spec))
+    local code, out = run("run", input, output)
+    assert.are.equal(0, code, out)
+    local status, result = run("replay", output)
+    assert.are.equal(0, status, result)
+    assert.is_false(json.decode(result).failure_id)
+    local trace = json.decode(out)
+    trace.version = 99
+    fs.write_file(input, json.encode(trace))
+    assert.are.equal(2, (run("replay", input)))
+    spec.choices = { 2 }
+    fs.write_file(input, json.encode(spec))
+    assert.are.equal(2, (run("run", input, output)))
+    spec.choices = { 1, 1 }
+    fs.write_file(input, json.encode(spec))
+    assert.are.equal(2, (run("run", input, output)))
+  end)
+
   it("只接收有限的 JSON 场景，源码、尾随代码、超限调度和空断言都不是通过", function()
     local marker = sandbox .. "/executed"
     local source = ("assert(io.open(%q, 'w')):close(); return {}"):format(marker)
     local base = '{"initial":{"account_id":"safe","revives":6},"seed":1,"events":[{"op":"observe","at_ms":0}]}'
+    fs.write_file(input, source)
+    assert.are.equal(2, (run("replay", input)))
+    assert.is_false(fs.exists(marker))
     for _, body in ipairs({
       source, base .. source, base, base:gsub('"at_ms":0', '"at_ms":999999999'),
       (base:gsub('"observe"', '"expect","id":"empty","field":"bogus"')),
