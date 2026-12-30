@@ -164,7 +164,7 @@ local function make_harness(opts)
   }
 end
 
-describe("server.gate Purchase 纯用例状态机 L3 单测", function()
+describe("server.gate Purchase Clean Architecture Level 3 纯用例状态机单测", function()
   it("同拍超时和下一拍到期的重试均按账号内请求标识排序，不依赖商品哈希顺序", function()
     for _, ids in ipairs({ { "b", "a" }, { "a", "b" } }) do
       local sent = {}

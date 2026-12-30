@@ -8,16 +8,11 @@ import time
 
 from .verification_gate import LANES, PYTHON_SUITES, RACE, check_results, render_summary, require, targets
 from .verification_runner import Check, digest, evidence, inventory, invoke, snapshot_inputs
-from .verify import executable, names, validate
+from .verify import executable, names, parse_plan
 
 
 def resolve(event, paths, root=Path(".")):
-    paths = sorted(set(paths))
-    request = json.dumps({"event": event, "paths": paths, "root": root.as_posix()})
-    document = json.loads(invoke(["lua", "tools/verification.lua"], 60, request.encode()))
-    validate(document, paths, root)
-    require(document["plan"]["cold"] is (event != "pull_request"), "冷跑策略不一致")
-    return document
+    return parse_plan(event, paths, root=root, timeout=60)
 
 
 def fast(item, event, paths, source, output):
