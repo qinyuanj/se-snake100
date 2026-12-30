@@ -34,13 +34,18 @@ def negatives(evidence):
         ("Empty", "SPEC_EMPTY_ASSERTIONS", None),
         ("Exception", "SPEC_ASSERTION", "PROBE_INTENTIONAL_ERROR"),
         ("WorkerExit", "SPEC_TRANSPORT", "LUA_BRIDGE_EOF"),
-        ("BrokenSlim", "SPEC_TRANSPORT", "died before Header"),
+        ("BrokenSlim", "SPEC_TRANSPORT", None),
     ):
         path = f"Bridge.Failures.{name}"
         execution = execute(REPO, PROBES, f"{path}?test", evidence)
         expect_rejection(lambda: execution.verify({path: 1}), diagnostic)
         if evidence_text:
             require(evidence_text in json.dumps(execution.run), f"CAPABILITY_FAILURE: 缺少 {evidence_text}")
+        if name == "BrokenSlim":
+            servers = execution.run["servers"]
+            require(any(server["exitCode"] == 23 for server in servers)
+                    and any((server["launchFailure"] or {}).get("kind") == "LAUNCH_FAILURE" for server in servers),
+                    "CAPABILITY_FAILURE: 缺少 Slim 启动失败及进程退出码")
         require(execution.code != 0, f"CAPABILITY_FAILURE: {path} 意外以 0 退出")
     empty = execute(REPO, PROBES, "Zero?suite", evidence)
     expect_rejection(lambda: empty.verify(POSITIVE), "SPEC_ZERO_CASES")
