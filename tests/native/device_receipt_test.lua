@@ -18,12 +18,15 @@ describe("实机内容与回执", function()
       tier = content.tier, mode = { server_gm_enabled = true, client_gm_enabled = true },
       summary = { errorCount = 0, warningCount = 0 }, editor_verified = true, purpose = "acceptance",
       previous_session = "old", play_session = session, final_session = session, content_digest = content.digest,
+      probe = content.probe, map_id = content.map_id, editor_cli = content.editor_cli, sdk_version = content.sdk_version,
+      viewport = content.viewport, trace = { playSession = session, windowComplete = true,
+        freshness = { hasRunBegin = true }, summary = { errorCount = 0, warningCount = 0 } },
     }
   end
 
   before_each(function()
     root = "tmp/device-" .. tostring({}):match("%x+$")
-    environment = { map_id = "arena", editor_cli = "0.24.1" }
+    environment = { map_id = "arena", editor_cli = "0.24.1", sdk_version = "10.0.404", viewport = "4:3/1185x889" }
     opts = assert(smoke.parse_args({ "--expect-mode", "dev" }))
     write("client/main.lua", 'require("client.gate.api")')
     write("client/gate/api.lua", 'require("client.view.visual_config")')
@@ -35,6 +38,10 @@ describe("实机内容与回执", function()
     write("common/protocol.lua", "return 1")
     write("common/arena_rules/formulas.lua", "return 2")
     write("tools/smoke.lua", "return {}")
+    write("tools/device_lane.lua", "return {}")
+    write("tools/deploy.lua", "return {}")
+    write("tools/editor.lua", "return {}")
+    write("data/CustomAsset.lua", "return { model = 5 }")
   end)
 
   after_each(function() assert(seam.remove(root)) end)
@@ -48,12 +55,15 @@ describe("实机内容与回执", function()
     write("client/test/ui/core_live_playtest.lua", "return 5")
     assert.are.equal(baseline, digest())
     for _, path in ipairs({ "client/assets.lua", "common/protocol.lua", "tools/smoke.lua",
-      "client/view/visual_config.lua", "client/gate/api.lua", "common/rules.lua" }) do
+      "client/view/visual_config.lua", "client/gate/api.lua", "common/rules.lua", "data/CustomAsset.lua",
+      "tools/device_lane.lua", "tools/deploy.lua", "tools/editor.lua" }) do
       local original = assert(seam.read_file(root .. "/" .. path))
       write(path, original .. "\n")
       assert.are_not.equal(baseline, digest(), path)
       write(path, original)
     end
+    write("server/_trigger/function_new.lua", "return {}")
+    assert.are_not.equal(baseline, digest())
     write("common/rules.lua", "return require(path)")
     assert.has_error(digest)
   end)
@@ -67,6 +77,11 @@ describe("实机内容与回执", function()
     assert.are_not.equal(baseline, digest())
     opts.expect_mode, environment.map_id = "dev", "other"
     assert.are_not.equal(baseline, digest())
+    environment.map_id, environment.viewport = "arena", "4:3/1024x768"
+    assert.are_not.equal(baseline, digest())
+    local with_viewport = digest()
+    environment.viewport = "Free/1280x720"
+    assert.are_not.equal(with_viewport, digest())
     opts = assert(smoke.parse_args({ "--tier", "matrix", "--expect-mode", "dev", "--scenes", "hud" }))
     write("client/test/ui/hud_playtest.lua", "return require('client.test.ui.helpers')")
     write("client/test/ui/helpers.lua", "return 1")
@@ -143,12 +158,15 @@ describe("实机内容与回执", function()
     end
     for field, invalid in pairs({ previous_session = "new", final_session = "other", play_session = "",
       tier = "core", editor_verified = false, purpose = "tuning", status = "skipped", passed = 0,
-      failed = 1, mode = { server_gm_enabled = false, client_gm_enabled = true } }) do
+      failed = 1, viewport = "Free/640x480", probe = "other", mode = { server_gm_enabled = false,
+        client_gm_enabled = true } }) do
       local value = report[field]
       report[field] = invalid
       assert.has_error(function() device.issue(content, json.encode(report)) end, nil, field)
       report[field] = value
     end
+    report.trace.playSession = "old"
+    assert.has_error(function() device.issue(content, json.encode(report)) end)
   end)
 
   it("逐轮验收画幅与场景，缺轮或复用会话不可签收", function()
@@ -171,5 +189,24 @@ describe("实机内容与回执", function()
     assert.has_error(issue)
     report.rounds[2] = nil
     assert.has_error(issue)
+  end)
+
+  it("仅独立人工复核可签收已通过的指针档", function()
+    opts = assert(smoke.parse_args({ "--tier", "pointer", "--expect-mode", "dev" }))
+    write("tools/playtest_pointer.lua", "return 1")
+    write("tools/pointer_input.ps1", "echo 1")
+    local content = device.content(root, opts, environment)
+    local report = passing(content, "new")
+    report.pointer = { status = "passed", final_logs_ok = true, mode = report.mode }
+    local raw = json.encode(report)
+    local receipt = device.issue(content, raw)
+    local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
+      receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
+    local function verify()
+      return device.verify(root, { "--tier", "pointer", "--expect-mode", "dev" }, environment, receipt, raw, authority)
+    end
+    assert.is_nil(verify())
+    authority.kind = "review"
+    assert.is_true(verify())
   end)
 end)

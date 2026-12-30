@@ -11,6 +11,15 @@ local function matched(plan)
   return #changes.add + #changes.change + #changes.delete == 0
 end
 
+local function assets_match(ctx)
+  local expected, observed = receipt.asset_exports(ctx.root), receipt.asset_exports(ctx.ws)
+  assert(table.concat(expected, "\n") == table.concat(observed, "\n"), "地图导出清单不一致")
+  for _, path in ipairs(expected) do
+    assert(assert(ctx.fs.read_file(ctx.root .. "/" .. path)) == assert(ctx.fs.read_file(ctx.ws .. "/" .. path)),
+      "地图导出字节不一致：" .. path)
+  end
+end
+
 local function plan_for(ctx, opts)
   local plan = assert(deploy.plan(ctx, { dev = opts.expect_mode == "dev" }))
   if not opts.expect_mode then
@@ -29,6 +38,39 @@ local function changed_files(root)
     for path in text:gmatch("[^%z]+") do files[#files + 1] = path end
   end
   return files
+end
+
+local function editor_call(exe, instance, ...)
+  local argv = { exe }
+  if instance then argv[#argv + 1], argv[#argv + 2] = "--editor-instance", instance end
+  for _, value in ipairs({ ... }) do argv[#argv + 1] = value end
+  return seam.capture_split({ argv = argv })
+end
+
+local function cli_for(instance)
+  local cli = { locate = editor.locate, has_project = editor.has_project }
+  for _, command in ipairs({ "diff", "push", "validate" }) do
+    cli[command] = function(exe, ws)
+      local args = editor.build_argv(command, exe, ws)
+      return editor.parse_json_response(editor_call(exe, instance, table.unpack(args, 2)))
+    end
+  end
+  return cli
+end
+
+local function observe_viewport(exe, instance)
+  local code, bytes = editor_call(exe, instance, "exec", "--json", "--platform", "editor",
+    "local s = editor:GetService('GameViewService'); local z = s:GetViewSize();"
+    .. " return tostring(s:GetViewRatio()) .. '/' .. (z.Width or z.width or z.x)"
+    .. " .. 'x' .. (z.Height or z.height or z.y)")
+  local result = assert(editor.parse_json(bytes))
+  local value = result.result
+  if type(value) == "table" and value.type == "unserializable" and type(value.representation) == "string" then
+    value = value.representation:match("^\"(.*)\"$") or value.representation
+  end
+  assert(code == 0 and result.success == true and result.execution_mode == "sync_eval"
+    and type(value) == "string" and value:match("^[^/]+/%d+x%d+$"), "无法核对当前画幅")
+  return value
 end
 
 local function lint(ctx, plan)
@@ -67,20 +109,29 @@ local function check_diff(result, map_id, count, writes)
   return result
 end
 
-local function review(exe, ws)
+local function preview(exe, ws, instance)
   local argv = editor.build_argv("push", exe, ws)
   argv[#argv + 1], argv[#argv + 2] = "--dry-run", "--show-diff"
-  local result = editor.parse_json_response(seam.capture_split({ argv = argv }))
-  assert(result.exit == 0 and result.ok, "推送预演失败")
-  print(result.stdout)
+  local result = editor.parse_json_response(editor_call(exe, instance, table.unpack(argv, 2)))
+  assert(result.exit == 0 and result.ok and result.data.dry_run == true, "推送预演失败")
+  return result
+end
+
+local function review(exe, ws, initial, instance)
+  local planned = preview(exe, ws, instance)
+  assert(planned.data.map_id == initial.map_id and type(planned.data.diff_content) == "string", "推送预演错图")
+  print(planned.data.diff_content)
   print("请审阅预演。输入 push 确认持久写入地图，其他输入终止：")
-  return io.read() == "push"
+  if io.read() ~= "push" then return false end
+  local current = preview(exe, ws, instance)
+  return current.data.map_id == initial.map_id and current.data.diff_content == planned.data.diff_content
 end
 
 local function apply(ctx, plan, initial)
   assert(initial.in_game_runtime == false and initial.editor_state == "idle", "部署前请先停止试玩")
   local cli, map_id, count = ctx.cli, initial.map_id, plan.changes.unchanged
   local function preflight()
+    if ctx.still_idle then ctx.still_idle(initial) end
     check_diff(cli.diff(assert(cli.locate()), ctx.ws), map_id, count)
     return { status = "ok" }
   end
@@ -90,7 +141,8 @@ local function apply(ctx, plan, initial)
       return check_diff(cli.diff(exe, ws), map_id, count, pending)
     end
     local function push(exe)
-      assert(ctx.review(exe, ws), "未批准推送，宿主已写入，请手动复核")
+      assert(ctx.review(exe, ws, initial), "未批准推送或预演已变化，宿主已写入，请手动复核")
+      if ctx.still_idle then ctx.still_idle(initial) end
       assert(matched(plan_for(ctx, { expect_mode = plan.dev and "dev" or "prod" })), "预演期间宿主变化")
       diff(exe)
       pending = nil
@@ -108,6 +160,7 @@ function M.verify(ctx, opts, initial)
   assert(initial.is_se_mode == true and initial.map_id and initial.cli_build, "无法确认 SE 地图及工具版本")
   local plan = plan_for(ctx, opts)
   if opts.no_restart then lint(ctx, plan) end
+  assets_match(ctx)
   if opts.apply and not matched(plan) then
     apply(ctx, plan, initial)
     plan = plan_for(ctx, opts)
@@ -121,7 +174,8 @@ function M.verify(ctx, opts, initial)
     locate = cli.locate, has_project = cli.has_project, validate = cli.validate, diff = diff,
   })
   assert(verified.status == "verified", verified.message or verified.reason)
-  local environment = { map_id = initial.map_id, editor_cli = initial.cli_build.version }
+  local environment = { map_id = initial.map_id, editor_cli = initial.cli_build.version,
+    sdk_version = initial.cli_build.sdk_version, viewport = ctx.viewport and ctx.viewport() }
   local content, runtime = receipt.content(ctx.root, opts, environment)
   local binding = ctx.root .. "/.toolcache/smoke-session.json"
   if opts.no_restart and initial.in_game_runtime then
@@ -133,7 +187,9 @@ function M.verify(ctx, opts, initial)
   local function complete(directory, report, raw)
     local _, current = receipt.content(ctx.root, opts, environment)
     assert(current == runtime and matched(plan_for(ctx, opts)), "试玩期间输入或部署已变化")
+    assets_match(ctx)
     diff(assert(cli.locate()), ctx.ws)
+    assert(not ctx.viewport or ctx.viewport() == environment.viewport, "试玩期间画幅已变化")
     if report.purpose == "acceptance" then
       local bytes = receipt.issue(content, raw)
       assert(seam.write_file(directory .. "/receipt.json", bytes))
@@ -146,9 +202,25 @@ function M.verify(ctx, opts, initial)
 end
 
 function M.prepare(root, opts, initial)
-  local ctx = { root = root, ws = assert(seam.resolve_workspace()), fs = deploy.default_fs(), cli = editor,
-    changed = changed_files, review = review }
-  return M.verify(ctx, opts, initial)
+  local instance = opts.editor_instance
+  local cli = cli_for(instance)
+  local function check_session(session, playing)
+    local state = editor.status(instance)
+    return state and state.map_id == initial.map_id and state.in_game_runtime == playing
+      and state.editor_state == (playing and "playing" or "idle") and state.play_session == session
+  end
+  assert(initial.in_game_runtime == false or opts.no_restart, "已有共享试玩，请确认归属并手动停止后再验收")
+  local ctx = { root = root, ws = assert(seam.resolve_workspace()), fs = deploy.default_fs(), cli = cli,
+    changed = changed_files, still_idle = function(before)
+      assert(check_session(before.play_session, false), "共享编辑器已切换地图或试玩")
+    end,
+    review = function(exe, ws, state) return review(exe, ws, state, instance) end }
+  if opts.tier ~= "matrix" then
+    ctx.viewport = function() return observe_viewport(assert(cli.locate()), instance) end
+  end
+  local version = M.verify(ctx, opts, initial)
+  version.check_session = check_session
+  return version
 end
 
 return M

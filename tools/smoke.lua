@@ -534,6 +534,9 @@ end
 
 local function start_session(d, exe, opts, init, ts)
   local in_rt, started, prev = init and init.in_game_runtime == true, false, nil
+  if d.check_session and not d.check_session(init.play_session, in_rt) then
+    return nil, false, "共享编辑器状态变化，未启动试玩"
+  end
   if not (opts.no_restart and in_rt) then
     local ok, err = play_cmd(d, exe, in_rt and "restart" or "start", ts)
     if not ok then return nil, false, err end
@@ -549,7 +552,10 @@ local function start_session(d, exe, opts, init, ts)
   return sid, started
 end
 
-local function stop_play(d, exe, ts)
+local function stop_play(d, exe, ts, session)
+  if d.check_session then
+    if not d.check_session(session, true) then return d.check_session(session, false) end
+  end
   if not play_cmd(d, exe, "stop", ts) then return false end
   local ok, st = poll_until(ton(ts) or 120, M.MOUNT_POLL_INTERVAL_MS, d, function()
     local s = cli_status(d, exe)
@@ -563,6 +569,7 @@ local function sync_trace(rep, info)
   if not rep then return end
   rep.summary.errorCount, rep.summary.warningCount = info.errorCount, info.warningCount
   rep.errors, rep.warnings = info.errors, info.warnings
+  rep.trace = info.trace
 end
 
 local function read_trace(d, exe, sid)
@@ -584,7 +591,7 @@ local function read_trace(d, exe, sid)
   local wc = is_n(sum.warningCount) and sum.warningCount or (warns and #warns or nil)
   if wc == nil then return nil, "log trace 缺少 summary.warningCount" end
   return { errorCount = max(ec or 0, errs and #errs or 0), warningCount = max(wc, warns and #warns or 0),
-    errors = errs or {}, warnings = warns or {}, error_unknown = ec == nil }
+    errors = errs or {}, warnings = warns or {}, error_unknown = ec == nil, trace = tr }
 end
 
 local function check_logs(d, exe, sid, aw, rep)
@@ -823,7 +830,13 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
   rep.rounds, rep.scenes, rep.viewports = rounds, scenes, viewports
 
   local function run_round(vp, sc, r)
-    local stopped, idle = stop_play(d, exe, ts)
+    local stopped, idle
+    if d.check_session then
+      idle = cli_status(d, exe)
+      stopped = idle and idle.in_game_runtime == false and idle.editor_state == "idle" and idle.map_id == d.map_id
+    else
+      stopped, idle = stop_play(d, exe, ts)
+    end
     if not stopped or not idle then return "stop/空闲失败" end
     local sr, set_err = exec_plat(d, exe, "editor", build_viewport_code(vp))
     local vwh, rt = tbl(sr) and wh(sr.width, sr.height), tbl(sr) and str(sr.ratio or "") or ""
@@ -860,7 +873,7 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
       r.final_logs_ok = false
       if r.play_session then r.final_logs_ok = check_logs(d, exe, r.play_session, aw, r) end
       if r.play_session and not r.final_logs_ok and not r.error then r.error = "终态日志超标" end
-      r.stop_ok = stop_play(d, exe, ts)
+      r.stop_ok = stop_play(d, exe, ts, r.play_session)
       local ok = r.error == nil and r.stop_ok and r.final_logs_ok and r.failed == 0
       r.failed, r.ok, r.status = ok and 0 or max(r.failed, 1), ok, ok and "passed" or "failed"
       if ok then passed_r = passed_r + 1 end
@@ -972,8 +985,10 @@ function M.run(d, opts, env)
     return log_fail(d, rep.error, finish(1))
   end
   version, d.map_id = result, initial.map_id
+  d.check_session = version.check_session
   rep.editor_verified, rep.content_digest = true, version.content.digest
   rep.probe, rep.map_id, rep.editor_cli = version.content.probe, initial.map_id, version.content.editor_cli
+  rep.viewport, rep.sdk_version = version.content.viewport, version.content.sdk_version
   rep.prepare_seconds = seam.wall_time() - began
   rep.startup = opts.no_restart and initial.in_game_runtime and "hot" or "cold"
   rep.previous_session = initial.play_session or ""
@@ -1021,7 +1036,7 @@ function M.run(d, opts, env)
   end
 
   if opts.tier == "core" and started_by_run then
-    rep.stop_ok = stop_play(d, exe, ts)
+    rep.stop_ok = stop_play(d, exe, ts, rep.play_session)
     if not rep.stop_ok and code == 0 then code = 1 end
   end
   return finish(code)

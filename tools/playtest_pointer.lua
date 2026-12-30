@@ -502,7 +502,7 @@ function M.run(d, opts, host, ctx)
   if not rok then pr.release_ok = false end
   if reason then pr.reason = reason end
   if sid then pr.final_logs_ok = logs(d, exe, sid, aw, rep) end
-  if started then pr.stop_ok = host.stop_play(d, exe, ts) end
+  if started then pr.stop_ok = host.stop_play(d, exe, ts, sid) end
   if (sid and not pr.final_logs_ok) or not rok or (started and not pr.stop_ok) then code = 1 end
   if code ~= 0 then rep.failed = max(rep.failed, 1) end
   pr.status = code == 0 and "passed" or "failed"

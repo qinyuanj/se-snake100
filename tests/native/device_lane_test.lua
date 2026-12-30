@@ -20,7 +20,11 @@ describe("实机版本闸门", function()
       assert(seam.write_file(root .. "/" .. path, "return 1"))
       assert(seam.write_file(ctx.ws .. "/" .. path, "return 1"))
     end
-    assert(seam.write_file(root .. "/tools/smoke.lua", "return 1"))
+    for _, tool in ipairs({ "smoke", "device_lane", "deploy", "editor" }) do
+      assert(seam.write_file(root .. "/tools/" .. tool .. ".lua", "return 1"))
+    end
+    assert(seam.write_file(root .. "/data/CustomAsset.lua", "return {}"))
+    assert(seam.write_file(ctx.ws .. "/data/CustomAsset.lua", "return {}"))
     initial = { map_id = "arena", is_se_mode = true, cli_build = { version = "0.24.1" },
       in_game_runtime = false, editor_state = "idle", play_session = "last" }
     opts = { expect_mode = "prod", tier = "quick" }
@@ -44,6 +48,9 @@ describe("实机版本闸门", function()
     assert(seam.write_file(host, "return 2"))
     assert.has_error(prepare)
     assert.are.equal("return 2", seam.read_file(host))
+    assert(seam.write_file(host, "return 1"))
+    assert(seam.write_file(ctx.ws .. "/data/CustomAsset.lua", "return { other = 1 }"))
+    assert.has_error(prepare)
   end)
 
   it("热调仅复用本机已核验的同版会话；纯公式虽不冲掉回执也不能热用旧代码", function()
