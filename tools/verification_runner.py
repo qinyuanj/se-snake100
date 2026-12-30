@@ -1,0 +1,140 @@
+from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+import time
+
+
+@dataclass(frozen=True)
+class Check:
+    id: str
+    layer: str
+    command: tuple[str, ...]
+    inputs: tuple[Path, ...]
+    uncertain: bool = False
+
+    def owner(self):
+        if self.id in ("fixed", "agnesse"):
+            if self.layer == "L2":
+                return "receipt"
+        elif self.layer in ("L0", "L1"):
+            return "executor"
+        raise ValueError(f"检查与缓存职责不符：{self.layer}/{self.id}")
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def fingerprint(check, versions, hashes):
+    if not check.inputs:
+        raise ValueError("输入闭包为空")
+    for path in check.inputs:
+        if path not in hashes:
+            hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    inputs = [(str(path), hashes[path]) for path in sorted(check.inputs)]
+    return digest([1, check.id, check.layer, check.command, versions, inputs])
+
+
+def evidence(check, output):
+    if check.id == "fixed":
+        result = json.loads(output)
+        if result.get("executed", 0) > 0 and result.get("failure_id") is False:
+            return result.get("assertions", 0)
+    elif check.id == "agnesse":
+        match = re.search(r"[1-9]\d* 页通过，(\d+) 个断言", output)
+        if match:
+            return int(match[1])
+    elif check.id == "emmy":
+        return int("emmylua: 门禁通过" in output)
+    else:
+        match = re.search(r"(\d+) successes / 0 failures / 0 errors / 0 pending : [\d.]+ seconds\s*$", output)
+        if match:
+            return int(match[1])
+    return 0
+
+
+def invoke(command, timeout, data=None):
+    if timeout <= 0:
+        raise ValueError(f"验证超时：{command}")
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=os.name != "nt") as process:
+        try:
+            output, errors = process.communicate(data, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.kill()
+            raise ValueError(f"验证超时：{command}") from error
+    if process.returncode:
+        raise ValueError(f"{command} 退出码 {process.returncode}：" + (output + errors).decode("utf-8", "replace")[-4000:])
+    return output.decode("utf-8")
+
+
+def publish(store, key, count):
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=store.parent, delete=False) as temp:
+        temp.write(json.dumps({"key": key, "count": count}).encode())
+    os.replace(temp.name, store)
+
+
+def reuse(store, key):
+    try:
+        record = json.loads(store.read_bytes())
+    except (FileNotFoundError, ValueError):
+        return 0
+    if isinstance(record, dict) and record.get("key") == key:
+        count = record.get("count")
+        if type(count) is int and count > 0:
+            return count
+    return 0
+
+
+def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=None):
+    if not checks or len({check.id for check in checks}) != len(checks):
+        raise ValueError("检查为空或重复")
+    deadline = time.monotonic() + timeout
+    stores = {check.id: root / check.owner() / digest(check.id) for check in checks}
+    before = {} if snapshot is None else snapshot
+    keys = {}
+
+    def run(check):
+        start = time.monotonic()
+        count = 0 if no_cache or check.uncertain else reuse(stores[check.id], keys[check.id])
+        cached = count > 0
+        if not cached:
+            output = invoke(check.command, deadline - start)
+            count = evidence(check, output)
+            if type(count) is not int or count <= 0:
+                raise ValueError(f"{check.id} 证据缺失或空断言：{output[-500:]}")
+        return {"id": check.id, "cached": cached, "count": count, "seconds": round(time.monotonic() - start, 4)}
+
+    try:
+        for check in checks:
+            keys[check.id] = fingerprint(check, versions, before)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(run, checks))
+        after = {}
+        for check in checks:
+            if fingerprint(check, versions, after) != keys[check.id]:
+                raise ValueError(f"运行期间输入漂移：{check.id}")
+        if time.monotonic() > deadline:
+            raise ValueError("验证超时")
+        for check, result in zip(checks, results):
+            if check.uncertain:
+                stores[check.id].unlink(missing_ok=True)
+            elif not no_cache and not result["cached"]:
+                publish(stores[check.id], keys[check.id], result["count"])
+        return results
+    except BaseException:
+        for store in stores.values():
+            store.unlink(missing_ok=True)
+        raise
