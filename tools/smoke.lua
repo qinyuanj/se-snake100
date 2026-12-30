@@ -70,6 +70,15 @@ local TICK_CODE = B_HDR .. "local v = B.view()\nreturn v and v.latest_tick or ni
 local BUILD_MODE_CODE = K_HDR .. "return K.DevConfig.GM_ENABLED == true\n"
 local UI_ROOT_READY_CODE = ROOT_HDR
   .. "local d = rt and sf(function() return rt:GetDescendants() end)\nreturn rt ~= nil and type(d) == 'table' and #d > 0\n"
+local QUICK_UI_CODE = ROOT_HDR .. [[
+local found = {}
+for _, node in ipairs(rt:GetDescendants()) do found[node.Name] = true end
+for _, name in ipairs({ 'skill_cast_badge', 'skill_cast_button', 'leaderboard_self', 'color_open_shop_button',
+  'revive_shop_back_button', 'revive_summary_card', 'revive_open_shop_button', 'btn_settings' }) do
+  if not found[name] then return { missing = name } end
+end
+return { ready = true }
+]]
 local PROD_ENTER_CODE = B_HDR .. FIND_LOCAL .. "local inp = B.input()\n"
   .. "if not fl(B.view()) and inp then pcall(inp.select_color, inp, 3) end\nreturn fl(B.view()) ~= nil\n"
 
@@ -956,6 +965,11 @@ function M.run(d, opts, env)
     rep.geom[#rep.geom + 1] = "latest_tick " .. str(t1) .. " -> " .. str(t2)
     local mode_ok, s_gm = check_build_mode(d, exe, opts, rep)
     if not mark(mode_ok) then return 1 end
+    if opts.tier == "quick" then
+      local ui = tbl(exec_client(d, exe, QUICK_UI_CODE))
+      rep.missing_node = ui and ui.missing
+      if not mark(ui and ui.ready == true) then return 1 end
+    end
     if not step_if(s_gm == false, check_prod_boundary, d, exe, ts, rep) then return 1 end
     if not step_if(opts.release_check, check_goods, d, exe, rep) then return 1 end
     if opts.tier == "core" then

@@ -176,6 +176,10 @@ function M.make(state)
   local button = make_node("color_3_button", color.x or 420, color.y or 380, color.w or 140, color.h or 56)
   make_node("color_1_button", 560, 380, 140, 56)
   make_node("hud_card_bg", 24, 780, 240, 280)
+  for _, name in ipairs({ "skill_cast_badge", "skill_cast_button", "leaderboard_self", "color_open_shop_button",
+    "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_settings" }) do
+    if name ~= state.missing_node then make_node(name, 100, 100, 100, 40) end
+  end
   make_node("revive_root", 0, 0, root_w, root_h)
   make_node("revive_modal_bg", 0, 0, root_w, root_h)
 
