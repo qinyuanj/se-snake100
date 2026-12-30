@@ -584,9 +584,12 @@ local function sync_pickup_halo(self, desc, us, defer_show)
       fresh = true
     end
   end
-  if fresh or self._halo_r ~= color.r or self._halo_g ~= color.g or self._halo_b ~= color.b then
-    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(color.r, color.g, color.b))
-    self._halo_r, self._halo_g, self._halo_b = color.r, color.g, color.b
+  local skill = T.SKILLS[desc.pickup_kind]
+  local red, green, blue = color.r, color.g, color.b
+  if skill then red, green, blue = skill.color[1], skill.color[2], skill.color[3] end
+  if fresh or self._halo_r ~= red or self._halo_g ~= green or self._halo_b ~= blue then
+    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(red, green, blue))
+    self._halo_r, self._halo_g, self._halo_b = red, green, blue
   end
   if fresh or self._halo_alpha ~= alpha then
     pcall(write_raw, hu, "ModelAlpha", nil, alpha)
@@ -708,6 +711,97 @@ function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
   end
 end
 
+local SceneSkills = {}
+
+function SceneSkills.build(factory, manager, slot_id)
+  local name, size = "skill_scene_" .. slot_id, UiKit.Layout.SCENE_SKILL_SIZE
+  local pos = new_vec3(0, 0, 0)
+  local root = assert(manager:CreateSceneNodeAtPosition(pos, {
+    Name = name, Visible = false, TouchEnabled = false, SwallowTouchEnabled = false,
+    Anchor = Vector2.New(0.5, 0), Size = Vector2.New(size, size), AutoScaleEnabled = false,
+  }), name)
+  retain(factory._cleanups, safe_release, root)
+  local icon = assert(factory:create_image(name .. "_icon", {
+    parent = root, image = T.ASSET.CIRCLE, color = T.COLOR.TINT_WHITE, z_order = T.Z.HUD_ACCENT,
+  }), name .. "_icon")
+  assert(icon:set_size(size, size) and icon:set_visible(true), name .. "_icon")
+  local marks = {}
+  for index = 1, T.SKILL_MARK_COUNT do
+    local mark_name = name .. "_icon_mark_" .. index
+    marks[index] = assert(factory:create_image(mark_name, {
+      parent = icon, image = T.ASSET.BLOCK, z_order = T.Z.HUD_ACCENT + index,
+    }), mark_name)
+  end
+  return { root = root, pos = pos, icon = icon, marks = marks }
+end
+
+function SceneSkills.create(pool)
+  local factory = new_ui_factory(nil, pool.world, 0, 0)
+  local ok, slot = pcall(SceneSkills.build, factory, pool.manager, pool.count + 1)
+  if not ok then
+    factory:dispose()
+    print("场景技能图标创建失败，保留模型: " .. tostring(slot))
+    return nil
+  end
+  pool.count = pool.count + 1
+  retain(pool.cleanups, EuiUiFactory.dispose, factory)
+  return slot
+end
+
+function SceneSkills.release(handle)
+  local slot = handle._skill_scene
+  if not slot then return end
+  slot.root.Visible = false
+  local free = handle._factory._scene_skills.free
+  free[#free + 1], handle._skill_scene = slot, nil
+end
+
+function SceneSkills.paint(slot, spec)
+  if not slot.icon:set_image(spec.icon) then return false end
+  for index, node in ipairs(slot.marks) do
+    local layer = spec.marks[index]
+    if layer then
+      local left, top, width, height = UiKit.Layout.skill_mark_rect(layer, UiKit.Layout.SCENE_SKILL_SIZE)
+      if not (node:set_image(layer[1]) and node:set_rgba(layer[2])
+        and node:set_size(width, height) and node:set_position(left, top)) then return false end
+    end
+    if not node:set_visible(layer ~= nil) then return false end
+  end
+  return true
+end
+
+function SceneSkills.sync(handle, desc, units)
+  local pool = handle._factory._scene_skills
+  if not pool or handle._skill_scene_failed then return end
+  local skill = desc.pickup_kind or desc.skill
+  local spec = T.SKILLS[skill]
+  if not spec then return SceneSkills.release(handle) end
+  local slot = handle._skill_scene
+  local show = not slot
+  if not slot then
+    slot = table.remove(pool.free) or SceneSkills.create(pool)
+    if not slot then
+      handle._skill_scene_failed = true
+      return
+    end
+    handle._skill_scene = slot
+  end
+  if slot.skill ~= skill then
+    if not SceneSkills.paint(slot, spec) then
+      slot.skill, slot.root.Visible = nil, false
+      return
+    end
+    slot.skill, show = skill, true
+  end
+  local px, py, pz = desc.x_m * units, desc.height_m * units, desc.y_m * units
+  if slot.x ~= px or slot.y ~= py or slot.z ~= pz then
+    slot.pos = write_vec3(slot.pos, px, py, pz)
+    slot.root.Position = slot.pos
+    slot.x, slot.y, slot.z = px, py, pz
+  end
+  if show then slot.root.Visible = true end
+end
+
 function WorldRenderHandle:update(desc, defer_show)
   local mesh_ch, units, p, fb = false, self._units, desc.mesh_id, desc.fallback_mesh_id
   local unit_meshes = self._unit_meshes
@@ -746,6 +840,7 @@ function WorldRenderHandle:update(desc, defer_show)
     end
   end
   local us, count = self._factory._meters_to_units, #units
+  if desc.kind == "HeldSkill" or desc.kind == "Pickup" then SceneSkills.sync(self, desc, us) end
   local cal = PickupPose.resolve_calibration(desc.kind, desc.appearance_key)
   if cal ~= nil and count == 1 and (app == nil or app == cal.mesh_id) then
     local sc = cal.scale * us
@@ -897,6 +992,7 @@ end
 
 local function dispose_visual_pool(fac)
   fac._disposing = true
+  if fac._scene_skills then release_all(fac._scene_skills.cleanups) end
   local all_ok = true
   local buckets = fac._pool_buckets
   if buckets ~= nil then
@@ -929,6 +1025,7 @@ local function dispose_visual_pool(fac)
 end
 
 local function destroy_handle_raw(self)
+  SceneSkills.release(self)
   unregister_animated(self)
   local halo_ok = clear_pickup_halo(self, true)
   self._anim_cal, self._last_anim_time = nil, nil
@@ -945,6 +1042,7 @@ local function destroy_handle_raw(self)
 end
 
 function WorldRenderHandle:destroy()
+  SceneSkills.release(self)
   unregister_animated(self)
   local halo_ok = clear_pickup_halo(self, false)
   self._anim_cal, self._last_anim_time = nil, nil
@@ -2100,7 +2198,9 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     else
       aid = Kernel.AccountToken.encode(aid)
     end
-    local av = assert(ArenaView.new({ local_account_id = aid, config = root.options.visual_config }))
+    local av = assert(ArenaView.new({
+      local_account_id = aid, config = root.options.visual_config, skill_specs = T.SKILLS,
+    }))
     s.local_account_id, s.arena_view = aid, av
     s.input = Input.new({ send = function(msg)
       if active_session ~= s then return false, "not_initialized" end
@@ -2485,7 +2585,13 @@ function Bootstrap.create_visual_factory(options)
   local m2u = (type(o.meters_to_units) == "number" and o.meters_to_units > 0) and o.meters_to_units or M2U
   -- 启动一次性自验证：确认 12 参 CFrame.New 等价后启用零表分配快路径，否则平滑回退到 Position 写入。
   local cf12_new = PickupPose.verify_cframe12_fastpath(CFrame) and CFrame.New or nil
+  local scene = get_service("SceneGui")
+  local skills = scene and scene.EuiManager and {
+    manager = scene.EuiManager, world = world, cleanups = {}, free = {}, count = 0,
+  }
+  if skills then skills.free[1] = SceneSkills.create(skills) end
   return {
+    _scene_skills = skills,
     _parent = o.parent, _world = world, _meters_to_units = m2u,
     _anim_time_s = 0, _animated_handles = {}, _cframe12_new = cf12_new,
     _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0, _frame = 0,

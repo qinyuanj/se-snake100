@@ -334,6 +334,14 @@ function FakeWorld.install_engine(fake, opts)
   state.camera, state.render_units, fake.services.World = cam, {}, { CurrentCamera = cam }
   local ctors = make_math_ctors(state, fake, nil)
   ctors.Enums = default_ui_enums(fake)
+  fake.services.SceneGui = { EuiManager = {
+    CreateSceneNodeAtPosition = function(_, position, info)
+      assert(type(position.z) == "number")
+      local node = make_eui_node(state, "EUISceneNode", info or {}, false)
+      node.Position = position
+      return node
+    end,
+  } }
   local core_gui = {}
   for _, v in pairs(ctors.Enums.CoreGuiType) do core_gui[v] = true end
   local starter_gui = {
@@ -429,6 +437,7 @@ function FakeWorld.install_engine(fake, opts)
   }
   return state, install_globals(ctors, function()
     fake.services.World = nil
+    fake.services.SceneGui = nil
     fake.services.StarterGui = nil
     fake.services.UserInputService = nil
     if with_fb then fake.services.SoundService = nil end

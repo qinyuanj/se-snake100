@@ -109,6 +109,13 @@ end
 ---@return ClientUiRect
 function Layout.new_rect() return { x = 0, y = 0, w = 0, h = 0 } end
 
+Layout.SCENE_SKILL_SIZE = Tokens.GRID * 10
+
+function Layout.skill_mark_rect(layer, size)
+  local half, scale = size / 2, size / 32
+  return half + layer[3] * scale, half + layer[4] * scale, layer[5] * scale, layer[6] * scale
+end
+
 ---@param rect ClientUiRect
 ---@return number
 function Layout.rect_right(rect) return rect.x + rect.w end
