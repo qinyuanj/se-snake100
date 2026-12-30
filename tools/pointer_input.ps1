@@ -1,6 +1,6 @@
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('probe', 'click', 'drag', 'release')]
+  [ValidateSet('probe', 'click', 'drag', 'release', 'space')]
   [string]$Action = 'probe',
   [string]$PointsJson = '[]',
   [string]$NormPointsJson = '',
@@ -43,7 +43,30 @@ public static class SeSnakePointerNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct INPUT { public uint type; public MOUSEINPUT mi; }
+    public struct KEYBDINPUT
+    {
+        public ushort vk, scan; public uint flags, time; public IntPtr extra;
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    public struct Payload
+    {
+        [FieldOffset(0)] public MOUSEINPUT mouse;
+        [FieldOffset(0)] public KEYBDINPUT keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT { public uint type; public Payload data; }
+
+    public static bool Space()
+    {
+        INPUT[] keys = new INPUT[2];
+        keys[0].type = keys[1].type = 1;
+        keys[0].data.keyboard.vk = keys[1].data.keyboard.vk = 0x20;
+        keys[1].data.keyboard.flags = 2;
+        int size = Marshal.SizeOf(typeof(INPUT));
+        uint sent = SendInput(2, keys, size);
+        if (sent == 1) SendInput(1, new INPUT[] { keys[1] }, size);
+        return sent == 2;
+    }
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
@@ -98,15 +121,15 @@ public static class SeSnakePointerNative
     {
         INPUT[] arr = new INPUT[1];
         arr[0].type = INPUT_MOUSE;
-        arr[0].mi.dx = dx; arr[0].mi.dy = dy;
-        arr[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        arr[0].data.mouse.dx = dx; arr[0].data.mouse.dy = dy;
+        arr[0].data.mouse.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         return SendInput(1, arr, Marshal.SizeOf(typeof(INPUT))) == 1;
     }
 
     public static bool LeftButton(uint flag)
     {
         INPUT[] arr = new INPUT[1];
-        arr[0].type = INPUT_MOUSE; arr[0].mi.dwFlags = flag;
+        arr[0].type = INPUT_MOUSE; arr[0].data.mouse.dwFlags = flag;
         return SendInput(1, arr, Marshal.SizeOf(typeof(INPUT))) == 1;
     }
 }
@@ -282,6 +305,10 @@ try {
     }) 1
   }
 
+  if ($Action -eq 'space') {
+    $sent = [SeSnakePointerNative]::Space()
+    Finish-Json ([pscustomobject]@{ ok = $sent; action = $Action }) ([int](-not $sent))
+  }
   $norm = @(ConvertTo-NormPoints)
   if ($norm.Count -lt 1) {
     Finish-Json ([pscustomobject]@{ ok = $false; code = "INVALID_POINTS"; reason = "缺少有效屏幕坐标点" }) 1

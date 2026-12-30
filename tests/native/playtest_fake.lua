@@ -176,6 +176,8 @@ function M.make(state)
   local button = make_node("color_3_button", color.x or 420, color.y or 380, color.w or 140, color.h or 56)
   make_node("color_1_button", 560, 380, 140, 56)
   make_node("hud_card_bg", 24, 780, 240, 280)
+  make_node("btn_toggle_leaderboard", 1600, 820, 96, 56)
+  make_node("leaderboard_close", 1720, 820, 96, 56)
   for _, name in ipairs({ "skill_cast_badge", "skill_cast_button", "leaderboard_self", "color_open_shop_button",
     "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_settings" }) do
     if name ~= state.missing_node then make_node(name, 100, 100, 100, 40) end
@@ -208,6 +210,10 @@ function M.make(state)
       node_by_name[name].TouchEnabled = color_visible
     end
     node_by_name.hud_card_bg.Visible = hud_visible
+    node_by_name.btn_toggle_leaderboard.Visible = hud_visible and not prod_state.board
+    node_by_name.leaderboard_close.Visible = prod_state.board == true
+    node_by_name.leaderboard_self.Visible = prod_state.board == true
+    node_by_name.skill_cast_button.Visible = prod_state.held_skill ~= nil
     node_by_name.revive_root.Visible = revive_visible
     node_by_name.revive_modal_bg.Visible = revive_visible
   end
@@ -443,6 +449,8 @@ function M.make(state)
       if state.immortal_gm_fail then return false, "gm_immortal_failed" end
       if state.revive_immortal_gm_fail and prod_state.revived_once then return false, "revive_immortal_failed" end
       prod_state.golden_ticks = math.floor((fields.value or 120) * 30)
+    elseif type(fields) == "table" and fields.action == "skill.grant" then
+      prod_state.held_skill = fields.skill
     elseif type(fields) == "table" and fields.action == "quick.kill" and not state.pointer_kill_noop then
       prod_state.has_snake = false
       prod_state.mode = "ReviveWaiting"
@@ -584,6 +592,9 @@ function M.make(state)
       end
       if type(probe) == "string" then return state.pointer_probe_exit or 0, probe, state.pointer_probe_stderr or "" end
       return state.pointer_probe_exit or 0, dkjson.encode(probe), ""
+    elseif action == "space" then
+      if prod_state.board and not state.pointer_space_noop then prod_state.held_skill = nil end
+      return 0, dkjson.encode({ ok = true }), ""
     elseif action == "click" then
       calls.pointer_events[#calls.pointer_events + 1] = { action = action, points = points, argv = argv }
       if state.pointer_click_bad_json then return 0, "pointer click broken json", "" end
@@ -594,6 +605,8 @@ function M.make(state)
         prod_state.has_snake = true
         prod_state.mode = "HUD"
         prod_state.color_index = 3
+      elseif prod_state.mode == "HUD" then
+        if prod_state.held_skill then prod_state.held_skill = nil else prod_state.board = not prod_state.board end
       end
       return 0, dkjson.encode({ ok = true }), ""
     elseif action == "drag" then

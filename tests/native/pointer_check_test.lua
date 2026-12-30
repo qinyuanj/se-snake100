@@ -164,6 +164,15 @@ describe("真实桌面指针抽检参数与纯函数映射", function()
 end)
 
 describe("真实桌面指针抽检编排", function()
+  it("榜内空格送达但权威持有未清空时失败，不继续阵亡流程", function()
+    local deps, calls = make_pointer_fake({ pointer_space_noop = true })
+    assert.are.equal(1, smoke.run(deps, { tier = "pointer", timeout = 3 }))
+    local steps = report_of(calls).pointer.steps
+    assert.is_true(steps.cast_click.ok)
+    assert.is_false(steps.cast_space.ok)
+    assert.is_nil(steps.revive_hidden)
+  end)
+
   it("完整流程仅经外部 pwsh SendInput：选色点击、两正交拖拽与松手归零、阵亡隐藏自动复活后换点重拖，零信号直调", function()
     local deps, calls, prod = make_pointer_fake({})
     local opts = assert(smoke.parse_args({ "--tier", "pointer", "--timeout", "5" }))
@@ -174,7 +183,8 @@ describe("真实桌面指针抽检编排", function()
     assert.are.equal("passed", report.pointer.status)
     assert.is_string(report.play_session)
     for _, step in ipairs({
-      "color_click", "turn_right", "release_right", "turn_up", "release_up",
+      "color_click", "turn_right", "release_right", "open_board", "turn_up", "release_up",
+      "cast_click", "cast_space", "close_board",
       "revive_hidden", "revive_return", "alternate_drag", "revive_release",
     }) do
       assert.is_table(report.pointer.steps[step], "缺少步骤 " .. step)
@@ -189,7 +199,7 @@ describe("真实桌面指针抽检编排", function()
       elseif ev.action == "click" then clicks = clicks + 1
       elseif ev.action == "release" then releases = releases + 1 end
     end
-    assert.are.equal(1, clicks, "仅真实点击选色一次，免费复活由倒计时归零自动触发")
+    assert.are.equal(4, clicks, "只点选色、开榜、施放、关榜，禁止点击付费控件")
     assert.are.equal(3, #drags)
     assert.is_true(releases >= 3)
     assert.is_true(math.abs(drags[1].points[1].x - drags[3].points[1].x) > 3, "复活后换点拖拽起点应与初次拖拽不同")
@@ -318,7 +328,7 @@ describe("真实桌面指针抽检编排", function()
     end
     local actions = {}
     for _, command in ipairs(calls.gm_actions) do actions[#actions + 1] = command.action end
-    assert.are.same({ "immortal.on", "quick.kill", "immortal.on" }, actions)
+    assert.are.same({ "immortal.on", "skill.grant", "skill.grant", "quick.kill", "immortal.on" }, actions)
     assert.is_true(prod.golden_ticks > 0, "复活后应重新开启金钟罩保护")
   end)
 
