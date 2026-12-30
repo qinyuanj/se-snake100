@@ -1,6 +1,21 @@
 local verification = require("tools.verification")
 
 describe("改动集验证计划", function()
+  it("空改动取全量，非法路径、必跑缺项及擅改跳过理由不生成有效计划", function()
+    assert.are.equal("full", verification.plan({}).domain)
+    for _, path in ipairs({ "", "a//b", "./docs/a.md", "../outside", "D:/wrong", "a\nb", "/abs", "a/../b" }) do
+      assert.has_error(function() verification.plan({ path }) end)
+    end
+    local paths = { "server/gate/host.lua" }
+    local valid = verification.plan(paths)
+    assert.is_true(verification.validate(valid, paths))
+    valid.items[3].required = false
+    assert.is_false(verification.validate(valid, paths))
+    table.remove(valid.items, 1)
+    assert.is_false(verification.validate(valid, paths))
+    assert.is_false(verification.validate({}, paths))
+  end)
+
   it("按域给出完整必跑项，混合与未知扩大全量，实机按影响叠加", function()
     local cases = {
       { { "docs/design/gameplay-spec.md" }, "docs", "static" },

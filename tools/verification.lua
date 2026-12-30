@@ -27,6 +27,13 @@ local function impact(path, flags)
 end
 
 function M.plan(paths, event)
+  assert(type(paths) == "table", "缺少改动集")
+  for index, path in pairs(paths) do
+    assert(math.type(index) == "integer" and index >= 1 and index <= #paths, "改动集必须是数组")
+    local wrapped = "/" .. path .. "/"
+    assert(type(path) == "string" and path:match("%S") and not path:find("[%c:\\]")
+      and not wrapped:find("//", 1, true) and not wrapped:find("/%.%.?/"), "非法仓库路径：" .. path)
+  end
   local route = scope.classify(event or "pull_request", paths)
   local domain, flags, shared = route.scope, {}, #paths > 0
   for _, path in ipairs(paths) do
@@ -58,6 +65,22 @@ function M.plan(paths, event)
   add("matrix", "L4", flags.matrix, "布局、画幅或素材")
   add("pointer", "L4", flags.pointer, "输入或窗口交互，需人工签核")
   return { version = 1, domain = domain, route = route, items = items, paths = paths }
+end
+
+local function same(actual, expected)
+  if type(expected) ~= "table" then return actual == expected end
+  if type(actual) ~= "table" then return false end
+  for key, value in pairs(expected) do
+    if not same(actual[key], value) then return false end
+  end
+  for key in pairs(actual) do
+    if expected[key] == nil then return false end
+  end
+  return true
+end
+
+function M.validate(plan, paths, event)
+  return same(plan, M.plan(paths, event))
 end
 
 return M
