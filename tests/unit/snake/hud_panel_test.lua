@@ -14,8 +14,8 @@ for _, id in ipairs(STATUS_IDS) do
   for _, sfx in ipairs({ "_icon", "_name", "_time" }) do ALL_STATUS[#ALL_STATUS + 1] = "status_" .. id .. sfx end
 end
 local VP_SPECS = {
-  ["1920x1080"] = { 1, 24, 28 }, ["1920x886"] = { 886 / 1080, 20, 23 },
-  ["1280x720"] = { 2 / 3, 16, 19 }, ["720x1280"] = { 0.55, 16, 16 },
+  ["1920x1080"] = { 1, 24, 36 }, ["1920x886"] = { 886 / 1080, 20, 30 },
+  ["1280x720"] = { 2 / 3, 16, 24 }, ["720x1280"] = { 0.55, 16, 20 },
 }
 
 local function segs(cnt)
@@ -89,18 +89,20 @@ local function assert_layout(f, sw, sh, stacks)
       assert_in(r, vp, it.name)
       if it.parent ~= nil then assert_in(r, it.parent:world_rect(), it.name) end
       if it.kind == "EUITextLabel" then
-        local exp = it.name:match("_value$") and spec[3] or spec[2]
-        assert.is_true(it.FontSize == exp and it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.BODY, it.name)
+        local primary = it.name == "stat_score_value" or it.name == "stat_segments_value"
+        assert.are.equal(primary and spec[3] or spec[2], it.FontSize, it.name)
+        assert.is_true(it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.HEADING, it.name)
       end
     end
   end
   assert.is_true(vis > 0)
   local cr, sr = n.hud_card_bg:world_rect(), n.hud_status_bg:world_rect()
-  local pc, ps = cr.y, sr.y
-  for _, id in ipairs(STAT_IDS) do
+  local right, ps = cr.x, sr.y
+  for index, id in ipairs(STAT_IDS) do
     local c, v = n["stat_" .. id .. "_caption"]:world_rect(), n["stat_" .. id .. "_value"]:world_rect()
-    assert.is_true(c.y == v.y and c.x + c.w <= v.x and (not stacks or (c.y >= pc and c.y + c.h <= cr.y + cr.h)), id)
-    pc = c.y + c.h
+    if index == 3 then right = cr.x end
+    assert.is_true(c.y == v.y and c.x >= right and c.x + c.w <= v.x, id)
+    right = v.x + v.w
   end
   for _, id in ipairs(STATUS_IDS) do
     local ic = n["status_" .. id .. "_icon"]:world_rect()
@@ -146,6 +148,27 @@ local function hook(obj, key, wrap)
 end
 
 describe("client.arena_panels HUD 面板", function()
+  it("空效果只显示两行成长，积分和蛇身节大于同排的三项属性档位", function()
+    local factory, panel, nodes = boot_hud(false, 800, 480)
+    local snapshot = full_opts()
+    snapshot.held_skill, snapshot.buffs = nil, {}
+    panel:Update(vsnake(snapshot))
+    assert_vis(factory, { "hud_card_bg" }, ALL_STATUS)
+    assert_stats(nodes, "37", "3", "7", "12", "3")
+    local primary = nodes.stat_score_value:world_rect()
+    local secondary = nodes.stat_speed_value:world_rect()
+    assert.is_true(primary.y + primary.h <= secondary.y)
+    for index, id in ipairs(STAT_IDS) do
+      local caption, value = nodes["stat_" .. id .. "_caption"], nodes["stat_" .. id .. "_value"]
+      local line = index <= 2 and primary or secondary
+      assert.is_true(caption:is_effectively_visible() and value:is_effectively_visible(), id)
+      assert.are.equal(line.y, caption:world_rect().y, id)
+      assert.are.equal(line.y, value:world_rect().y, id)
+      assert.are.equal(index <= 2, value.FontSize > nodes.stat_speed_value.FontSize, id)
+    end
+    panel:dispose()
+  end)
+
   it("setter 重入与布局端口抛错恢复：ABA、旧值回写、底板重入与拒写补写均收敛", function()
     local _, p, n = boot_hud(false)
     local card, score, shown, hidden = n.hud_card_bg, n.stat_score_value, nil, nil
@@ -201,7 +224,7 @@ describe("client.arena_panels HUD 面板", function()
     t:dispose()
 
     for _, c in ipairs({
-      { UiKit.HudPanel, "hud_card_bg", 192, 132 },
+      { UiKit.HudPanel, "hud_card_bg", 200, 56 },
       { UiKit.ColorPanel, "color_modal_mask", 720, 1280, { palette = ArenaViewApi.Config.PALETTE } },
     }) do
       for _, throw_once in ipairs({ false, true }) do
@@ -259,7 +282,7 @@ describe("client.arena_panels HUD 面板", function()
     assert.is_true(card.set_size_calls == lw and score.set_text_calls == tw and card.set_visible_calls == vw)
   end)
 
-  it("Update 投影 5 行主卡、右下技能按钮、6 状态行与只读视图，按 local_player 选蛇且不本地递减", function()
+  it("Update 投影两行成长卡、右下技能按钮、六种效果与只读视图，按 local_player 选蛇且不本地递减", function()
     local f, p, n, tree = boot_hud(true)
     local init_cnt, score_val = f.create_count, n.stat_score_value
     local core = { "hud_card_bg", "skill_cast_button", "skill_cast_icon", "skill_cast_caption" }
@@ -371,26 +394,26 @@ describe("client.arena_panels HUD 面板", function()
     push_snake(p, tree, full_opts())
     for _, vc in ipairs({
       { 1920, 1080, true, {
-        { nil, nil, { { "hud_card_bg", 144, 204, 348, 244 }, { "hud_status_bg", 144, 460, 348, 268 },
+        { nil, nil, { { "hud_card_bg", 144, 204, 348, 100 }, { "hud_status_bg", 144, 316, 348, 268 },
           { "skill_cast_button", 1764, 948, 108, 108 } } },
         { 1764, 948, { { "skill_cast_icon", 22, 4, 64, 64 }, { "skill_cast_caption", 4, 72, 100, 32, 24 } } },
       }, true },
       { 1920, 886, true, {
-        { nil, nil, { { "hud_card_bg", 144, 168, 284, 196 }, { "hud_status_bg", 144, 372, 284, 212 },
+        { nil, nil, { { "hud_card_bg", 144, 168, 284, 88 }, { "hud_status_bg", 144, 264, 284, 212 },
           { "skill_cast_button", 1744, 770, 88, 88 } } },
-        { 144, 168, { { "stat_score_caption", 12, 12, 84, 28, 20 }, { "stat_score_value", 104, 12, 168, 28, 23 },
-          { "stat_magnet_caption", 12, 156, 84, 28 }, { "stat_magnet_value", 104, 156, 168, 28 } } },
+        { 144, 168, { { "stat_score_caption", 8, 8, 40, 36, 20 }, { "stat_score_value", 48, 8, 88, 36, 30 },
+          { "stat_magnet_caption", 192, 52, 40, 28 }, { "stat_magnet_value", 232, 52, 44, 28 } } },
         { 1744, 770, { { "skill_cast_icon", 20, 4, 48, 48 }, { "skill_cast_caption", 4, 56, 80, 28, 20 } } },
-        { 144, 372, { { "status_speed_boots_icon", 12, 12, 28, 28 }, { "status_speed_boots_name", 48, 12, 100, 28, 20 },
+        { 144, 264, { { "status_speed_boots_icon", 12, 12, 28, 28 }, { "status_speed_boots_name", 48, 12, 100, 28, 20 },
           { "status_speed_boots_time", 156, 12, 116, 28 }, { "status_protection_time", 156, 172, 116, 28 } } },
       } },
       { 1280, 720, false, {
-        { nil, nil, { { "hud_card_bg", 100, 136 }, { "stat_score_value", nil, nil, nil, nil, 19 } } },
-        { 100, 136, { { "stat_score_caption", 12, 12, 68, 24, 16 } } },
+        { nil, nil, { { "hud_card_bg", 100, 136 }, { "stat_score_value", nil, nil, nil, nil, 24 } } },
+        { 100, 136, { { "stat_score_caption", 4, 4, 32, 28, 16 } } },
       } },
       { 720, 1280, false, {
         { nil, nil, { { "hud_card_bg", 20, 236 }, { "stat_score_caption", nil, nil, nil, nil, 16 },
-          { "stat_score_value", nil, nil, nil, nil, 16 } } },
+          { "stat_score_value", nil, nil, nil, nil, 20 } } },
       } },
     }) do
       assert.is_true(p:Relayout(vc[1], vc[2]))
@@ -398,15 +421,16 @@ describe("client.arena_panels HUD 面板", function()
       for _, g in ipairs(vc[4]) do assert_geom(f, g[1], g[2], g[3]) end
 
       if vc[5] then
-        for i, id in ipairs(STAT_IDS) do
-          local y = 16 + (i - 1) * 44
-          assert_geom(f, 144, 204, {
-            { "stat_" .. id .. "_caption", 16, y, 104, 36, 24 }, { "stat_" .. id .. "_value", 128, y, 204, 36, 28 },
-          })
-        end
+        assert_geom(f, 144, 204, {
+          { "stat_score_caption", 8, 8, 48, 44, 24 }, { "stat_score_value", 56, 8, 112, 44, 36 },
+          { "stat_segments_caption", 176, 8, 72, 44, 24 }, { "stat_segments_value", 248, 8, 92, 44, 36 },
+          { "stat_speed_caption", 8, 60, 48, 32, 24 }, { "stat_speed_value", 56, 60, 56, 32, 24 },
+          { "stat_size_caption", 120, 60, 48, 32, 24 }, { "stat_size_value", 168, 60, 56, 32, 24 },
+          { "stat_magnet_caption", 232, 60, 48, 32, 24 }, { "stat_magnet_value", 280, 60, 60, 32, 24 },
+        })
         for i, id in ipairs(STATUS_IDS) do
           local y = 16 + (i - 1) * 40
-          assert_geom(f, 144, 460, {
+          assert_geom(f, 144, 316, {
             { "status_" .. id .. "_icon", 16, y + 2, 32, 32 },
             { "status_" .. id .. "_name", 56, y, 120, 36, 24 }, { "status_" .. id .. "_time", 184, y, 148, 36, 24 },
           })
@@ -419,7 +443,7 @@ describe("client.arena_panels HUD 面板", function()
     tree:flush()
     for _, bad in ipairs({ { 0, 0 }, { -100, 720 } }) do assert.is_false(p:Relayout(bad[1], bad[2])) end
     assert_geom(f, nil, nil, { { "hud_card_bg", 144, 168 } })
-    assert_geom(f, 144, 168, { { "stat_score_caption", 12, 12, 84, 28 } })
+    assert_geom(f, 144, 168, { { "stat_score_caption", 8, 8, 40, 36 } })
     assert.is_true(f.create_count == init_cnt and f.order[1] == first_nd)
     tree:dispose()
   end)

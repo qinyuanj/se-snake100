@@ -1,7 +1,4 @@
 -- EggyUI HUD 面板：Init 经注入工厂创建并缓存节点句柄，运行期只原地更新文本与布局字段。
---
--- 信息密度：左侧冷暗主卡展开 5 行（积分、蛇身节、速度、体型、吸收）+ 下方 6 行状态卡（无激活时整卡隐藏）；
--- 右下自绘圆形技能施放按钮仅在 HUD 且权威快照持有技能时显示，原地切换 10 技能图标与名称。
 local Kernel = require("common.arena_rules.api")
 local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
@@ -144,7 +141,8 @@ function HudPanel:Init()
     local p, vc = "stat_" .. key.id, key.accent and C.HUD_ACCENT or C.HUD_TEXT
     self._stat_rows[i] = {
       caption = cl(self, p .. "_caption", card_bg, C.HUD_LABEL, false, F.CAPTION, "left", ZC, key.label, "direct", sv),
-      value = cl(self, p .. "_value", card_bg, vc, true, F.BODY, "right", ZC, EMPTY_TEXT, "direct_text", sv),
+      value = cl(self, p .. "_value", card_bg, vc, true, key.accent and F.CAPTION or F.HEADING,
+        "right", ZC, EMPTY_TEXT, "direct_text", sv),
     }
   end
   local sk_btn = PanelBase.create_image(self, "skill_cast_button", {
@@ -209,12 +207,11 @@ local function layout_nodes(self, _, sh)
   local f, sl = self._frame, self._sl
   Layout.hud_grid(f, sl)
   local cap_f = scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
-  local val_f = scaled_font(Tokens.FONT_SIZE.BODY, f.scale, Layout.MIN_FONT_SIZE)
   PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
-  for i = 1, #self._stat_rows do
-    local row, ry = self._stat_rows[i], Layout.row_top(f.hud_pad, sl.stat_step, i)
-    place(self, row.caption, f.hud_pad, ry, sl.caption_w, f.hud_row_height, cap_f)
-    place(self, row.value, sl.value_x, ry, sl.value_w, f.hud_row_height, val_f)
+  for index, row in ipairs(self._stat_rows) do
+    local left, top, label_w, value_x, value_w, height, caption, value = Layout.hud_stat(f, index)
+    place(self, row.caption, left, top, label_w, height, caption)
+    place(self, row.value, value_x, top, value_w, height, value)
   end
   for i = 1, #self._status_rows do
     local row = self._status_rows[i]

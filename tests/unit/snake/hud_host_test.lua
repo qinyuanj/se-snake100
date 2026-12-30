@@ -22,16 +22,16 @@ local ATT2 = { stat_score_caption = 2, color_title = 2 }
 
 -- 双分辨率 HUD 节点矩阵：{ name, pos_720, size_720, props_720, pos_1080, size_1080, props_1080 }
 local HUD_SPECS = {
-  { CARD, { 100, 424 }, { 232, 160 },
-    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 632 }, { 348, 244 } },
-  { "hud_status_bg", { 100, 228 }, { 232, 188 }, { Color = C.surf }, { 144, 352 }, { 348, 268 } },
-  { "stat_score_caption", { 12, 124 }, { 68, 24 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
-    { 16, 192 }, { 104, 36 }, { FontSize = 24 } },
-  { SCORE, { 84, 124 }, { 136, 24 }, { FontSize = 19, TextColor = C.norm },
-    { 128, 192 }, { 204, 36 }, { FontSize = 28 } },
+  { CARD, { 100, 524 }, { 232, 60 },
+    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 776 }, { 348, 100 } },
+  { "hud_status_bg", { 100, 328 }, { 232, 188 }, { Color = C.surf }, { 144, 496 }, { 348, 268 } },
+  { "stat_score_caption", { 4, 28 }, { 32, 28 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
+    { 8, 48 }, { 48, 44 }, { FontSize = 24 } },
+  { SCORE, { 36, 28 }, { 76, 28 }, { FontSize = 24, TextColor = C.norm },
+    { 56, 48 }, { 112, 44 }, { FontSize = 36 } },
   { "stat_segments_value", nil, nil, { TextColor = C.norm } }, { "stat_speed_value", nil, nil, { TextColor = C.acc } },
   { "stat_size_value", nil, nil, { TextColor = C.acc } },
-  { "stat_magnet_value", { 84, 12 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 12, 12 } },
+  { "stat_magnet_value", { 188, 4 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 156, 4 } },
   { "skill_cast_button", { 1168, 16 }, { 80, 80 },
     { unit_type = "EUIImage", Image = T.ASSET.CIRCLE, Color = C.ring, TouchEnabled = false },
     { 1764, 24 }, { 108, 108 }, { TouchEnabled = false } },
@@ -187,7 +187,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     assert.is_true(f_nil == nil and f_no_eui == nil and e1 == "ui_unavailable" and e2 ~= nil)
   end)
 
-  it("create_hud 组装 5 行 HUD 并按引擎左下原点换算双分辨率坐标", function()
+  it("create_hud 组装两行成长卡并按引擎左下原点换算双分辨率坐标", function()
     local panel = mount_hud()
     assert.is_true(BS.view() == nil and #ui.created == HUD_NODE_COUNT and ui.created[1].Name == CARD)
     for _, n in ipairs(ui.created) do assert.are.same(Z0, n.Anchor, n.Name) end
@@ -259,8 +259,8 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     end
 
     for _, case in ipairs({
-      { BS.create_hud, CARD, { x = 144, y = 632 }, { hud_card_bg = { { x = 144, y = 633 } },
-        hud_status_bg = { { x = 144, y = 353 } } } },
+      { BS.create_hud, CARD, { x = 144, y = 776 }, { hud_card_bg = { { x = 144, y = 777 } },
+        hud_status_bg = { { x = 144, y = 497 } } } },
       { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 213 } } } },
     }) do
       local prev, writes = {}, {}
@@ -340,9 +340,9 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       if val.x == 348 then sobs = { shud:Relayout(720, 1280), N(CARD).Size.x } end
     end)
     local ok1 = shud:Relayout(1920, 1080)
-    assert.is_true(ok1 and sobs[1] and sobs[2] == 192 and N(CARD).Size.x == 192)
+    assert.is_true(ok1 and sobs[1] and sobs[2] == 200 and N(CARD).Size.x == 200)
     local ok2 = shud:Relayout(720, 1280)
-    assert.is_true(ok2 and N(CARD).Size.x == 192)
+    assert.is_true(ok2 and N(CARD).Size.x == 200)
 
     local xhud = mount_hud()
     local xcol, calls = own(assert(BS.create_color_panel())), 0

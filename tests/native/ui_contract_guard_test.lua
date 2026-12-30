@@ -396,7 +396,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.are.equal("伪装地雷", caption.Text, tag)
       if width == 1920 and height >= 1080 then
         assert.are.equal(24, caption.FontSize, tag)
-        assert.are.equal(28, nodes.stat_score_value.FontSize, tag)
+        assert.are.equal(36, nodes.stat_score_value.FontSize, tag)
       end
       if width == 1920 and height >= 1440 then assert.is_true(button.w >= 144, tag) end
       assert.is_true(button.w >= 80 and caption:world_rect().w >= 4 * caption.FontSize, tag)
@@ -816,13 +816,13 @@ describe("全态 UI 几何与 Token 守卫", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
-        1, 204, { x = 144, y = 204, w = 348, h = 244 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
+        1, 204, { x = 144, y = 204, w = 348, h = 100 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
       },
       ["2402x1080"] = {
-        1, 204, { x = 180, y = 204, w = 348, h = 244 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
+        1, 204, { x = 180, y = 204, w = 348, h = 100 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
       },
       ["720x1280"] = {
-        0.55, 236, { x = 20, y = 236, w = 192, h = 132 }, { x = 20, y = 1148, w = 120, h = 120 }, 220,
+        0.55, 236, { x = 20, y = 236, w = 200, h = 56 }, { x = 20, y = 1148, w = 120, h = 120 }, 228,
       },
     }
     local zones = {
