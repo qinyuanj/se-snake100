@@ -1,4 +1,4 @@
-# 交易确定性模拟、调度轨迹与固定回归（#197、#199）
+# 交易确定性模拟、调度轨迹与固定回归（#197、#199、#201）
 
 在仓库根用 Lua 5.4 和仓库已有的 `dkjson` 运行；写新反例或种子还需 `lfs`。不需要编辑器、JVM 或 `tools/cli.lua`。
 这是 [ADR-0007](adr/0007-multi-dimensional-verification-and-device-fast-loop.md) 的交易切片；不替换现行门禁。
@@ -27,14 +27,18 @@ lua tools/dst.lua replay dst-trace.json
 以此为虚拟时钟零点。重连只重新入场选色，不偷偷推进时钟或再次击杀玩家。
 
 `events` 为 1–1024 个事件，每个有绝对整数毫秒 `at_ms` 和 `op`。时间（含恢复）不超过 120000 毫秒，
-文件不超过 8 MiB。交易商品 `product` 支持 `SIZE`（变大）和 `SPEED`（加速）。
+文件不超过 8 MiB。交易商品 `product` 支持 `SIZE`（变大）、`SPEED`（加速）、
+`keep_revive`（保级复活）和 `paradise_coin`（乐园币复活）。
 
 | `op` | 输入和作用 |
 |---|---|
-| `buy` | `product`；客户端生成请求，`drop: true` 丢弃上行包，或者 `delay_ms` 延后原玩家、原请求的投递。 |
+| `buy` | `product`；通过真实客户端生成购买或复活指令，可指定 `request_id`，否则用客户端生成的 ID。`drop: true` 丢弃上行包，或者 `delay_ms` 延后原玩家、原请求的投递。 |
 | `pay` | `product`；向商品服务发送付款回调，`delay_ms` 延迟回调并保留发起时的玩家对象；重复事件即重复回调。 |
 | `store` | 为该账号下一次 `UpdateAsync` 排队一次 `outcome`：`OK`、写前失败 `BEFORE` 或写后超时 `UNKNOWN`。可用 `pause_ms` 在写前让出。重试、榜单投影等账号写入也消耗队列。 |
 | `disconnect` / `reconnect` | 通过玩家移除和添加信号切换会话，同账号继续使用原档案。 |
+| `retry_purchase` / `retry_board` | 通过 `Host` 补写该账号待决购买或待决榜单增量。 |
+| `fail_projection` | 让复活榜的下 `attempts` 次 `SetAsync` 在落账前失败。 |
+| `kill` / `mark_entity` | 前者走开发 GM 通道，在下一次虚拟心跳处理阵亡；后者保存当前公开快照的蛇体 ID，供后续比较。 |
 | `observe` | 推进到指定时刻，只记录状态。 |
 | `expect` | 唯一的 `id`、`field` 和 `value`；比较该步可观察值，首次不符即停止。 |
 
@@ -43,6 +47,15 @@ lua tools/dst.lua replay dst-trace.json
 每步还记录来源事件下标、实际操作、时刻以及适用的 `request_id`、`dropped`、`rejected`、
 `yield_ms`、`clock_yield_ms`、`received`（新增回执）与 `updates`（每次实际写入结果和持久化等级）。
 写入失败时以底层版本是否变化区分 `BEFORE` 和 `UNKNOWN`，而非复述注入标签。
+新域的 `expect` 还可读取：
+
+- 档案：`write_history`（逐次 `结果:变大等级`）、`orders`（已落档的请求顺序）、`retry`（补写返回值）。
+- 榜单：`lifetime`（档案累计复活次数）、`deltas`（去重后的源增量条数）、`ranked`、`score`、
+  `projection_writes`、`board_retry`、`board_version`、`delta_published`（投影版本中确有第一个源增量的原 ID）。
+- 复活：`waiting`、`same_entity`（与标记的蛇体对比）、`session_revives`、`review`（对应账号复核的原订单、模式和原因）、
+  `revive_receipts`、`revive_result`（最近复活回执的订单、模式、结果及可选原因）。
+
+这些新字段按断言选取，不改变历史轨迹已有字段。在需要快照的断言前显式推进时钟；`mark_entity` 不推进时间。
 
 ## 调度与隔离
 
@@ -64,9 +77,12 @@ lua tools/dst.lua replay dst-trace.json
 ```sh
 lua tools/dst.lua fixed
 lua tools/dst.lua fixed revive-shop
+lua tools/dst.lua fixed persistence
+lua tools/dst.lua fixed paid-revive
 ```
 
-第一条跑[清单](../specs/dst/manifest.json)全部条目，第二条仅跑对应域。`fixed [域 [清单.json]]` 按标识排序，
+第一条跑[清单](../specs/dst/manifest.json)全部条目，其余按域筛选；扩域断言及异常对照见 [#201 的覆盖表](transaction-spec-coverage.md)。
+`fixed [域 [清单.json]]` 按标识排序，
 返回 `executed`、`assertions`、`failure_id` 和每条的 `results`（标识、域、种子、步数、断言数、失败标识）。
 返回 **0** 才通过；首个业务失败立即返回 **1** 并附 `trace`。域未命中、输入缺失、版本不符、缺少调度选择、
 无断言或通过时实际断言数与清单不符均返回 **2**。不要只看进程有输出就放行。
