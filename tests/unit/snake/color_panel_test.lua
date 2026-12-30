@@ -83,7 +83,7 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
     local f, p, g, tree = new_panel({ on_select = function(ci) req[#req + 1] = ci end }, true)
     local init_cnt, bg, st, c5, b5 = f.create_count, g("modal_bg"), g("status"), g("5_card"), g("5_button")
     assert.is_true(g("modal_mask") ~= nil and bg ~= nil and g("modal_mask").parent == nil and bg.parent == nil
-      and #bg.children == COLOR_COUNT + 3 and #f.order == 1 + count_tree(bg))
+      and g("open_shop_button").parent == bg and #bg.children == COLOR_COUNT + 4 and #f.order == 1 + count_tree(bg))
     for _, nd in ipairs(f.order) do assert.is_false(nd.Visible, nd.name) end
     p:Init()
     assert.is_true(f.create_count == init_cnt and #f.order == init_cnt)

@@ -392,7 +392,7 @@ function Layout.new_color_frame(count)
   for index = 1, count do cards[index] = rect() end
   return {
     panel = rect(), title = rect(), hint = rect(), status = rect(),
-    cards = cards, swatch = rect(), button = rect(),
+    cards = cards, swatch = rect(), button = rect(), shop = rect(),
   }
 end
 
@@ -401,7 +401,7 @@ function Layout.color_grid(frame, out)
   local pad = s4(32, scale, 16)
   local title = s4(52, scale, font(Tokens.FONT_SIZE.TITLE, scale) + 8)
   local caption = font(Tokens.FONT_SIZE.CAPTION, scale)
-  local hint, status = s4(36, scale, caption + 6), s4(36, scale, caption + 8)
+  local hint, status = s4(36, scale, caption + 6), s4(64, scale, 40)
   local gap, cell_gap, inset = s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
   local width = math.min(floor4(frame.modal_avail_width), round4(1080 * scale))
   local inner = width - pad * 2
@@ -414,7 +414,9 @@ function Layout.color_grid(frame, out)
   center_modal(frame, out.panel, width, height)
   set_rect(out.title, pad, pad, inner, title)
   set_rect(out.hint, pad, pad + title, inner, hint)
-  set_rect(out.status, pad, height - pad - status, inner, status)
+  local shop_width = s4(220, scale, 112)
+  set_rect(out.shop, width - pad - shop_width, height - pad - status, shop_width, status)
+  set_rect(out.status, pad, height - pad - status, inner - shop_width - gap, status)
   local top = pad + title + hint + gap
   for index, card in ipairs(out.cards) do
     local column, row = (index - 1) % columns, math.floor((index - 1) / columns)

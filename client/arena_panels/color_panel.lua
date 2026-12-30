@@ -6,6 +6,7 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
+local ReviveConfig = require("client.arena_panels.revive_config")
 
 local COLOR_COUNT = Kernel.Config.PALETTE.COLOR_COUNT
 local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
@@ -83,6 +84,7 @@ function ColorPanel.new(factory, options)
       backing = backing, colors = colors, confirmed_text = confirmed_text,
       account_id = type(options) == "table" and options.local_account_id or nil,
       on_select = type(options) == "table" and options.on_select or nil,
+      on_shop = options.on_shop,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
     _grid = Layout.new_color_frame(COLOR_COUNT), _chrome = {}, _options = {},
@@ -128,6 +130,15 @@ function ColorPanel:Init()
     if btn.on_click ~= nil then btn:on_click(trigger) end
     self._options[i] = { card = card, swatch = swatch, button = btn, nodes = { card, swatch, btn } }
   end
+  local shop = PanelBase.create_button(self, "color_open_shop_button", {
+    parent = bg, image = Tokens.ASSET.ROUND_RECT, color = C.BTN_GOLD, disable_color = C.BTN_DISABLED,
+    text_color = C.BTN_GOLD_TEXT, bold = true, font_size = F.BUTTON, stretch = Tokens.STRETCH.BUTTON,
+    z_order = Tokens.Z.MODAL_CONTENT, disabled = true,
+  }, ReviveConfig.SHOP_TITLE, "slot", true, self._chrome)
+  shop:on_click(function()
+    if not self._disposed and self._visible:now() and self._m.shop_ready
+      and self._view.pending_color_index == nil and self._m.on_shop then self._m.on_shop() end
+  end)
   self._initialized = true
   return self
 end
@@ -149,6 +160,7 @@ local function layout_nodes(self, sw, sh)
     place_rect(self, opt.button, grid.button, button)
   end
   place_rect(self, ch[5], grid.status, caption)
+  place_rect(self, ch[6], grid.shop, button)
 end
 
 local function project(self, width, height, visible)
@@ -160,6 +172,7 @@ local function project(self, width, height, visible)
   local view = self._view
   local disabled, selected = not visible or view.pending_color_index ~= nil, view.selected_color_index
   set_visible_list(self, self._chrome, visible)
+  expect(self, self._chrome[6], "set_disabled", disabled or not self._m.shop_ready)
   for i = 1, #self._options do
     local opt = self._options[i]
     set_visible_list(self, opt.nodes, visible)
@@ -177,6 +190,11 @@ end
 function ColorPanel:Update(source)
   if self._disposed then return self._view end
   PanelBase.assert_init(self, "ColorPanel")
+  local ready = self._m.on_shop ~= nil and PanelBase.can_preorder(type(source) == "table" and source.local_player)
+  if self._m.shop_ready ~= ready then
+    self._m.shop_ready = ready
+    PanelBase.bump(self._revision)
+  end
   local snake = PanelBase.find_local_snake(source, self._m.account_id)
   if snake ~= nil and snake.kind == PLAYER_KIND
     and PanelBase.is_int_range(snake.color_index, LIMITS.MIN_COLOR_INDEX, LIMITS.MAX_COLOR_INDEX)

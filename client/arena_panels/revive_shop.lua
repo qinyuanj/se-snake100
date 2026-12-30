@@ -65,7 +65,10 @@ function ReviveShop.Update(page, view, visible)
   local panel, frame = page.panel, page.frame
   PanelBase.set_visible_list(panel, page.nodes, visible)
   expect(panel, page.back, "set_disabled", not visible)
-  if visible then expect(panel, page.countdown, "set_text", view.countdown_text) end
+  local countdown = visible and view.shop_source == "revive"
+  expect(panel, page.caption, "set_visible", countdown)
+  expect(panel, page.countdown, "set_visible", countdown)
+  if countdown then expect(panel, page.countdown, "set_text", view.countdown_text) end
   for index, row in ipairs(page.rows) do
     local item = view.shop[index]
     if frame and frame.shop_digits[index] ~= #item.price_text then

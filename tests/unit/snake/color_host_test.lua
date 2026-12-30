@@ -42,7 +42,8 @@ describe("client.gate Bootstrap 选色面板宿主适配", function()
     local ui, parent = mount_ui(), {}
     local panel = assert(BS.create_color_panel(parent))
     local mask = ui.created[1]
-    assert.is_true(BS.view() == nil and #ui.buttons == 12 and parent == mask.Parent)
+    assert.is_true(BS.view() == nil and #ui.buttons == 13 and parent == mask.Parent)
+    assert.is_false(ui.by_name.color_open_shop_button.TouchEnabled)
     fields(mask, { Size = { x = 1280, y = 720 }, Visible = false })
     assert.is_true(panel:Relayout(720, 1280))
     fields(mask, { Size = { x = 720, y = 1280 }, Visible = false })
@@ -58,7 +59,7 @@ describe("client.gate Bootstrap 选色面板宿主适配", function()
     local ui, sent = mount_ui(), {}
     assert.is_true(BS.init({ local_account_id = "acc-1" }))
     local panel = assert(BS.create_color_panel())
-    assert.is_true(#ui.buttons == 12 and ui.created[1].Position ~= nil and ui.buttons[4].Visible)
+    assert.is_true(#ui.buttons == 13 and ui.created[1].Position ~= nil and ui.buttons[4].Visible)
     fake:remote(Protocol.CHANNELS.COMMAND).OnServerEvent:Connect(function(_, w)
       sent[#sent + 1] = assert(Protocol.decode(w))
     end)

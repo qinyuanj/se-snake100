@@ -828,6 +828,44 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ false, 0 }, { jump_enabled(), jump_writes })
   end)
 
+  it("选色往返永久强化不入场，满级禁购、待付跨页保留，到账后点击选色出生", function()
+    fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, { SPEED = 30 })
+    boot(AUTO, { host = true })
+    local selects, buys = collect_cmds(MSG.SELECT_COLOR), collect_cmds(MSG.PURCHASE_REQUEST)
+    local created = #engine.nodes
+    fake:advance_time(SNAP_DT)
+    local function open_shop()
+      expect_ui({ "color_modal_mask", true, "color_open_shop_button", { TouchEnabled = true } })
+      click("color_open_shop_button", false, "snap")
+      expect_ui({
+        "color_modal_mask", false, "revive_shop_card", true, "revive_countdown_card", false,
+        "revive_shop_countdown_caption", false, "revive_shop_countdown_value", false,
+        "revive_shop_SPEED_button_text", "已满级", "revive_shop_SPEED_button", { TouchEnabled = false },
+      })
+    end
+    open_shop()
+    click("revive_shop_SPEED_button")
+    click("revive_shop_SNAKE_BODY_button", false, DT)
+    click("revive_shop_back_button", false, DT)
+    expect_ui({ "revive_modal_mask", false, "color_modal_mask", true })
+    open_shop()
+    expect_ui({ "revive_shop_SNAKE_BODY_button_text", "待确认", "revive_shop_SNAKE_BODY_button", { TouchEnabled = false } })
+    click("revive_shop_SNAKE_BODY_button")
+    eq(1, #buys)
+    eq(0, #selects)
+    local commerce = fake.commodity_service
+    eq(1, #commerce.prompt_calls)
+    commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, fake.local_player)
+    adv()
+    expect_ui({ "revive_shop_SNAKE_BODY_level", "1/99", "revive_shop_card", true })
+    click("revive_shop_back_button", false, DT)
+    click("color_10_button", false, "snap")
+    eq(1, #selects)
+    assert_fields(H.find_snake(latest_snap(), "acc-1"), { color_index = 10, score = 20 })
+    expect_ui({ "color_modal_mask", false, "revive_modal_mask", false, "hud_card_bg", true })
+    eq(created, #engine.nodes)
+  end)
+
   it("EUI 左下原点/九宫格、4 档视口重排、按钮流/#101、五态互斥与手动榜单", function()
     boot()
     assert.is_not_nil(Boot.create_hud())

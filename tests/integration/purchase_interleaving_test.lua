@@ -228,6 +228,20 @@ describe("购买交错时序", function()
     eq(150, HH.latest_snapshot_any(fake, player).local_player.revive.total_ticks)
   end)
 
+  it("选色满级直发不拉单，未满级超时可重开且重放完成仅升一级", function()
+    store.data[ACC].permanent_levels.SIZE = 30
+    local player = enter_color()
+    run(player, {
+      { "b", "max", UP.SIZE }, { "c", 0, 1 },
+      { "r", CH.SHOP, 1, { request_id = "max", reason = RS.MAX_LEVEL, level = 30 } },
+      { "b", "first", UP.SPEED }, { "a", TO_S }, { "c", 1, 2 },
+      { "r", CH.SHOP, 2, { request_id = "first", reason = RS.PURCHASE_TIMEOUT } },
+      { "b", "second", UP.SPEED }, { "c", 2, 2 }, { "p", UP.SPEED, 2 },
+      { "c", 2, 3, { "second" }, { SIZE = 30, SPEED = 1 } },
+      { "r", CH.SHOP, 3, { request_id = "second", ok = true, level = 1 } },
+    })
+  end)
+
   for _, product in ipairs(upgrades) do
     it(product .. " 仅选色和复活等待可开窗，战斗直发拒绝", function()
       local player = enter_color()
