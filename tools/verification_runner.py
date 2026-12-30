@@ -32,13 +32,13 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def fingerprint(check, versions, hashes):
+def fingerprint(check, versions, hashes, index):
     if not check.inputs:
         raise ValueError("输入闭包为空")
     for path in check.inputs:
         if path not in hashes:
             hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
-    inputs = [(str(path), hashes[path]) for path in sorted(check.inputs)]
+    inputs = [(str(path), hashes[path], index.get(path)) for path in sorted(check.inputs)]
     return digest([1, check.id, check.layer, check.command, versions, inputs])
 
 
@@ -114,12 +114,16 @@ def inventory(deadline):
     return entries
 
 
+def snapshot_inputs(files):
+    return {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+
+
 def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=None, files=None):
     if not checks or len({check.id for check in checks}) != len(checks):
         raise ValueError("检查为空或重复")
     deadline = time.monotonic() + timeout
     stores = {check.id: root / check.owner() / digest(check.id) for check in checks}
-    before = {} if snapshot is None else snapshot
+    before = snapshot_inputs(files or {}) if snapshot is None else snapshot
     keys = {}
 
     def run(check):
@@ -135,12 +139,12 @@ def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=
 
     try:
         for check in checks:
-            keys[check.id] = fingerprint(check, versions, before)
+            keys[check.id] = fingerprint(check, versions, before, files or {})
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(run, checks))
         after = {}
         for check in checks:
-            if fingerprint(check, versions, after) != keys[check.id]:
+            if fingerprint(check, versions, after, files or {}) != keys[check.id]:
                 raise ValueError(f"运行期间输入漂移：{check.id}")
         if files is not None and (inventory(deadline) != files or any(
                 hashlib.sha256(path.read_bytes()).hexdigest() != before[path]

@@ -24,6 +24,23 @@ class Reuse(unittest.TestCase):
     def hit(self, check=None, **options):
         return execute([check or self.check], self.root, **options)[0]["cached"]
 
+    def test_index_keys_follow_the_input_closure(self):
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        subprocess.run(["git", "init", "-q"], check=True)
+        check = replace(self.check, inputs=(Path("nested.lua"),))
+
+        def run():
+            files = inventory(time.monotonic() + 10)
+            return execute([check], Path(".git/results"), files=files)[0]["cached"]
+
+        self.assertFalse(run())
+        Path("notes.md").write_text("irrelevant")
+        subprocess.run(["git", "add", "notes.md"], check=True)
+        self.assertTrue(run())
+        subprocess.run(["git", "add", "nested.lua"], check=True)
+        self.assertFalse(run())
+
     def test_index_only_drift_rejects_even_when_worktree_bytes_match(self):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.root)

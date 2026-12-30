@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -8,7 +7,7 @@ import shutil
 import sys
 import time
 
-from verification_runner import Check, digest, execute, inventory, invoke
+from verification_runner import Check, digest, execute, inventory, invoke, snapshot_inputs
 
 
 def arguments():
@@ -147,11 +146,10 @@ def selection(document, opts, files):
             yield Check(group, "L2", command, inputs, groups[group]["uncertain"])
 
 
-def versions(document, files):
+def versions(document):
     env = {key: value for key, value in os.environ.items()
            if key.startswith(("LUA", "SE_AGNESSE_", "SNAKE_", "EGGY_", "JAVA_", "JDK_", "PYTHON"))}
-    return [sys.version, document["versions"], env,
-            digest(sorted((str(path), tracked) for path, tracked in files.items()))]
+    return [sys.version, document["versions"], env]
 
 
 def main():
@@ -163,10 +161,10 @@ def main():
         print(json.dumps(generate(opts, deadline), sort_keys=True))
         return
     files = inventory(deadline)
-    snapshot = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+    snapshot = snapshot_inputs(files)
     document = generate(opts, deadline)
     checks = list(selection(document, opts, files))
-    tools = versions(document, files)
+    tools = versions(document)
     planning = time.monotonic() - start
     results = execute(checks, Path(".toolcache/verify"), versions=tools, files=files, snapshot=snapshot,
                       no_cache=opts.no_cache or document["plan"]["cold"], timeout=deadline - time.monotonic())
