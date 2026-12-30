@@ -17,6 +17,57 @@ describe("DST 独立进程回放", function()
   before_each(function() fs.mkdirp(sandbox) end)
   after_each(function() fs.rmrf(sandbox) end)
 
+  it("零预算、无断言或中途异常均为工具失败，保留中断前的实际执行量", function()
+    local spec = {
+      seed = 199, initial = { account_id = "interrupt", revives = 0 },
+      events = { { at_ms = 0, op = "observe" } },
+    }
+    local function rejected(budget, reason, seeds, executed, steps, assertions)
+      fs.write_file(input, json.encode(spec))
+      local code, out = run("explore", input, tostring(budget))
+      assert.are.equal(2, code, out)
+      local report = assert(json.decode(out))
+      assert.matches(reason, report.error)
+      assert.are.same({ 199, budget, seeds, executed, steps, assertions },
+        { report.seed, report.budget, report.seeds, report.executed, report.steps, report.assertions })
+    end
+    rejected(0, "预算", {}, 0, 0, 0)
+    rejected(1.5, "预算", {}, 0, 0, 0)
+    rejected(3, "未执行断言", { 199 }, 1, 1, 0)
+    spec.events = {
+      { at_ms = 1, op = "buy", product = "SIZE", delay_ms = 120000 },
+      { at_ms = 1, op = "disconnect" },
+      { at_ms = 2, op = "expect", id = "left", field = "online", value = false },
+    }
+    rejected(3, "超出虚拟时间上限", { 199, 2418886522 }, 1, 3, 1)
+    spec.events[2].at_ms = 2
+    spec.events[3].at_ms, spec.events[3].value = 0, true
+    rejected(3, "超出虚拟时间上限", { 199 }, 0, 1, 1)
+  end)
+
+  it("有界采样在第二个种子发现反例，报告实际量并保存可独立回放的失败", function()
+    fs.write_file(input, json.encode({
+      seed = 199, initial = { account_id = "sample", revives = 6 },
+      events = {
+        { at_ms = 0, op = "buy", product = "SIZE" },
+        { at_ms = 0, op = "pay", product = "SIZE" },
+        { at_ms = 1, op = "expect", id = "unpaid", field = "SIZE", value = 0 },
+      },
+    }))
+    local code, out = run("explore", input, "5", output)
+    assert.are.equal(1, code, out)
+    local report = assert(json.decode(out))
+    assert.are.same({ 199, 5, { 199, 2418886522 }, 2, 6, 2, "expect:unpaid:SIZE" },
+      { report.seed, report.budget, report.seeds, report.executed, report.steps, report.assertions, report.failure_id })
+    local status, evidence = run("replay", output)
+    assert.are.equal(1, status, evidence)
+    assert.are.same(report.trace, (json.decode(evidence)))
+    assert.are.equal(2418886522, report.trace.seed)
+    local passed, summary = run("explore", input, "1")
+    assert.are.equal(0, passed, summary)
+    assert.are.equal(1, json.decode(summary).executed)
+  end)
+
   it("缩减删除无关输入和让出，保留同刻反序与原失败，另起进程可回放", function()
     fs.write_file(input, json.encode({
       seed = 199, initial = { account_id = "shrink", revives = 6 },

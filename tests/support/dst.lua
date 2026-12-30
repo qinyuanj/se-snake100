@@ -3,6 +3,7 @@ local Spec = require("tests.support.dst_spec")
 local shrink = require("tests.support.dst_shrink")
 local json = require("dkjson")
 local Dst = {}
+local MAX_SAMPLES = 10000
 
 local function copy(fields)
   local result = {}
@@ -88,7 +89,7 @@ local function drive(world, spec, on_step, project)
     trace.observations[step] = dispatch(queue, task, world, task.at_ms - now)
     now = task.at_ms
     check(trace, trace.events[task.event], trace.observations[step])
-    if on_step then on_step(step) end
+    if on_step then on_step(step, trace.assertions) end
     if trace.failure_id then break end
   end
   assert(trace.failure_id or not spec.choices or #spec.choices <= #trace.choices, "存在未执行的调度选择")
@@ -132,6 +133,39 @@ function Dst.shrink(trace)
   local original = Dst.replay(trace)
   assert(original.failure_id, "只能缩减失败轨迹")
   return Dst.replay(shrink(original, execute))
+end
+
+local function sample_schedules(spec, report)
+  local budget = report.budget
+  assert(math.type(budget) == "integer" and budget >= 1 and budget <= MAX_SAMPLES,
+    "探索预算须为 1–" .. MAX_SAMPLES .. " 的整数")
+  Spec.validate(spec)
+  local sample = copy(spec)
+  local draw = stream(spec.seed ~ 0x40000000)
+  for index = 1, budget do
+    report.seeds[index] = sample.seed
+    local previous = report.assertions
+    local trace = Dst.run(sample, function(_, assertions)
+      report.steps = report.steps + 1
+      report.assertions = previous + assertions
+    end)
+    report.executed = index
+    assert(trace.assertions > 0, "未执行断言")
+    if trace.failure_id then
+      report.failure_id, report.trace = trace.failure_id, trace
+      break
+    end
+    sample.seed = draw(0, 0xffffffff)
+  end
+end
+
+function Dst.explore(spec, budget)
+  local report = {
+    seed = spec.seed, budget = budget, seeds = {}, executed = 0, steps = 0, assertions = 0, failure_id = false,
+  }
+  local ok, err = pcall(sample_schedules, spec, report)
+  if not ok then report.error = tostring(err) end
+  return report
 end
 
 function Dst.read(path)
