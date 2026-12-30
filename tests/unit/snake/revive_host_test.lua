@@ -158,9 +158,10 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     ui = boot_ui(false)
     local panel, btns, sent = assert(BS.create_revive_panel()), panel_buttons(ui), {}
     fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, p) sent[#sent + 1] = assert(Protocol.decode(p)) end)
-    assert.is_true(#btns == 7 and ui.by_name.revive_mode_free_button == nil)
+    assert.is_true(#btns == 9 and ui.by_name.revive_mode_free_button == nil)
     for i, name in ipairs({
-      "revive_mode_paradise_coin_button", "revive_mode_keep_revive_button", "revive_shop_SNAKE_BODY_button",
+      "revive_mode_paradise_coin_button", "revive_mode_keep_revive_button", "revive_open_shop_button",
+      "revive_shop_back_button", "revive_shop_SNAKE_BODY_button",
       "revive_shop_SIZE_button", "revive_shop_SPEED_button", "revive_shop_MAGNET_button",
       "revive_shop_REVIVE_TIME_CARD_button",
     }) do assert.are.equal(ui.by_name[name], btns[i], name) end
@@ -169,8 +170,10 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     assert.is_true(not panel:view().visible and not eff_vis(mask))
     panel:Update(BS.view())
     assert.is_true(panel:view().visible and eff_vis(mask) and panel:view().countdown_text == "6.0s")
-    btns[7].fire_click()
-    assert.is_true(#sent == 1 and panel:view().shop_by_id.REVIVE_TIME_CARD.pending and not btns[7].TouchEnabled)
+    ui.by_name.revive_open_shop_button.fire_click()
+    local card = ui.by_name.revive_shop_REVIVE_TIME_CARD_button
+    card.fire_click()
+    assert.is_true(#sent == 1 and panel:view().shop_by_id.REVIVE_TIME_CARD.pending and not card.TouchEnabled)
     fields(sent[1], { type = MT.PURCHASE_REQUEST, product = UPGRADES.REVIVE_TIME_CARD })
     fire_ch(CH.SHOP, Protocol.new_message(MT.PURCHASE_RESULT, 1, {
       request_id = sent[1].request_id, entity_id = 7, account_id = "acc-1", product = UPGRADES.REVIVE_TIME_CARD,
@@ -180,6 +183,8 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     assert.is_true(not panel:view().shop_by_id.REVIVE_TIME_CARD.pending)
     fields(panel:view().shop_by_id.REVIVE_TIME_CARD, { level = 1, max_level = 99, level_text = "1/99" })
     fields(panel:view(), { gold_beans = ArenaHelpers.NIL, countdown_text = "1.0s" })
+    assert.are.equal("1.0s", ui.by_name.revive_shop_countdown_value.Text)
+    ui.by_name.revive_shop_back_button.fire_click()
     btns[2].fire_click()
     assert.is_true(#sent == 2 and panel:view().modes_by_id.keep_revive.pending)
     fields(sent[2], { type = MT.CHOOSE_REVIVE, mode = MODES.KEEP_REVIVE })
@@ -329,6 +334,7 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     local sent, opts = {}, { death_x_m = 6.5, death_y_m = -4.25, shop_unavailable = { SPEED = true } }
     fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, p) sent[#sent + 1] = assert(Protocol.decode(p)) end)
     send_snap(1, 100, false, opts)
+    n.revive_open_shop_button.fire_click()
     fake:advance_frame(1 / 60)
     local view, sp_b, sp_t = assert(BS.view()), n.revive_shop_SPEED_button, n.revive_shop_SPEED_button_text
     fields(view.local_player.revive, { death_x_m = 6.5, death_y_m = -4.25 })

@@ -458,6 +458,7 @@ describe("购买交错时序", function()
     reset()
     local p3 = join()
     local pn3, nd3, ap3 = panel_for(p3, CH.SHOP)
+    ok_t(nd3.revive_open_shop_button:simulate_click())
     run(p3, {
       { "bp", UP.SIZE, "old-size" }, { "t", "old-size", UP.SIZE }, { "sa", UP.SPEED, false },
       { "bp", UP.SPEED, "new-speed" }, { "b", "new-speed", UP.SPEED }, { "dl", UP.SIZE }, { "p", UP.SIZE },
@@ -473,6 +474,7 @@ describe("购买交错时序", function()
     store.data[ACC].permanent_levels[prod] = 98
     local p4 = join()
     local pn4, nd4, ap4 = panel_for(p4, CH.SHOP)
+    ok_t(nd4.revive_open_shop_button:simulate_click())
     ok_t(HH.latest_snapshot_any(fake, p4).local_player.revive.remaining_ticks > 0)
     run(p4, { { "bp", prod, "last-card" }, { "b", "last-card", prod } }, pn4)
     assert.is_nil(nd4.revive_mode_free_button)
@@ -841,11 +843,13 @@ describe("购买交错时序", function()
     local HINT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
     local p = join()
     local pn, nd = panel_for(p, CH.SHOP)
+    ok_t(nd.revive_open_shop_button:simulate_click())
     local wA = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
     run(p, { { "bp", UP.SIZE, "size-cross-round" }, { "b", "size-cross-round", UP.SIZE },
       { "a", wA.remaining_ticks * STEP_S + SNAP_S }, { "lp", { revive = H.NIL, session_revive_count = 1 } } }, pn)
     HH.wait_until_revive_waiting(fake, p)
     pn:Update(assert(HH.latest_snapshot_any(fake, p)))
+    ok_t(nd.revive_open_shop_button:simulate_click())
     local pv = pn:view()
     ok_t(pv.visible and pv.shop_by_id[UP.SIZE].pending and not nd.revive_shop_SIZE_button.TouchEnabled)
     ok_t(pv.shop_by_id[UP.SPEED].enabled and nd.revive_shop_SPEED_button.TouchEnabled)
@@ -873,7 +877,9 @@ describe("购买交错时序", function()
     local pv2 = pn2:view()
     ok_t(pv2.visible and pv2.modes_by_id[MD.KEEP_REVIVE].pending and pv2.modes_by_id[MD.PARADISE_COIN].pending)
     ok_t(not nd2.revive_mode_keep_revive_button.TouchEnabled and not nd2.revive_mode_paradise_coin_button.TouchEnabled)
+    ok_t(nd2.revive_open_shop_button:simulate_click())
     ok_t(pv2.shop_by_id[UP.SIZE].enabled and nd2.revive_shop_SIZE_button.TouchEnabled)
+    ok_t(nd2.revive_shop_back_button:simulate_click())
     eq(HINT, nd2.revive_feedback_text.Text)
     run(p2, { { "p", MD.KEEP_REVIVE },
       { "r", CH.REVIVE, 1, { request_id = "keep-cross-round", mode = MD.KEEP_REVIVE, ok = false, reason = RS.INVALID_STATE } },

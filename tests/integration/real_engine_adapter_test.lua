@@ -920,8 +920,11 @@ describe("真实引擎宿主接入与入口启动", function()
       { "c", "btn_toggle_leaderboard", false, DT }, { "u", { "leaderboard_title", true } },
       { "r" }, { "a", 0.36 },
       { "u", { "revive_countdown_caption", true, "leaderboard_title", false,
-        "btn_toggle_leaderboard", false, "revive_shop_SNAKE_BODY_button", { TouchEnabled = true } } },
+        "btn_toggle_leaderboard", false, "revive_shop_SNAKE_BODY_button", { TouchEnabled = false } } },
+      { "c", "revive_open_shop_button", false, DT },
+      { "u", { "revive_shop_SNAKE_BODY_button", { TouchEnabled = true } } },
       { "c", "revive_shop_SNAKE_BODY_button", false, "snap" },
+      { "c", "revive_shop_back_button", false, DT },
       { "u", { "revive_shop_SNAKE_BODY_level", "1/99", "revive_gold_beans_value", H.NIL,
         "revive_mode_paradise_coin_button", { TouchEnabled = true } } },
       { "c", "revive_mode_paradise_coin_button", false, "snap" },
@@ -941,7 +944,8 @@ describe("真实引擎宿主接入与入口启动", function()
     boot(AUTO, { host = true, gm_mount = true })
     local purchases = collect_cmds(MSG.PURCHASE_REQUEST)
     go(
-      { "e", 6 }, { "r" },
+      { "e", 6 }, { "r" }, { "a", 0.36 }, { "c", "revive_open_shop_button", false, DT },
+      { "u", { "revive_shop_card", true } },
       { "u", { "revive_shop_SNAKE_BODY_button", { TouchEnabled = false }, "revive_shop_SNAKE_BODY_level", "99/99" } },
       { "c", "revive_shop_SNAKE_BODY_button" }, { "t", DT }
     )
@@ -1710,6 +1714,7 @@ describe("真实引擎宿主接入与入口启动", function()
     sel.OnTouchBegan:Fire()
     same({ 2, bc + 2, press }, { sel_w.n, col.calls, sel.Color })
     snap(1, "revive")
+    go({ "c", "revive_open_shop_button", false, DT })
     assert_fields(sel, { TouchEnabled = false, Color = dis })
     bc = col.calls
     sel.OnTouchEnded:Fire()
@@ -1734,7 +1739,7 @@ describe("真实引擎宿主接入与入口启动", function()
     end })
     expect_ui({ "revive_countdown_caption", "复活倒计时", "revive_shop_title", "" })
     same({ revive_countdown_caption = 1, revive_shop_title = 1 }, tw)
-    go({ "a", 1 / 60 }, { "u", { "revive_shop_title", "复活商城" } })
+    go({ "a", 1 / 60 }, { "u", { "revive_shop_title", "永久强化" } })
     same({ revive_countdown_caption = 1, revive_shop_title = 2 }, tw)
   end)
 
