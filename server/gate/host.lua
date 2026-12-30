@@ -40,6 +40,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field connections table[]
 ---@field is_current fun(): boolean
 ---@field account table
+---@field board_cooldowns table<string, number>
 
 ---@class SnakeHostSession
 ---@field accumulator_s number
@@ -56,6 +57,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field immediate_snapshot_players SnakePlayerEpoch[]
 ---@field immediate_snapshot_seen table<string, boolean>
 ---@field leaderboards table<string, table>
+---@field coin_board table
 ---@field outbound table<string, table>
 ---@field control_queue function[]
 ---@field deferred_tasks function[]
@@ -363,6 +365,57 @@ local function enqueue_board_refresh(s, board, limit, in_task)
   return ok, msg, err
 end
 
+local function send_player_boards(s, ep)
+  for _, board in ipairs(LEADERBOARD_BOARDS) do
+    if not ep.is_current() then return end
+    local state = s.leaderboards[board]
+    local cache = state.cache
+    local msg = cache and s.leaderboard_time_s < cache.expires_s and leaderboard_payload(s, cache) or nil
+    if not ep.is_current() then return end
+    if not msg or not send_leaderboard(s, cache, msg, ep) then
+      if not ep.is_current() then return end
+      state.waiting[ep.account_id] = ep
+      enqueue_board_refresh(s, board, nil, true)
+    end
+  end
+end
+
+local function read_coin_board()
+  local found, service = safe_call(game, "GetService", "RankService")
+  if not found or not service then return nil end
+  local ok, source = safe_call(service, "GetEmbedRankListAsync", "coin")
+  if not ok or type(source) ~= "table" then return nil end
+  local entries = {}
+  for index = 1, math.min(#source, Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES) do
+    local item = source[index]
+    if type(item) ~= "table" or type(item.ranking) ~= "number" then return nil end
+    local name = sanitize_display_name(item.rank_key)
+    local rank = math.tointeger(item.ranking)
+    if not name or not rank or rank < 1 or rank > Protocol.LIMITS.MAX_RANK or not is_finite_number(item.score) then
+      return nil
+    end
+    entries[index] = { rank = rank, display_name = name, value = item.score }
+  end
+  return entries
+end
+
+local function send_coin_board(s, ep)
+  local state = s.coin_board
+  local function deliver(target)
+    if target.is_current() then send_new(s, Protocol.MESSAGE_TYPES.COIN_LEADERBOARD, state.payload, target.player) end
+  end
+  if state.payload and s.leaderboard_time_s < state.expires_s then return deliver(ep) end
+  state.waiting[ep.account_id] = ep
+  if state.loading then return end
+  state.loading = true
+  local entries = read_coin_board()
+  state.payload = { available = entries ~= nil, entries = entries or {} }
+  state.expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S
+  local waiting = state.waiting
+  state.waiting, state.loading = {}, false
+  for _, target in pairs(waiting) do deliver(target) end
+end
+
 local function build_ordered_port(store)
   local function visit_all(page_size, max_pages, visit, is_current)
     local pages = store:GetSortedAsync(false, page_size)
@@ -526,6 +579,7 @@ local function attach_player(s, intent)
   ---@type SnakePlayerEpoch
   local ep = PlayerEpoch.new()
   ep.session, ep.player, ep.account_id, ep.ready, ep.connections = s, player, aid, false, {}
+  ep.board_cooldowns = {}
   ep.is_current = function() return ep.ready and owns_player(s, ep) end
   s.account_generations[aid] = (s.account_generations[aid] or 0) + 1
   s.players[aid], s.player_objects[player], s.player_order[#s.player_order + 1] = ep, ep, aid
@@ -716,6 +770,12 @@ local function connect_session_signals(s, builder, services, command, gm)
     end
     local ep = command_player(s, player)
     if not ep or not owns_player(s, ep) then return end
+    local query = msg.type == Protocol.MESSAGE_TYPES.LEADERBOARD_REQUEST
+    if query then
+      local key = msg.coins and "coins" or "personal"
+      if s.leaderboard_time_s < (ep.board_cooldowns[key] or 0) then return end
+      ep.board_cooldowns[key] = s.leaderboard_time_s + Host.LEADERBOARD.REFRESH_COOLDOWN_S
+    end
     local function run_cmd()
       return run_spawned(s, function()
         if not ep.is_current() then return false, "player_offline" end
@@ -723,6 +783,10 @@ local function connect_session_signals(s, builder, services, command, gm)
         return ep.account.when_ready(function()
           if not ep.is_current() then return false, "player_offline" end
           if not s.simulation then return false, "not_mounted" end
+          if query then
+            if msg.coins then send_coin_board(s, ep) else send_player_boards(s, ep) end
+            return true
+          end
           local paid = msg.type == Protocol.MESSAGE_TYPES.CHOOSE_REVIVE and msg.mode ~= Protocol.REVIVE_MODES.FREE
           if msg.type == Protocol.MESSAGE_TYPES.PURCHASE_REQUEST or paid then
             return s.purchase:request_purchase(ep.player, ep.account_id, msg)
@@ -883,20 +947,7 @@ local function init_session(s, builder)
       for _, b in ipairs(boards) do s.leaderboards[b].dirty = true end
       for _, b in ipairs(boards) do enqueue_board_refresh(s, b, nil, true) end
     end,
-    on_player_spawn = function(ep)
-      for _, b in ipairs(LEADERBOARD_BOARDS) do
-        if not ep.is_current() then return end
-        local st = s.leaderboards[b]
-        local cache = st.cache
-        local msg = cache and s.leaderboard_time_s < cache.expires_s and leaderboard_payload(s, cache) or nil
-        if not ep.is_current() then return end
-        if not msg or not send_leaderboard(s, cache, msg, ep) then
-          if not ep.is_current() then return end
-          st.waiting[ep.account_id] = ep
-          enqueue_board_refresh(s, b, nil, true)
-        end
-      end
-    end,
+    on_player_spawn = function(ep) send_player_boards(s, ep) end,
   })
   for _, ch in ipairs(SERVER_TO_CLIENT_CHANNELS) do
     local remote = new_remote_event(s, builder, ch)
@@ -958,7 +1009,7 @@ function Host.mount()
     accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, leaderboard_time_s = 0,
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
     snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},
-    leaderboards = {}, outbound = {}, control_queue = {}, deferred_tasks = {},
+    leaderboards = {}, coin_board = { waiting = {} }, outbound = {}, control_queue = {}, deferred_tasks = {},
     account_generations = {}, pending_joins = {}, initial_joins = {},
   }
   ---@cast s SnakeHostSession

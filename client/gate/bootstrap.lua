@@ -1951,6 +1951,7 @@ local function create_leaderboard_toggle(s, fac)
       s.board_open, s.panel_intent = true, nil
       mark_sync(s)
       flush_control(s)
+      if active_session == s and s.input then s.input:request_leaderboards() end
     end
   end
   return btn:on_click(cb) and btn or nil
@@ -2566,7 +2567,12 @@ local PANEL_CREATORS = {
     return p
   end,
   create_leaderboard_panel = function(s, fac, scope)
-    local p = UiKit.LeaderboardPanel.new(fac, scope and function() close_leaderboard(s) end)
+    local p = UiKit.LeaderboardPanel.new(fac, {
+      on_close = scope and function() close_leaderboard(s) end,
+      on_coins = function()
+        if s and active_session == s and s.input then s.input:request_leaderboards(true) end
+      end,
+    })
     if s ~= nil then subscribe_channel(s, fac, CH.LEADERBOARD, function(msg) p:apply_message(msg) end) end
     return p
   end,

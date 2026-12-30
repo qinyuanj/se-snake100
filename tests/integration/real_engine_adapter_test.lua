@@ -2194,6 +2194,52 @@ describe("真实引擎宿主接入与入口启动", function()
     assert.is_true(after_dispose.Visible)
   end)
 
+  it("平台入口按需读取投币榜且保留平台顺序，贡献未映射不冒用付费榜", function()
+    local queries = {}
+    fake.services.RankService = {
+      GetEmbedRankListAsync = function(_, kind)
+        queries[#queries + 1] = kind
+        return {
+          { rank_key = "zeta", ranking = 1, score = 13 },
+          { rank_key = "alpha", ranking = 2, score = 13 },
+        }
+      end,
+    }
+    boot(AUTO, { host = true })
+    local count = #engine.nodes
+    click("btn_toggle_leaderboard")
+    click("leaderboard_platform_contribution")
+    expect_ui({ "leaderboard_empty", "平台贡献榜暂未开放", "leaderboard_self", false })
+    same({}, queries)
+    click("leaderboard_platform_coins")
+    same({ "coin" }, queries)
+    expect_ui({ "leaderboard_podium_1_player", "zeta", "leaderboard_podium_2_player", "alpha",
+      "leaderboard_podium_2_value", "13", "leaderboard_self", false })
+    click("leaderboard_tab_revives")
+    click("leaderboard_platform_coins")
+    eq(1, #queries)
+    eq(count, #engine.nodes)
+  end)
+
+  it("选色未出生也能主动查两榜，完整榜领奖台与本人复用出生缓存", function()
+    fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, nil, 3, 17)
+    local kills, revives = fake:ordered_store("snake_kills"), fake:ordered_store("snake_revives")
+    kills.data["acc-1"], revives.data["acc-1"], revives.data.other = 17, 3, 6
+    boot(AUTO, { host = true })
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_modal_mask", true, "leaderboard_podium_1_value", "17",
+      "leaderboard_self_rank", "我的名次  1", "leaderboard_self_value", "17" })
+    click("leaderboard_tab_revives")
+    expect_ui({ "leaderboard_podium_1_player", "other", "leaderboard_self_rank", "我的名次  2",
+      "leaderboard_self_value", "3" })
+    key_down("Escape")
+    expect_ui({ "color_modal_mask", true })
+    click("color_3_button", false, "snap")
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_row_1_value", "6", "leaderboard_modal_mask", false })
+    same({ 1, 1 }, { HH.count_store_calls(kills, "GetSortedAsync"), HH.count_store_calls(revives, "GetSortedAsync") })
+  end)
+
   it("战斗开榜期间近场空格预缓冲保持 150 ms，完整榜仍阻断操控", function()
     for _, case in ipairs({ { 2, 0.149, 1 }, { 2, 0.151, 0 }, { 10, 0.1, 0 } }) do
       local input, dirs = mount_joystick(false)

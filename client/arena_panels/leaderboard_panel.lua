@@ -47,7 +47,8 @@ end
 
 ---@param factory ClientPanelFactory
 ---@return ClientLeaderboardPanel
-function LeaderboardPanel.new(factory, on_close)
+function LeaderboardPanel.new(factory, options)
+  options = options or {}
   local states, bviews, bviews_id, pviews = {}, {}, {}, {}
   for i, def in ipairs(BOARDS) do
     local pool_b, pool_v, entries = {}, {}, {}
@@ -80,7 +81,8 @@ function LeaderboardPanel.new(factory, on_close)
   }
   return PanelBase.base(factory, "LeaderboardPanel", REQUIRED_METHODS, {
     _m = { backing = backing, states = states, metrics = {}, chrome = {}, tabs = {}, rows = {}, podium = {},
-      on_close = on_close, battle = Spoke.State.new(false), shown = 0 },
+      on_close = options.on_close, on_coins = options.on_coins, battle = Spoke.State.new(false), shown = 0,
+      coins = { id = PLATFORM_META.COINS.id, entries = {}, entry_count = 0, revision = Spoke.State.new(0) } },
     _view = PanelBase.readonly(backing), _modal_rect = Layout.new_rect(),
     _visible = Spoke.State.new(true), _selected = Spoke.State.new(BOARDS[1].id),
     _revisions = { [BOARD_IDS.KILLS] = Spoke.State.new(0), [BOARD_IDS.REVIVES] = Spoke.State.new(0) },
@@ -117,6 +119,7 @@ function LeaderboardPanel:Init()
       self._selected:set(id)
       m.backing.selected_board = id
       PanelBase.sync(self)
+      if id == m.coins.id and m.on_coins then m.on_coins() end
     end)
     m.tabs[#m.tabs + 1] = { id = id, button = btn, platform = platform }
   end
@@ -139,6 +142,7 @@ function LeaderboardPanel:Init()
   m.content = PanelBase.create_container(self, "leaderboard_content", { parent = m.list }, "slot")
   for index = 1, MAX_ENTRIES do
     m.rows[index] = row(m.content, "leaderboard_row_" .. index)
+    m.coins.entries[index] = {}
   end
   m.mine = PanelBase.create_image(self, "leaderboard_self", PanelBase.card_opts(bg, C.CARD_SELECTED), "slot")
   m.rank = clbl(self, m.mine, "leaderboard_self_rank", C.TEXT_DARK, true, "left", "")
@@ -153,7 +157,7 @@ end
 function LeaderboardPanel:Update(source)
   PanelBase.assert_init(self, "LeaderboardPanel")
   if self._disposed then return self._view end
-  if type(source) == "table" and (source.type == MESSAGE_TYPES.LEADERBOARD
+  if type(source) == "table" and (source.type == MESSAGE_TYPES.LEADERBOARD or source.type == MESSAGE_TYPES.COIN_LEADERBOARD
     or (source.type == nil and source.board ~= nil and source.entries ~= nil)) then
     self:apply_message(source)
   else
@@ -167,11 +171,30 @@ local function valid_name(name)
     and not name:find("\0", 1, true))
 end
 
+local function apply_coins(panel, message)
+  local valid, err = Protocol.validate_message(message)
+  if not valid then return false, err end
+  local coins = panel._m.coins
+  if coins.seq and message.seq < coins.seq then return false, "stale_leaderboard_version" end
+  coins.seq, coins.available = message.seq, message.available
+  coins.entry_count = message.available and #message.entries or 0
+  for index = 1, coins.entry_count do
+    local item, row = message.entries[index], coins.entries[index]
+    row.rank_text, row.display_text, row.value_text = number_text(item.rank), item.display_name, number_text(item.value)
+  end
+  PanelBase.bump(coins.revision)
+  PanelBase.sync(panel)
+  return true
+end
+
 ---@param message table?
 ---@return boolean, string?
 function LeaderboardPanel:apply_message(message)
   PanelBase.assert_init(self, "LeaderboardPanel")
   if self._disposed then return false, "disposed" end
+  if type(message) == "table" and message.type == MESSAGE_TYPES.COIN_LEADERBOARD then
+    return apply_coins(self, message)
+  end
   if type(message) ~= "table" or (message.type ~= nil and message.type ~= MESSAGE_TYPES.LEADERBOARD) then
     return false, ERRORS.INVALID_PAYLOAD
   end
@@ -358,11 +381,16 @@ function LeaderboardPanel:attach_spoke(builder)
     for _, platform in ipairs(PLATFORM_BOARDS) do
       if platform.meta.id == id then empty = platform.capability_text end
     end
+    if id == st.coins.id then
+      effect:d(st.coins.revision)
+      if st.coins.available then empty = EMPTY_BOARD_TEXT end
+      board = st.coins
+    end
     expect(panel, st.empty, "set_visible", visible and (not board or board.entry_count == 0))
     expect(panel, st.empty, "set_text", empty)
     project_entries(panel, board, battle)
     local mine = board and board.self_entry
-    set_visible_list(panel, st.personal, board ~= nil)
+    set_visible_list(panel, st.personal, st.states[id] ~= nil)
     expect(panel, st.rank, "set_text", "我的名次  " .. personal_rank(mine))
     expect(panel, st.value, "set_text", mine and number_text(mine.value) or "—")
   end)
