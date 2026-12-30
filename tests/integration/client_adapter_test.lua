@@ -105,7 +105,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
     raw(CH.SNAPSHOT, snap_wire)
     assert.is_true(#msgs == 1 and msgs[1].tick == 5 and after_err == 1)
     fire(event_msg(2))
-    local mismatched = assert(snap_wire:gsub('"version":3', '"version":2', 1))
+    local mismatched = assert(snap_wire:gsub('"version":4', '"version":2', 1))
     assert.is_true(#msgs == 2 and msgs[2].type == MT.EVENT and snap_wire ~= mismatched)
     for _, bad in ipairs({
       { CH.SNAPSHOT, mismatched }, { CH.SNAPSHOT, "not-json" },
@@ -301,7 +301,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
       and received[3].type == MT.SNAPSHOT and received[3].tick == Protocol.SNAPSHOT.INTERVAL_TICKS + 1
       and received[4].type == MT.SNAPSHOT and player_count(received[4]) == 1 and #boards >= 2)
     fields(received[4].snakes[1], { account_id = "acc-1", color_index = 7 })
-    local mismatched = assert(valid_wire:gsub('"version":3', '"version":2', 1))
+    local mismatched = assert(valid_wire:gsub('"version":4', '"version":2', 1))
     assert.are_not.equal(valid_wire, mismatched)
     fake:remote(CH.COMMAND):FireServer(mismatched)
     fake:advance_time(step_s)

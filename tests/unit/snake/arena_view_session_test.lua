@@ -274,7 +274,7 @@ describe("client ArenaView 宿主集成", function()
           death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
           available_modes = { Protocol.REVIVE_MODES.FREE, Protocol.REVIVE_MODES.KEEP_REVIVE } } },
     })))
-    for _, p in ipairs({ wire, assert(wire:gsub('"version":3', '"version":2', 1)), "not-json" }) do
+    for _, p in ipairs({ wire, assert(wire:gsub('"version":4', '"version":2', 1)), "not-json" }) do
       fake:remote(CH.SNAPSHOT):FireAllClients(p)
     end
     local factory, bad_ok, bad_err = FakeVisualFactory.new(), BS.attach_visual_factory({ factory = 42 })

@@ -1,7 +1,7 @@
 -- 协议层单一真源：版本、通道、边界、枚举与纯声明式消息模式定义（零反向依赖）。
 local RulesConfig = require("common.arena_rules.api").Config
 
-local VERSION = 3
+local VERSION = 4
 -- 满员性能定标协议配置（ADR-0002）：模拟保持 30 Hz，快照按 10 Hz 广播并按本地蛇头裁剪（含边界迟滞）。
 local SNAPSHOT = {
   BROADCAST_HZ = 10, CLIP_ENABLED = true, CLIP_RADIUS_M = 50, CLIP_HYSTERESIS_M = 4, POSITION_DECIMALS = 3,
@@ -201,7 +201,7 @@ local LOCAL_PLAYER_SCHEMA = t_obj({
     { "remaining_ticks", TICKS }, { "total_ticks", TICKS },
     { "death_x_m", COORD }, { "death_y_m", COORD }, { "available_modes", t_arr(REVIVE_MODE_ENUM, 3) },
     { "death_cause", DEATH_CAUSE_ENUM }, { "pre_death_score", COUNT },
-    { "pre_death_segments", t_int(1, LIMITS.MAX_SEGMENTS) }, { "pre_death_held_skill", SKILL_ENUM, true },
+    { "pre_death_segments", t_int(0, LIMITS.MAX_SEGMENTS) }, { "pre_death_held_skill", SKILL_ENUM, true },
   }), true },
   { "last_input_seq", t_int(0, LIMITS.MAX_SEQ), true },
 })
