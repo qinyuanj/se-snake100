@@ -117,8 +117,18 @@ local function assert_clean(nodes, sw, sh, label)
     if nd:is_effectively_visible() then
       vis_cnt = vis_cnt + 1
       local r, name = nd:world_rect(), tostring(nd.name)
-      push(r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5, "越界: " .. name)
       push(r.w <= 0 or r.h <= 0, "零尺寸: " .. name)
+      local parent = nd.parent
+      while parent do
+        if parent.kind == "EUIListView" and parent.ClippingEnabled then
+          local clip = parent:world_rect()
+          push(r.x < clip.x or r.x + r.w > clip.x + clip.w, "横向裁切: " .. name)
+          local top = math.max(r.y, clip.y)
+          r.h, r.y = math.max(0, math.min(r.y + r.h, clip.y + clip.h) - top), top
+        end
+        parent = parent.parent
+      end
+      push(r.h > 0 and (r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5), "越界: " .. name)
       push(nd.kind == "EUITextLabel" and nd.FontSize < UiKit.Layout.MIN_FONT_SIZE, "字号过小: " .. name)
       if nd.kind == "EUIImage" and (name:match("^skill_cast_icon") or (nd.Image and nd.Image ~= "")) then
         local meta = UiKit.Tokens.ASSET_META[nd.Image]
@@ -142,7 +152,7 @@ local function assert_clean(nodes, sw, sh, label)
         push(st.top + st.bottom >= r.h or st.left + st.right >= r.w, "九宫格折叠: " .. name)
       end
       if nd.name:match("_price_icon$") then push(nd.TouchEnabled == true, "价格图标拦截触控: " .. name) end
-      if nd.kind == "EUITextLabel" or nd.kind == "EUIButton" or name:match("_price_icon$") ~= nil then
+      if r.h > 0 and (nd.kind == "EUITextLabel" or nd.kind == "EUIButton" or name:match("_price_icon$") ~= nil) then
         inter[#inter + 1] = { name = name, rect = r }
       end
     end
@@ -908,6 +918,26 @@ describe("全态 UI 几何与 Token 守卫", function()
     factory:dispose()
   end)
 
+  it("矮屏与竖屏战斗榜至少显示一整行，极限个人名次和累计值不截字", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.LeaderboardPanel.new(factory):Init()
+    local nodes, message = factory.nodes, full_lb_msg("kills", 2)
+    message.self_entry = { ranked = true, rank = 1000000, value = 1000000000 }
+    panel:set_battle(true)
+    panel:apply_message(message)
+    for _, viewport in ipairs({ { 844, 390 }, { 720, 1280 }, { 960, 540 }, { 800, 480 }, { 1920, 1080 } }) do
+      local width, height = viewport[1], viewport[2]
+      assert.is_true(panel:Relayout(width, height))
+      local tag = width .. "x" .. height
+      assert.is_true(nodes.leaderboard_list:world_rect().h >= nodes.leaderboard_row_1_rank:world_rect().h, tag)
+      assert_text_fits(nodes.leaderboard_self_rank, tag)
+      assert_text_fits(nodes.leaderboard_self_value, tag)
+      assert_clean(factory.order, width, height, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
   it("十二档画幅下四榜选择零越界零重叠且保持节点句柄", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
@@ -918,18 +948,39 @@ describe("全态 UI 几何与 Token 守卫", function()
       local count, handles, n = f.create_count, {}, f.nodes
       for i, nd in ipairs(f.order) do handles[i] = nd end
       for _, b in ipairs({ "kills", "revives", "contribution", "coins" }) do
-        assert.is_true(n["leaderboard_tab_" .. b]:simulate_click())
+        local platform = b == "contribution" or b == "coins"
+        local button = n[(platform and "leaderboard_platform_" or "leaderboard_tab_") .. b]
+        assert.is_true(button:simulate_click())
         local tag = sw .. "x" .. sh
-        assert_text_fits(n["leaderboard_tab_" .. b], tag, 8)
+        assert_text_fits(button, tag, 8)
         assert_text_fits(n.leaderboard_title, tag)
-        assert_text_fits(n.leaderboard_subtitle, tag)
+        assert_text_fits(n.leaderboard_close, tag)
         assert_clean(f.order, sw, sh, b)
-        assert.is_true(n.leaderboard_kills_row_1_value.Visible == (b == "kills")
-          and n.leaderboard_revives_row_1_value.Visible == (b == "revives")
-          and n.leaderboard_platform_contribution_card.Visible == (b == "contribution")
-          and n.leaderboard_platform_coins_card.Visible == (b == "coins") and f.create_count == count)
+        assert.are.equal(b, p:view().selected_board)
+        assert.are.equal(not platform, n.leaderboard_podium_1.Visible)
+        assert.are.equal(not platform, n.leaderboard_list.Visible)
+        assert.are.equal(count, f.create_count)
         for i, nd in ipairs(handles) do assert.are.equal(nd, f.order[i]) end
       end
+      p:set_battle(true)
+      local frame = UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local rect = n.leaderboard_modal_bg:world_rect()
+      assert.is_false(n.leaderboard_modal_mask.Visible)
+      assert.is_false(n.leaderboard_platform_coins.Visible or n.leaderboard_platform_contribution.Visible)
+      for _, key in ipairs({ "scene_core", "joystick", "skill_button", "skill_button_caption", "core_top_right", "core_top_left" }) do
+        assert.is_false(overlaps(rect, frame[key]), key .. " " .. sw .. "x" .. sh)
+      end
+      assert.is_true(rect.y + rect.h + 4 <= frame.skill_button_caption.y, "浮层须在技能名签上方留空 " .. sw .. "x" .. sh)
+      assert.is_true(rect.w <= sw * 0.36 and rect.h <= sh * 0.47)
+      if sw == 1920 and sh == 1080 then
+        assert.is_true(rect.w >= 560 and rect.h >= 480 and rect.y + rect.h <= sh - 380)
+      end
+      assert.is_true(n.leaderboard_list:world_rect().h >= n.leaderboard_row_1_rank:world_rect().h)
+      assert_text_fits(n.leaderboard_tab_kills, "人屠榜", 8)
+      assert_text_fits(n.leaderboard_tab_revives, "复活榜", 8)
+      assert_clean(f.order, sw, sh, "战斗榜")
+      assert.are.equal(count, f.create_count)
       p:dispose()
       f:dispose()
       for _, nd in ipairs(handles) do assert.is_true(nd.disposed) end
