@@ -435,6 +435,83 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end
 
+  it("操作设置从默认手位打开，纯图标只隐藏名签且本次会话保持", function()
+    boot(ACC_AUTO, { res = { x = 1920, y = 1080 } })
+    snap(1, nil, SKILLS.INK_BOMB)
+    local button = skill_btn()
+    ok_t(js_enabled())
+    same({ 1584, 92, 224, 224 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    expect_ui({ "btn_settings", VT_ON, "skill_cast_badge", true })
+    click("btn_settings")
+    expect_ui({
+      "pref_size_text", "技能键：标准", "pref_hand_text", "右手技能", "pref_density_text", "信息：紧凑",
+      "pref_caption_text", "独立名签", "pref_x_text", "水平 0", "pref_y_text", "垂直 0",
+    })
+    click("pref_caption")
+    expect_ui({ "pref_caption_text", "纯图标", "skill_cast_caption", false, "skill_cast_badge", false })
+    click("btn_settings")
+    expect_ui({ "pref_caption", { Visible = false, TouchEnabled = false }, "hud_card_bg", true })
+    snap(2, nil, SKILLS.INK_BOMB)
+    same({ 1584, 92, 224, 224 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    ok_t(skill_btn_ready())
+    click("btn_settings")
+    expect_ui({ "pref_caption_text", "纯图标" })
+    click("pref_caption")
+    expect_ui({ "skill_cast_caption", true, "skill_cast_badge", true })
+  end)
+
+  it("操作设置读写独立副本，尺寸、微调和完整属性重排在重进后保留", function()
+    local saved = {
+      skill_button_size = "超大", handedness = false, hud_density = {}, skill_caption_mode = 1,
+      skill_button_offset = { x = 0 / 0, y = math.huge },
+    }
+    local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
+      read = function() return saved end,
+      write = function(_, value) saved = value end,
+    } }
+    local function enter()
+      boot(options, { res = { x = 1920, y = 1080 } })
+      snap(1, nil, SKILLS.INK_BOMB)
+      click("btn_settings")
+    end
+    enter()
+    expect_ui({
+      "pref_size_text", "技能键：标准", "pref_hand_text", "右手技能", "pref_density_text", "信息：紧凑",
+      "pref_caption_text", "独立名签", "pref_x_text", "水平 0", "pref_y_text", "垂直 0",
+    })
+    local count = #engine.created
+    click("pref_size")
+    eq(264, skill_btn().Size.x)
+    click("pref_x_minus")
+    click("pref_y_plus")
+    click("pref_density")
+    click("pref_caption")
+    same({
+      skill_button_size = "large", handedness = "right", hud_density = "full", skill_caption_mode = "icon_only",
+      skill_button_offset = { x = -16, y = 16 },
+    }, saved)
+    eq(count, #engine.created)
+    enter()
+    expect_ui({ "pref_size_text", "技能键：大号", "pref_density_text", "信息：完整", "skill_cast_badge", false })
+    local button = skill_btn()
+    same({ 1548, 56, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    click("btn_settings")
+    local speed, value = req("stat_speed_caption"), req("stat_speed_value")
+    ok_t(speed.Position.y >= value.Position.y + value.Size.y)
+    saved.skill_button_offset.x, saved.skill_button_offset.y = 10000, -10000
+    enter()
+    expect_ui({ "pref_x_text", "水平 48", "pref_y_text", "垂直 -48" })
+    click("pref_x_plus")
+    click("pref_y_minus")
+    expect_ui({ "pref_x_text", "水平 48", "pref_y_text", "垂直 -48" })
+    options.preference_store.read = function() error("不可读") end
+    options.preference_store.write = function() error("不可写") end
+    enter()
+    click("pref_size")
+    click("btn_settings")
+    eq(264, skill_btn().Size.x)
+  end)
+
   it("入口挂载、envelope 拒错版本、ENTER_ROOM 重试、Host 生命周期、LOADING/Task/零 GM 与复活闭环", function()
     boot(false)
     package.loaded["server.main"], package.loaded["client.main"] = nil, nil

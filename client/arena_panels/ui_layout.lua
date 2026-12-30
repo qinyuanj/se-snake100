@@ -16,6 +16,8 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field h number
 
 ---@class ClientUiLayoutFrame
+---@field preferences table
+---@field applied_preferences table?
 ---@field width number
 ---@field height number
 ---@field scale number
@@ -94,7 +96,8 @@ local Layout = {
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
   JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 224, SKILL_BUTTON_MIN_SIZE = 120,
   SKILL_CENTER_RIGHT = 224, SKILL_CENTER_BOTTOM = 204, SKILL_DISC_SIZE = 208, SKILL_ICON_SIZE = 144,
-  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4,
+  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4, LARGE_BUTTON_SIZE = 264,
+  OFFSET_LIMIT = 48, OFFSET_STEP = 16,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
   GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
@@ -139,13 +142,31 @@ function Layout.rect_right(rect) return rect.x + rect.w end
 ---@return number
 function Layout.rect_bottom(rect) return rect.y + rect.h end
 
----@return ClientUiLayoutFrame
-function Layout.new_frame()
+local function bounded_offset(value)
+  if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return 0 end
+  return math.max(-Layout.OFFSET_LIMIT, math.min(Layout.OFFSET_LIMIT, round4(value)))
+end
+
+function Layout.preferences(raw)
+  local source = type(raw) == "table" and raw or {}
+  local shift = type(source.skill_button_offset) == "table" and source.skill_button_offset or {}
   return {
+    skill_button_size = source.skill_button_size == "large" and "large" or "standard",
+    skill_button_offset = { x = bounded_offset(shift.x), y = bounded_offset(shift.y) },
+    handedness = source.handedness == "left" and "left" or "right",
+    hud_density = source.hud_density == "full" and "full" or "compact",
+    skill_caption_mode = source.skill_caption_mode == "icon_only" and "icon_only" or "caption",
+  }
+end
+
+---@return ClientUiLayoutFrame
+function Layout.new_frame(raw)
+  return {
+    preferences = Layout.preferences(raw),
     width = 0, height = 0, scale = 1, core_scale = 1, is_wide = false, is_portrait = false,
     safe_x = 0, safe_bottom = 0, margin = 0, bottom_margin = 0, top_left_inset = 0, top_right_inset = 0,
     modal_top = 0, modal_avail_width = 0, modal_avail_height = 0, content_left = 0,
-    scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(),
+    scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(), settings_toggle = Layout.new_rect(),
     hud_top = 0, hud_pad = 0, hud_primary_height = 0, hud_attribute_height = 0, hud_row_gap = 0,
     badge_width = 0, badge_height = 0, badge_gap = 0,
     badge_icon = Layout.new_rect(), badge_name = Layout.new_rect(),
@@ -211,10 +232,13 @@ local function hand_controls(frame)
   local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
   local joy = s4(Layout.JOYSTICK_SIZE, action_scale, Layout.JOYSTICK_MIN_SIZE)
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
-  local scale = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
+  local pref = frame.preferences
+  local base = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
+  local scale = pref.skill_button_size == "large" and base * Layout.LARGE_BUTTON_SIZE / Layout.SKILL_BUTTON_SIZE or base
   local side = round4(Layout.SKILL_BUTTON_SIZE * scale)
-  local cx = sw - math.max(round4(Layout.SKILL_CENTER_RIGHT * scale), margin + side / 2)
-  local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * scale), bmargin + side / 2)
+  local shift = pref.skill_button_offset
+  local cx = sw - math.max(round4(Layout.SKILL_CENTER_RIGHT * base) - round4(shift.x * base), margin + side / 2)
+  local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * base) - round4(shift.y * base), bmargin + side / 2)
   set_rect(frame.skill_button, cx - side / 2, cy - side / 2, side, side)
   centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
   centered_square(frame.skill_button_icon, side, round4(Layout.SKILL_ICON_SIZE * scale))
@@ -258,6 +282,7 @@ local function persistent_info(frame)
   frame.hud_top, frame.hud_pad, frame.hud_row_gap = hud_top, pad, s4(Layout.HUD_ROW_GAP, scale, Tokens.GRID)
   frame.hud_primary_height = s4(Tokens.FONT_SIZE.HEADING + GAP_SM, scale, 24)
   frame.hud_attribute_height = s4(Tokens.FONT_SIZE.CAPTION + GAP_SM, scale, 20)
+  if frame.preferences.hud_density == "full" then frame.hud_attribute_height = frame.hud_attribute_height * 2 end
   local core_h = pad * 2 + frame.hud_primary_height + frame.hud_row_gap + frame.hud_attribute_height
   set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
   badge_grid(frame, hud_top + core_h + gap)
@@ -269,13 +294,25 @@ local function persistent_info(frame)
   local gmw = s4(Layout.GM_TOGGLE_WIDTH, scale, 80)
   local gmh = s4(Layout.GM_TOGGLE_HEIGHT, scale, Layout.GM_TOGGLE_MIN_HEIGHT)
   set_rect(frame.gm_toggle, Layout.rect_right(frame.hud_card) + gap, hud_top, gmw, gmh)
+  set_rect(frame.settings_toggle, Layout.rect_right(frame.gm_toggle) + gap, hud_top, gmw, gmh)
+end
+
+function Layout.setting_row(frame, index, column)
+  local gap = s4(GAP_SM, frame.scale, Tokens.GRID)
+  local height = s4(Layout.TOGGLE_HEIGHT, frame.scale, 28)
+  local left, width = frame.hud_card.x, frame.hud_card.w
+  local top = frame.hud_top + (index - 1) * (height + gap)
+  if column == "minus" then return left, top, height, height end
+  if column == "plus" then return left + width - height, top, height, height end
+  if column == "label" then return left + height, top, width - height * 2, height end
+  return left, top, width, height
 end
 
 local function overlays(frame)
   local sw, scale, gap = frame.width, frame.scale, s4(Layout.GAP, frame.scale, 8)
   frame.modal_avail_width = sw - frame.margin * 2
   frame.modal_avail_height = frame.height - frame.modal_top - frame.bottom_margin
-  local left, right = Layout.rect_right(frame.gm_toggle) + gap, frame.leaderboard_toggle.x - gap
+  local left, right = Layout.rect_right(frame.settings_toggle) + gap, frame.leaderboard_toggle.x - gap
   local bw = math.max(1, math.min(floor4(right - left), round4(420 * scale)))
   local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
@@ -291,13 +328,14 @@ end
 
 function Layout.compute_into(sw, sh, frame)
   if not valid_resolution(sw) or not valid_resolution(sh) or type(frame) ~= "table" then return false end
-  if sw == frame.width and sh == frame.height then return true end
+  if sw == frame.width and sh == frame.height and frame.applied_preferences == frame.preferences then return true end
   device_bounds(frame, sw, sh)
   native_controls(frame)
   hand_controls(frame)
   protect_scene(frame)
   persistent_info(frame)
   overlays(frame)
+  frame.applied_preferences = frame.preferences
   return true
 end
 
@@ -330,6 +368,9 @@ function Layout.hud_stat(frame, index)
   local top = primary and pad or pad + frame.hud_primary_height + gap
   local height = primary and frame.hud_primary_height or frame.hud_attribute_height
   local caption = font(Tokens.FONT_SIZE.CAPTION, frame.scale)
+  if not primary and frame.preferences.hud_density == "full" then
+    return left, top, right - left, left, right - left, height / 2, caption, caption, top + height / 2
+  end
   local value = primary and font(Tokens.FONT_SIZE.HEADING, frame.scale) or caption
   local label_width = floor4(caption * (index == 2 and 3 or 2) + Tokens.GRID - 1)
   return left, top, label_width, left + label_width, right - left - label_width, height, caption, value

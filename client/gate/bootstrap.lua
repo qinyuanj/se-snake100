@@ -319,6 +319,8 @@ function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTou
 ---@field _world table
 ---@field _layout { width: number, height: number }
 ---@field layout_frame ClientUiLayoutFrame?
+---@field layout_preferences SpokeState?
+---@field change_preferences fun(value: table)?
 ---@field _cleanups unknown[]
 ---@field _session ClientBootstrapSession?
 ---@field _slot_key string?
@@ -2008,7 +2010,7 @@ local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPS
 local channel = Channel.new()
 ---@type ClientArenaView?
 local pending_render_dispose = nil
----@type fun(builder: ClientPanelScope, s: ClientBootstrapSession)
+---@type fun(builder: ClientPanelScope, s: ClientBootstrapSession, store: table?)
 local install_auto_mount
 
 local function dispose_arena_view(av)
@@ -2294,7 +2296,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end
     pcall(refresh_resolution, s)
     if root.options.auto_mount == true then
-      install_auto_mount(builder, s)
+      install_auto_mount(builder, s, root.options.preference_store)
       s.waiting_for_room = true
     end
 
@@ -2666,9 +2668,17 @@ local function relayout_slot(slot, frame, w, h)
   slot.lw, slot.lh = w, h
 end
 
-install_auto_mount = function(builder, s)
+install_auto_mount = function(builder, s, store)
   -- 保留极简 Dock 托管动态槽位：冷启动延迟补挂发生在 Init 之后，必须经 Dock 创建未封存子 scope。
-  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(), PANEL_CREATORS
+  local loaded, saved = pcall(function() return store and store:read() end)
+  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(loaded and saved), PANEL_CREATORS
+  local preferences = Spoke.State.new(frame.preferences)
+  local function change_preferences(value)
+    if active_session ~= s then return end
+    frame.preferences = value
+    preferences:set(value)
+    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
+  end
   ---@type table[]
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
@@ -2699,6 +2709,8 @@ install_auto_mount = function(builder, s)
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
     fac.layout_frame = frame
+    fac.layout_preferences = preferences
+    if slot.key == "hud_panel" then fac.change_preferences = change_preferences end
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
     assert(res, err or "ui_slot_unavailable")

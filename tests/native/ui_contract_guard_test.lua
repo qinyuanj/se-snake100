@@ -17,6 +17,7 @@ local PANEL_FILES = {
   "client/arena_panels/hud_panel.lua", "client/arena_panels/color_panel.lua",
   "client/arena_panels/leaderboard_panel.lua", "client/arena_panels/revive_panel.lua",
   "client/arena_panels/gm_panel.lua", "client/arena_panels/revive_shop.lua",
+  "client/arena_panels/hud_settings.lua",
 }
 -- 独立字面量清单：GM 五个 Tab 的 ID 契约来自 ADR-0004，不从被测面板读取 GmConfig 自证。
 local GM_TAB_IDS = { "attr", "body", "skill", "immortal", "quick" }
