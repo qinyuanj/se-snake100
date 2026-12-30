@@ -1694,6 +1694,30 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(SKILL_UI.FireRing[2], req("skill_scene_1_icon", true).Image)
   end)
 
+  it("场景图标节点释放失败保留引用，dispose 返回错误并可重试完成", function()
+    for _, mode in ipairs({ "throw", "false" }) do
+      boot(ACC_AUTO)
+      snap(1, nil, SKILLS.INK_BOMB, nil, SNAP_DT)
+      local scene, icon = req("skill_scene_1"), req("skill_scene_1_icon")
+      local orig, refuse = scene.RemoveFromParent, true
+      scene.RemoveFromParent = function(self)
+        if refuse then
+          if mode == "throw" then error("场景节点移除失败") end
+          return false
+        end
+        return orig(self)
+      end
+      local ok, err = Boot.dispose()
+      assert.is_false(ok, mode)
+      ok_t(type(err) == "string" and #err > 0, mode)
+      ok_t(not scene.removed_from_parent, mode .. " 未释放节点引用须保留")
+      refuse = false
+      ok_t(Boot.dispose(), mode .. " 再次 dispose 应重试成功")
+      ok_t(scene.removed_from_parent and icon.removed_from_parent, mode)
+      ok_t(Boot.dispose(), mode .. " 重复 dispose 幂等")
+    end
+  end)
+
   it("技能按钮拒写期间切换或清空技能，恢复时只应用最新值", function()
     boot(ACC_AUTO)
     snap(1)

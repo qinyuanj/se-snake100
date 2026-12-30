@@ -65,7 +65,11 @@ end
 
 local function safe_release(obj)
   local fn = obj ~= nil and (obj.Disconnect or obj.RemoveFromParent or obj.Destroy or obj.dispose) or nil
-  if fn ~= nil then fn(obj) end
+  if fn == nil then return true end
+  local ok, res, err = pcall(fn, obj)
+  if not ok then return false, tostring(res) end
+  if res == false then return false, err or "release_failed" end
+  return true
 end
 
 local function retain(list, rel, res)
@@ -74,10 +78,28 @@ local function retain(list, rel, res)
 end
 
 local function release_all(list)
-  while #list > 0 do
-    local res, rel = table.remove(list), table.remove(list)
-    pcall(rel, res)
+  local all_ok, first_err, keep, n = true, nil, {}, #list
+  for i = n, 2, -2 do
+    local rel, res = list[i - 1], list[i]
+    local ok, done, err = pcall(rel, res)
+    if not (ok and done ~= false) then
+      all_ok = false
+      keep[i - 1], keep[i] = rel, res
+      if first_err == nil then
+        if not ok then first_err = tostring(done)
+        elseif type(err) == "string" and #err > 0 then first_err = err
+        elseif type(done) == "string" and #done > 0 then first_err = done
+        else first_err = "release_failed" end
+      end
+    end
   end
+  for i = n, 2, -2 do list[i - 1], list[i] = nil, nil end
+  if not all_ok then
+    for i = 1, n, 2 do
+      if keep[i] ~= nil then list[#list + 1], list[#list + 2] = keep[i], keep[i + 1] end
+    end
+  end
+  return all_ok, first_err
 end
 
 local function resolve_world(need_cam)
@@ -451,8 +473,7 @@ function EuiUiFactory:_stop_panel_writes() self._writes_stopped = true end
 
 function EuiUiFactory:dispose()
   self._disposed, self._writes_stopped = true, true
-  release_all(self._cleanups)
-  return true
+  return release_all(self._cleanups)
 end
 
 function EuiUiFactory:_flush_panel() if self._session and self._slot_key then flush_control(self._session) end end
@@ -763,8 +784,9 @@ function SceneSkills.create(pool)
   local factory = new_ui_factory(nil, pool.world, 0, 0)
   local ok, slot = pcall(SceneSkills.build, factory, pool.manager, pool.count + 1)
   if not ok then
-    factory:dispose()
-    print("场景技能图标创建失败，保留模型: " .. tostring(slot))
+    local disposed, derr = factory:dispose()
+    if not disposed then retain(pool.cleanups, EuiUiFactory.dispose, factory) end
+    print("场景技能图标创建失败，保留模型: " .. tostring(slot) .. (disposed and "" or ("（释放待重试：" .. tostring(derr) .. "）")))
     return nil
   end
   pool.count = pool.count + 1
@@ -1016,8 +1038,11 @@ end
 
 local function dispose_visual_pool(fac)
   fac._disposing = true
-  if fac._scene_skills then release_all(fac._scene_skills.cleanups) end
-  local all_ok = true
+  local all_ok, first_err = true, nil
+  if fac._scene_skills then
+    local ok, err = release_all(fac._scene_skills.cleanups)
+    if not ok then all_ok, first_err = false, err end
+  end
   local buckets = fac._pool_buckets
   if buckets ~= nil then
     for key, list in pairs(buckets) do
@@ -1027,6 +1052,7 @@ local function dispose_visual_pool(fac)
         if not destroy_raw_unit(entry.unit) then
           rem[#rem + 1] = entry
           all_ok = false
+          first_err = first_err or "destroy_failed"
         else
           fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
         end
@@ -1041,11 +1067,12 @@ local function dispose_visual_pool(fac)
       if not destroy_raw_unit(failed[i]) then
         rem[#rem + 1] = failed[i]
         all_ok = false
+        first_err = first_err or "destroy_failed"
       end
     end
     fac._pool_failed_destroy = rem
   end
-  return all_ok
+  return all_ok, first_err
 end
 
 local function destroy_handle_raw(self)
@@ -2146,17 +2173,21 @@ local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPS
 local channel = Channel.new()
 ---@type ClientArenaView?
 local pending_render_dispose = nil
+local pending_render_dispose_error = nil
 ---@type fun(builder: ClientPanelScope, s: ClientBootstrapSession, store: table?)
 local install_auto_mount
 
 local function dispose_arena_view(av)
   local ok, done, err = pcall(av.dispose, av)
   if ok and done then
-    pending_render_dispose = nil
+    pending_render_dispose, pending_render_dispose_error = nil, nil
     return true
   end
   pending_render_dispose = av
-  return false, err or "render_dispose_failed"
+  local why = ok and ((type(err) == "string" and #err > 0) and err
+    or (type(done) == "string" and #done > 0) and done or "render_dispose_failed") or tostring(done)
+  pending_render_dispose_error = why
+  return false, why
 end
 
 local function flush_ui(session)
@@ -2544,7 +2575,9 @@ function Bootstrap.dispose()
     channel:dispose()
   end
   channel = Channel.new()
-  if pending_render_dispose ~= nil then return false, err or "render_dispose_failed" end
+  if pending_render_dispose ~= nil then
+    return false, pending_render_dispose_error or err or "render_dispose_failed"
+  end
   return cleaned, err
 end
 
