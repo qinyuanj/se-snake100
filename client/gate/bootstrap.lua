@@ -584,9 +584,12 @@ local function sync_pickup_halo(self, desc, us, defer_show)
       fresh = true
     end
   end
-  if fresh or self._halo_r ~= color.r or self._halo_g ~= color.g or self._halo_b ~= color.b then
-    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(color.r, color.g, color.b))
-    self._halo_r, self._halo_g, self._halo_b = color.r, color.g, color.b
+  local skill = T.SKILLS[desc.pickup_kind]
+  local red, green, blue = color.r, color.g, color.b
+  if skill then red, green, blue = skill.color[1], skill.color[2], skill.color[3] end
+  if fresh or self._halo_r ~= red or self._halo_g ~= green or self._halo_b ~= blue then
+    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(red, green, blue))
+    self._halo_r, self._halo_g, self._halo_b = red, green, blue
   end
   if fresh or self._halo_alpha ~= alpha then
     pcall(write_raw, hu, "ModelAlpha", nil, alpha)
@@ -2173,7 +2176,9 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     else
       aid = Kernel.AccountToken.encode(aid)
     end
-    local av = assert(ArenaView.new({ local_account_id = aid, config = root.options.visual_config }))
+    local av = assert(ArenaView.new({
+      local_account_id = aid, config = root.options.visual_config, skill_specs = T.SKILLS,
+    }))
     s.local_account_id, s.arena_view = aid, av
     s.input = Input.new({ send = function(msg)
       if active_session ~= s then return false, "not_initialized" end

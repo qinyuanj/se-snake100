@@ -77,6 +77,8 @@ local function new_entry(self, kind, phase, layer, owner_id, app_key, res_key)
   local appearance = self._appearance:resolve(resolved_key)
   local b = { id = next_id, kind = kind, active = true, phase = phase, layer = layer, owner_id = owner_id }
   for i = 1, #APPEARANCE_FIELDS do b[APPEARANCE_FIELDS[i]] = appearance[APPEARANCE_FIELDS[i]] end
+  local skill = self._skill_specs and self._skill_specs[app_key]
+  if skill then b.icon_id = skill.icon end
   if res_key ~= nil and res_key ~= resolved_key then
     local res = self._appearance:resolve(res_key)
     b.effect_id, b.audio_id, b.icon_id = res.effect_id, res.audio_id, res.icon_id
@@ -158,7 +160,7 @@ function EntityModel.new(options)
   local opts = type(options) == "table" and options or EMPTY
   local descriptors, heads, held_skills, pickups, heading_cues = {}, {}, {}, {}, {}
   return setmetatable({
-    _appearance = opts.appearance, _generation = 0, _next_id = 0,
+    _appearance = opts.appearance, _skill_specs = opts.skill_specs, _generation = 0, _next_id = 0,
     _entries = {}, _descriptors = descriptors, _descriptor_view = ro(descriptors),
     _heads = heads, _segments = {}, _held_skills = held_skills, _pickups = pickups,
     _heading_cues = heading_cues,

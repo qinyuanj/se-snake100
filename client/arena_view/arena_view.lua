@@ -226,7 +226,7 @@ function ArenaView.new(options)
   options = options or {}
   local app = Appearance.new(options.config)
   local proj = Projection.new(options)
-  local entity_model = EntityModel.new({ appearance = app })
+  local entity_model = EntityModel.new({ appearance = app, skill_specs = options.skill_specs })
   local feedback = FeedbackRouter.new(app)
   local visual_model = VisualModel.new({
     appearance = app,
