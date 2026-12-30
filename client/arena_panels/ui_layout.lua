@@ -51,6 +51,7 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field hud_card ClientUiRect
 ---@field hud_status ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
+---@field board_metrics table
 ---@field settings_toggle ClientUiRect
 ---@field settings_height number
 ---@field joystick ClientUiRect
@@ -115,6 +116,9 @@ local function set_rect(rect, x, y, width, height)
 end
 
 local GAP_SM = 8
+local BOARD_WIDTH_RATIO, BOARD_HEIGHT_RATIO, BOARD_MAX_WIDTH = 0.36, 0.47, 680
+local BOARD_LIMITS = require("common.arena_messages.api").Protocol.LIMITS
+local SELF_RANK_CHARS, SELF_VALUE_CHARS = 5 + #tostring(BOARD_LIMITS.MAX_RANK), #tostring(BOARD_LIMITS.MAX_SCORE)
 -- #158 实测 1280×720 与 1345×1009 两张截图按 EUI 宽 1920 换算，原生购物车右缘约 136、底缘约 412。
 local CART_RIGHT = 136
 local CART_BOTTOM = 412
@@ -175,7 +179,7 @@ function Layout.new_frame(raw)
     badge_icon = Layout.new_rect(), badge_name = Layout.new_rect(),
     badge_protection_name = Layout.new_rect(), badge_time = Layout.new_rect(),
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
-    leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
+    leaderboard_toggle = Layout.new_rect(), board_metrics = {}, joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
     skill_button_disc = Layout.new_rect(), skill_button_icon = Layout.new_rect(),
     skill_button_caption = Layout.new_rect(), skill_caption_font = Layout.MIN_FONT_SIZE,
     gm_drawer = Layout.new_rect(), gm_toggle = Layout.new_rect(),
@@ -229,6 +233,45 @@ function Layout.skill_wave(frame, remaining)
   return hit.x + inset, hit.y + inset, size, size
 end
 
+local function scene_margin(frame) return floor4(frame.width / 3) end
+
+local function battle_width(frame, gap)
+  return floor4(math.min(frame.width * BOARD_WIDTH_RATIO, BOARD_MAX_WIDTH * frame.scale,
+    scene_margin(frame) - frame.margin - gap))
+end
+
+local function board_top(frame) return frame.top_right_inset + s4(GAP_SM, frame.scale, 4) end
+
+local function board_chrome(grid, scale, width, battle)
+  local gap = s4(8, scale, 4)
+  local pad = battle and s4(16, scale, 8) or Tokens.STRETCH.MODAL_PANEL.left
+  local inner = width - pad * 2
+  local small = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
+  local title_token = battle and Tokens.FONT_SIZE.SUBTITLE or Tokens.FONT_SIZE.TITLE
+  local title = LayoutUtil.scaled_font(title_token, scale, Layout.MIN_FONT_SIZE)
+  local height = s4(battle and 44 or 56, scale, 32)
+  local close = math.max(height, small * 2 + gap)
+  local tabs = battle and 2 or 4
+  if battle and inner <= small * 14 then title = small end
+  local wrap = inner < title * 3 + close + gap + tabs * (small * 3 + 16 + gap)
+  local start = wrap and pad or pad + title * 3 + gap
+  local stop = wrap and width - pad or width - pad - close - gap
+  grid.tf, grid.sf, grid.th = title, small, height
+  grid.left, grid.inner, grid.gap, grid.close = pad, inner, gap, close
+  grid.tab_start, grid.tab_w = start, floor4((stop - start - (tabs - 1) * gap) / tabs)
+  grid.tab_y = wrap and pad + height + gap or pad
+  grid.body_y = grid.tab_y + height + gap
+  grid.rh = s4(40, scale, 24)
+  grid.stack_self = inner - gap * 2 < (SELF_RANK_CHARS + SELF_VALUE_CHARS) * small
+  grid.self_h = grid.stack_self and (small * 2 + gap * 2) or s4(52, scale, 32)
+end
+
+local function reserve_battle_board(frame)
+  local grid, gap = frame.board_metrics, s4(GAP_SM, frame.scale, 4)
+  board_chrome(grid, frame.scale, battle_width(frame, gap), true)
+  return board_top(frame) + grid.body_y + grid.rh + gap + grid.self_h + grid.left + gap
+end
+
 local function reserve_settings(frame, bottom)
   local gap = s4(GAP_SM, frame.scale, Tokens.GRID)
   local available = bottom - Layout.GAP - frame.modal_top
@@ -262,15 +305,16 @@ local function hand_controls(frame)
   local height = round4(Layout.SKILL_CAPTION_HEIGHT * frame.scale)
   local above = height + s4(GAP_SM, scale, Tokens.GRID)
   local bottom = sh - bmargin - side - above
-  local min_top = reserve_settings(frame, mirrored and bottom or frame.joystick.y)
+  local left_min_top = reserve_settings(frame, mirrored and bottom or frame.joystick.y)
+  local min_top = mirrored and left_min_top or reserve_battle_board(frame)
   local top = cy - side / 2 - above
-  if mirrored then top = math.min(bottom, math.max(top, min_top)) end
+  top = math.min(bottom, math.max(top, min_top))
   set_rect(frame.skill_button, cx - side / 2, top + above, side, side)
   set_rect(frame.skill_button_caption, cx - width / 2, top, width, height)
 end
 
 local function protect_scene(frame)
-  local left = floor4(frame.width / 3)
+  local left = scene_margin(frame)
   local top = floor4(frame.height * 0.3)
   set_rect(frame.scene_core, left, top, frame.width - left * 2, frame.height - top * 2)
 end
@@ -308,7 +352,7 @@ local function persistent_info(frame)
   set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
   badge_grid(frame, hud_top + core_h + gap)
 
-  local rtop = frame.top_right_inset + s4(GAP_SM, scale, 4)
+  local rtop = board_top(frame)
   local tw = s4(Layout.TOGGLE_WIDTH, scale, Layout.TOGGLE_MIN_WIDTH)
   local th = s4(Layout.TOGGLE_HEIGHT, scale, Layout.TOGGLE_MIN_HEIGHT)
   set_rect(frame.leaderboard_toggle, frame.width - frame.margin - tw, rtop, tw, th)
@@ -501,18 +545,15 @@ function Layout.color_grid(frame, out)
   set_rect(out.button, button_x, (cell_h - button_h) / 2, cell_w - inset - button_x, button_h)
 end
 
-local BOARD_WIDTH_RATIO, BOARD_HEIGHT_RATIO, BOARD_MAX_WIDTH = 0.36, 0.47, 680
-local BOARD_LIMITS = require("common.arena_messages.api").Protocol.LIMITS
-local SELF_RANK_CHARS, SELF_VALUE_CHARS = 5 + #tostring(BOARD_LIMITS.MAX_RANK), #tostring(BOARD_LIMITS.MAX_SCORE)
-
 local function battle_board(frame, rect, gap)
   local right, top = frame.width - frame.margin, frame.leaderboard_toggle.y
-  local width = floor4(math.min(frame.width * BOARD_WIDTH_RATIO, BOARD_MAX_WIDTH * frame.scale,
-    right - Layout.rect_right(frame.scene_core) - gap))
+  local width = battle_width(frame, gap)
   local left, bottom = right - width, frame.height - frame.bottom_margin
   local skill, caption = frame.skill_button, frame.skill_button_caption
   if Layout.rect_right(skill) > left then bottom = math.min(bottom, skill.y) end
-  if Layout.rect_right(caption) > left then bottom = math.min(bottom, caption.y) end
+  if frame.preferences.skill_caption_mode == "caption" and Layout.rect_right(caption) > left then
+    bottom = math.min(bottom, caption.y)
+  end
   if Layout.rect_right(frame.joystick) > left then bottom = math.min(bottom, frame.joystick.y) end
   set_rect(rect, left, top, width, floor4(math.min(frame.height * BOARD_HEIGHT_RATIO, bottom - top - gap)))
 end
@@ -524,25 +565,8 @@ function Layout.leaderboard_grid(frame, grid, rect, battle)
   else
     Layout.modal_frame(frame, 1360, 808, rect)
   end
-  local pad = battle and s4(16, scale, 8) or Tokens.STRETCH.MODAL_PANEL.left
-  local inner = rect.w - pad * 2
-  local small = font(Tokens.FONT_SIZE.CAPTION, scale)
-  local title = font(battle and Tokens.FONT_SIZE.SUBTITLE or Tokens.FONT_SIZE.TITLE, scale)
-  local height = s4(battle and 44 or 56, scale, 32)
-  local close = math.max(height, small * 2 + gap)
-  local tabs = battle and 2 or 4
-  if battle and inner <= small * 14 then title = small end
-  local wrap = inner < title * 3 + close + gap + tabs * (small * 3 + 16 + gap)
-  local start = wrap and pad or pad + title * 3 + gap
-  local stop = wrap and rect.w - pad or rect.w - pad - close - gap
-  grid.tf, grid.sf, grid.th = title, small, height
-  grid.left, grid.inner, grid.gap, grid.close = pad, inner, gap, close
-  grid.tab_start, grid.tab_w = start, floor4((stop - start - (tabs - 1) * gap) / tabs)
-  grid.tab_y = wrap and pad + height + gap or pad
-  grid.body_y = grid.tab_y + height + gap
-  grid.rh = s4(40, scale, 24)
-  grid.stack_self = inner - gap * 2 < (SELF_RANK_CHARS + SELF_VALUE_CHARS) * small
-  grid.self_h = grid.stack_self and (small * 2 + gap * 2) or s4(52, scale, 32)
+  board_chrome(grid, scale, rect.w, battle)
+  local inner, small, pad = grid.inner, grid.sf, grid.left
   grid.self_value_w = grid.stack_self and (inner - gap * 2) or SELF_VALUE_CHARS * small
   grid.self_rank_w = grid.stack_self and grid.self_value_w or inner - gap * 2 - grid.self_value_w
   grid.self_y = rect.h - pad - grid.self_h

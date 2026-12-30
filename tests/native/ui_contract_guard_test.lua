@@ -924,6 +924,76 @@ describe("全态 UI 几何与 Token 守卫", function()
     factory:dispose()
   end)
 
+  it("十三档视口与 64 组偏好下战斗榜同屏避让双侧操作区，纯图标不移圆键", function()
+    local layout = UiKit.Layout
+    local viewports = { { 844, 390 }, table.unpack(VIEWPORTS) }
+    local hud_factory, board_factory = FakeUiFactory.new(), FakeUiFactory.new()
+    local frame = layout.new_frame()
+    hud_factory.layout_frame, board_factory.layout_frame = frame, frame
+    local preferences = Spoke.State.new(frame.preferences)
+    hud_factory.layout_preferences, board_factory.layout_preferences = preferences, preferences
+    local hud = UiKit.HudPanel.new(hud_factory):Init()
+    local board = UiKit.LeaderboardPanel.new(board_factory):Init()
+    local snap, message = full_hud_snap(), full_lb_msg("kills", 2)
+    snap.snakes[1].held_skill = "DisguiseMine"
+    message.self_entry = { ranked = true, rank = 1000000, value = 1000000000 }
+    hud:Update(snap)
+    board:set_battle(true)
+    board:apply_message(message)
+    local hud_created, board_created = hud_factory.create_count, board_factory.create_count
+    for _, viewport in ipairs(viewports) do
+      local width, height = viewport[1], viewport[2]
+      local paired_buttons = {}
+      for mask = 0, 63 do
+        local icon_only = (mask & 32) ~= 0
+        frame.preferences = layout.preferences({
+          handedness = (mask & 1) ~= 0 and "left" or "right",
+          hud_density = (mask & 2) ~= 0 and "full" or "compact",
+          skill_button_size = (mask & 4) ~= 0 and "large" or "standard",
+          skill_button_offset = { x = (mask & 8) ~= 0 and 48 or -48, y = (mask & 16) ~= 0 and 48 or -48 },
+          skill_caption_mode = icon_only and "icon_only" or "caption",
+        })
+        preferences:set(frame.preferences)
+        assert.is_true(hud:Relayout(width, height))
+        assert.is_true(board:Relayout(width, height))
+        local tag = string.format("%dx%d#%d ", width, height, mask)
+        local button = hud_factory.nodes.skill_cast_button:world_rect()
+        local base_key = mask & 31
+        if paired_buttons[base_key] == nil then
+          paired_buttons[base_key] = button
+        else
+          assert.are.same(paired_buttons[base_key], button, tag .. "纯图标不得移动圆键或改变热区")
+        end
+        assert.are.equal(not icon_only, hud_factory.nodes.skill_cast_badge:is_effectively_visible(), tag)
+        assert.are.equal(not icon_only, hud_factory.nodes.skill_cast_caption:is_effectively_visible(), tag)
+        local bn = board_factory.nodes
+        local modal = bn.leaderboard_modal_bg:world_rect()
+        assert.is_true(bn.leaderboard_list:world_rect().h >= bn.leaderboard_row_1_rank:world_rect().h, tag .. "至少一行")
+        assert_text_fits(bn.leaderboard_self_rank, tag)
+        assert_text_fits(bn.leaderboard_self_value, tag)
+        for _, zone in ipairs({
+          frame.scene_core, frame.joystick, button, frame.hud_card, frame.hud_status,
+          frame.settings_toggle, frame.core_top_left, frame.core_top_right,
+        }) do
+          assert.is_false(overlaps(modal, zone), tag .. "战斗榜侵占安全区")
+        end
+        if not icon_only then
+          assert.is_false(overlaps(modal, hud_factory.nodes.skill_cast_badge:world_rect()), tag .. "战斗榜侵占名签")
+        end
+        for index = 1, 6 do
+          local left, top, row_w, row_h = layout.setting_row(frame, index)
+          assert.is_false(overlaps(modal, { x = left, y = top, w = row_w, h = row_h }), tag .. "战斗榜侵占设置行")
+        end
+        assert.are.equal(hud_created, hud_factory.create_count)
+        assert.are.equal(board_created, board_factory.create_count)
+      end
+    end
+    board:dispose()
+    hud:dispose()
+    board_factory:dispose()
+    hud_factory:dispose()
+  end)
+
   it("十二档画幅下四榜选择零越界零重叠且保持节点句柄", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
