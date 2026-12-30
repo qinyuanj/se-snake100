@@ -290,6 +290,10 @@ local MESSAGE_DEFINITIONS = {
       { "rank", t_int(1, LIMITS.MAX_RANK) }, { "account_id", ACC_ID },
       { "value", COUNT }, { "display_name", DISPLAY_NAME, true },
     }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
+    { "self_entry", t_obj({
+      { "ranked", T_BOOL }, { "value", COUNT }, { "rank", t_int(1, LIMITS.MAX_RANK), true },
+      { "display_name", DISPLAY_NAME, true },
+    }), true },
   }),
 }
 
