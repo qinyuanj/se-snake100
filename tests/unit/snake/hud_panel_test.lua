@@ -15,8 +15,8 @@ for _, id in ipairs(STATUS_IDS) do
   if id ~= "protection" then ALL_STATUS[#ALL_STATUS + 1] = "status_" .. id .. "_icon" end
 end
 local VP_SPECS = {
-  ["1920x1080"] = { 1, 24, 36 }, ["1920x886"] = { 886 / 1080, 20, 30 },
-  ["1280x720"] = { 2 / 3, 16, 24 }, ["720x1280"] = { 0.55, 16, 20 },
+  ["1920x1080"] = { 1, 24, 36, 32 }, ["1920x886"] = { 886 / 1080, 20, 30, 26 },
+  ["1280x720"] = { 2 / 3, 16, 24, 21 }, ["720x1280"] = { 0.55, 16, 20, 18 },
 }
 
 local function segs(cnt)
@@ -91,7 +91,7 @@ local function assert_layout(f, sw, sh, stacks)
       if it.parent ~= nil then assert_in(r, it.parent:world_rect(), it.name) end
       if it.kind == "EUITextLabel" then
         local primary = it.name == "stat_score_value" or it.name == "stat_segments_value"
-        assert.are.equal(primary and spec[3] or spec[2], it.FontSize, it.name)
+        assert.are.equal(it == n.skill_cast_caption and spec[4] or primary and spec[3] or spec[2], it.FontSize, it.name)
         assert.is_true(it.FontSize >= Layout.MIN_FONT_SIZE and it.FontSize <= Tokens.FONT_SIZE.HEADING, it.name)
       end
     end
@@ -124,8 +124,8 @@ local function assert_layout(f, sw, sh, stacks)
     assert.is_true(br.x == sb.x and br.y == sb.y and br.w == sb.w and br.h == sb.h, "skill_cast_button")
     assert.is_true(br.w == br.h and ir.w == ir.h, "skill_cast_icon")
     assert_in(ir, br, "skill_cast_icon")
-    assert.is_true(ir.y + ir.h <= scr.y, "skill_cast_icon")
-    assert_in(scr, br, "skill_cast_caption")
+    assert.is_true(scr.y + scr.h < br.y, "skill_cast_caption")
+    assert_in(scr, n.skill_cast_badge:world_rect(), "skill_cast_caption")
   end
 end
 
@@ -479,15 +479,17 @@ describe("client.arena_panels HUD 面板", function()
     for _, vc in ipairs({
       { 1920, 1080, true, {
         { nil, nil, { { "hud_card_bg", 144, 204, 348, 100 }, { "hud_status_bg", 144, 316, 348, 200 },
-          { "skill_cast_button", 1764, 948, 108, 108 } } },
-        { 1764, 948, { { "skill_cast_icon", 22, 4, 64, 64 }, { "skill_cast_caption", 4, 72, 100, 32, 24 } } },
+          { "skill_cast_button", 1584, 764, 224, 224 } } },
+        { 1584, 764, { { "skill_cast_icon", 40, 40, 144, 144 } } },
+        { 1600, 700, { { "skill_cast_caption", 0, 0, 192, 56, 32 } } },
       }, true },
       { 1920, 886, true, {
         { nil, nil, { { "hud_card_bg", 144, 168, 284, 88 }, { "hud_status_bg", 144, 264, 284, 176 },
-          { "skill_cast_button", 1744, 770, 88, 88 } } },
+          { "skill_cast_button", 1644, 626, 184, 184 } } },
         { 144, 168, { { "stat_score_caption", 8, 8, 40, 36, 20 }, { "stat_score_value", 48, 8, 88, 36, 30 },
           { "stat_magnet_caption", 192, 52, 40, 28 }, { "stat_magnet_value", 232, 52, 44, 28 } } },
-        { 1744, 770, { { "skill_cast_icon", 20, 4, 48, 48 }, { "skill_cast_caption", 4, 56, 80, 28, 20 } } },
+        { 1644, 626, { { "skill_cast_icon", 32, 32, 120, 120 } } },
+        { 1656, 574, { { "skill_cast_caption", 0, 0, 160, 44, 26 } } },
         { 144, 264, { { "status_speed_boots_icon", 30, 4, 28, 28 }, { "status_speed_boots_name", 0, 32, 88, 24, 20 },
           { "status_speed_boots_time", 0, 56, 88, 24 } } },
         { 336, 356, { { "status_protection_time", 0, 56, 88, 24 } } },
@@ -718,6 +720,82 @@ describe("client.arena_panels HUD 面板", function()
     tree:dispose()
   end)
 
+  it("仅同一存活蛇待确认时清空技能才扩散提示，离场、换蛇和超时不误报", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.HudPanel.new(factory, { on_cast_skill = function() return true end }):Init()
+    panel:Relayout(1920, 1080)
+    local nodes = factory.nodes
+    local btn, cap = nodes.skill_cast_button, nodes.skill_cast_caption
+    local function cast()
+      panel:Update(vsnake({ held_skill = "MudSwamp" }))
+      assert.is_true(btn:simulate_click())
+      assert.is_true(btn.Visible and not btn.TouchEnabled)
+      assert.are.equal("MudSwamp", panel:view().held_skill)
+    end
+    cast()
+    panel:Update(vsnake({}))
+    assert.are.equal("已施放", cap.Text)
+    local wave = nodes.skill_cast_wave
+    assert.is_true(wave.Visible and cap:is_effectively_visible())
+    assert.is_false(btn.Visible or btn.TouchEnabled or nodes.skill_cast_icon.Visible)
+    assert.is_false(wave.TouchEnabled == true)
+    local start = wave:world_rect().w
+    panel:advance_pulse(0.16)
+    panel:Update(vsnake({ score = 15 }))
+    assert.is_true(wave:world_rect().w > start)
+    panel:advance_pulse(0.25)
+    assert.is_false(wave.Visible or cap.Visible or btn.Visible)
+    for _, source in ipairs({ vsnake(false), vsnake({ entity_id = 9 }), vsnake({ leaving = true }) }) do
+      cast()
+      panel:Update(source)
+      assert.is_false(wave.Visible or cap.Visible or btn.Visible)
+    end
+    cast()
+    panel:advance_pulse(1.01)
+    assert.is_true(btn.TouchEnabled)
+    panel:Update(vsnake({}))
+    assert.is_false(wave.Visible or cap.Visible)
+    cast()
+    panel:set_visible(false)
+    panel:Update(vsnake({}))
+    panel:set_visible(true)
+    assert.is_false(wave.Visible or cap.Visible)
+    cast()
+    panel:Update(vsnake({}))
+    assert.is_true(wave.Visible)
+    panel:dispose()
+    panel:advance_pulse(0.1)
+    assert.is_false(wave.Visible or cap.Visible or btn.TouchEnabled)
+    assert.are.equal(SkillUiExpectations.hud_node_count, factory.create_count)
+  end)
+
+  it("拾取弹入高亮，按下圆面与图标下沉，取消复位但名签和热区不动", function()
+    local factory, panel, nodes = boot_hud(false, 1920, 1080)
+    local button, disc, icon = nodes.skill_cast_button, nodes.skill_cast_disc, nodes.skill_cast_icon
+    panel:Update(vsnake({ held_skill = "DisguiseMine" }))
+    local hit, caption = button:world_rect(), nodes.skill_cast_caption:world_rect()
+    local start = disc:world_rect().w
+    assert.is_true(start < 208 and button.Color.a > 0 and button.TouchEnabled)
+    panel:advance_pulse(0.08)
+    assert.is_true(disc:world_rect().w > start)
+    panel:Update(vsnake({ held_skill = "DisguiseMine", score = 12 }))
+    panel:advance_pulse(0.16)
+    assert.are.equal(208, disc:world_rect().w)
+    assert.are.equal(0, button.Color.a)
+    local ready, image = disc:world_rect(), icon:world_rect()
+    button.OnTouchBegan:Fire()
+    assert.are.equal(ready.y + 8, disc:world_rect().y)
+    assert.are.equal(image.y + 8, icon:world_rect().y)
+    assert.are.same(hit, button:world_rect())
+    assert.are.same(caption, nodes.skill_cast_caption:world_rect())
+    button.OnTouchEnded:Fire()
+    assert.are.same(ready, disc:world_rect())
+    assert.are.same(image, icon:world_rect())
+    assert.is_true(button.TouchEnabled)
+    assert.are.equal(SkillUiExpectations.hud_node_count, factory.create_count)
+    panel:dispose()
+  end)
+
   it("右下技能施放按钮：10 技能真源原地切换、门控、触控反馈、布局与 dispose 零残留", function()
     local function same_rgba(c, t)
       return type(c) == "table" and c.r == t[1] and c.g == t[2] and c.b == t[3] and c.a == (t[4] or 255)
@@ -745,7 +823,8 @@ describe("client.arena_panels HUD 面板", function()
     p:Update(vsnake({ held_skill = "GoldenBell" }))
     assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible())
     assert.is_true(btn.TouchEnabled == true)
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    local disc = n.skill_cast_disc
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_true(icon.Image == "official://image/14095" and cap.Text == "金钟罩")
     H.assert_fields(p:view(), { held_skill = "GoldenBell", held_skill_name = "金钟罩", held_skill_icon = "official://image/14095" })
 
@@ -761,10 +840,10 @@ describe("client.arena_panels HUD 面板", function()
     assert.are.equal(img_writes, icon.set_image_calls)
 
     btn.OnTouchBegan:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
     assert.are.equal(0, calls)
     btn.OnTouchEnded:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_true(btn:simulate_click())
     assert.are.equal(1, calls)
 
@@ -779,10 +858,10 @@ describe("client.arena_panels HUD 面板", function()
 
     p:Update(vsnake({ held_skill = "InkBomb" }))
     btn.OnTouchBegan:Fire()
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING_PRESS))
     p:Update(vsnake({ score = 1 }))
     assert.is_false(btn:is_effectively_visible())
-    assert.is_true(same_rgba(btn.Color, Tokens.COLOR.HUD_SKILL_RING))
+    assert.is_true(same_rgba(disc.Color, Tokens.COLOR.HUD_SKILL_RING))
     assert.is_false(btn.TouchEnabled)
     btn.OnClicked:Fire()
     assert.are.equal(1, calls)
@@ -804,11 +883,11 @@ describe("client.arena_panels HUD 面板", function()
       assert.is_true(br.w == br.h and br.w > 0, vp[1] .. "x" .. vp[2])
       local fi, fc = frame.skill_button_icon, frame.skill_button_caption
       assert.are.same({ x = br.x + fi.x, y = br.y + fi.y, w = fi.w, h = fi.h }, ir, "icon 子矩形由布局真源提供")
-      assert.are.same({ x = br.x + fc.x, y = br.y + fc.y, w = fc.w, h = fc.h }, cr, "caption 子矩形由布局真源提供")
+      assert.are.same(fc, cr, "独立名签由布局真源提供")
       assert.is_true(ir.w == ir.h, "icon 1:1")
-      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, "icon inside")
-      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, "cap inside")
-      assert.are.equal(spec[2], cap.FontSize)
+      assert_in(ir, br, "icon inside")
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h < br.y, "cap outside")
+      assert.are.equal(spec[4], cap.FontSize)
       assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
       assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     end

@@ -51,8 +51,10 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field leaderboard_toggle ClientUiRect
 ---@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
 ---@field skill_button ClientUiRect -- 右下自绘技能按钮区（几何真源并供 GM 抽屉避让与布局契约校验）
+---@field skill_button_disc ClientUiRect
 ---@field skill_button_icon ClientUiRect
 ---@field skill_button_caption ClientUiRect
+---@field skill_caption_font integer
 ---@field gm_drawer ClientUiRect
 ---@field gm_toggle ClientUiRect
 ---@field core_top_left ClientUiRect
@@ -90,7 +92,9 @@ local Layout = {
   HUD_WIDTH = 348, HUD_PAD = 8, HUD_ROW_GAP = 8,
   HUD_BADGE_COLUMNS = 3, HUD_BADGE_ROWS = 2,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
-  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
+  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 224, SKILL_BUTTON_MIN_SIZE = 120,
+  SKILL_CENTER_RIGHT = 224, SKILL_CENTER_BOTTOM = 204, SKILL_DISC_SIZE = 208, SKILL_ICON_SIZE = 144,
+  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
   GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
@@ -148,7 +152,8 @@ function Layout.new_frame()
     badge_protection_name = Layout.new_rect(), badge_time = Layout.new_rect(),
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
     leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
-    skill_button_icon = Layout.new_rect(), skill_button_caption = Layout.new_rect(),
+    skill_button_disc = Layout.new_rect(), skill_button_icon = Layout.new_rect(),
+    skill_button_caption = Layout.new_rect(), skill_caption_font = Layout.MIN_FONT_SIZE,
     gm_drawer = Layout.new_rect(), gm_toggle = Layout.new_rect(),
     core_top_left = Layout.new_rect(), core_top_right = Layout.new_rect(),
   }
@@ -181,25 +186,44 @@ local function native_controls(frame)
   frame.content_left = cart_safe_left(sw, frame.modal_top, frame.margin, s4(GAP_SM, scale, 8))
 end
 
+local function centered_square(rect, side, size)
+  local inset = (side - size) / 2
+  set_rect(rect, inset, inset, size, size)
+end
+
+function Layout.skill_face(frame, pop_remaining, down)
+  local disc, icon = frame.skill_button_disc, frame.skill_button_icon
+  local inset = round4((disc.w - icon.w) * pop_remaining / 4)
+  local shift = down and disc.y or 0
+  return disc.x + inset, disc.y + inset + shift, disc.w - 2 * inset, icon.y + shift
+end
+
+function Layout.skill_wave(frame, remaining)
+  local hit = frame.skill_button
+  local inset = round4(frame.skill_button_icon.x * remaining)
+  local size = hit.w - inset * 2
+  return hit.x + inset, hit.y + inset, size, size
+end
+
 local function hand_controls(frame)
-  local sw, sh, scale = frame.width, frame.height, frame.scale
+  local sw, sh = frame.width, frame.height
   local margin, bmargin = frame.margin, frame.bottom_margin
   local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
   local joy = s4(Layout.JOYSTICK_SIZE, action_scale, Layout.JOYSTICK_MIN_SIZE)
-  local sbtn = s4(Layout.SKILL_BUTTON_SIZE, action_scale, Layout.SKILL_BUTTON_MIN_SIZE)
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
-  set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
-  local skill_cap_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
-  local skill_cap_h = s4(Tokens.FONT_SIZE.SUBTITLE, scale, skill_cap_font + Tokens.GRID)
-  local skill_pad_y = s4(Tokens.GRID, scale, Tokens.GRID)
-  local skill_gap, skill_pad_x = skill_pad_y, Tokens.GRID
-  local skill_cap_y = sbtn - skill_cap_h - skill_pad_y
-  local skill_avail_h = skill_cap_y - skill_gap - skill_pad_y
-  local skill_icon_sz = math.max(Tokens.SPACE.LG, math.min(sbtn - skill_pad_x * 2, skill_avail_h))
-  local skill_icon_x = math.floor((sbtn - skill_icon_sz) * 0.5)
-  local skill_icon_y = skill_pad_y + math.floor((skill_avail_h - skill_icon_sz) * 0.5)
-  set_rect(frame.skill_button_icon, skill_icon_x, skill_icon_y, skill_icon_sz, skill_icon_sz)
-  set_rect(frame.skill_button_caption, skill_pad_x, skill_cap_y, sbtn - skill_pad_x * 2, skill_cap_h)
+  local scale = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
+  local side = round4(Layout.SKILL_BUTTON_SIZE * scale)
+  local cx = sw - math.max(round4(Layout.SKILL_CENTER_RIGHT * scale), margin + side / 2)
+  local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * scale), bmargin + side / 2)
+  set_rect(frame.skill_button, cx - side / 2, cy - side / 2, side, side)
+  centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
+  centered_square(frame.skill_button_icon, side, round4(Layout.SKILL_ICON_SIZE * scale))
+  frame.skill_caption_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Layout.MIN_FONT_SIZE)
+  local pad = s4(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Tokens.SPACE.LG)
+  local width = Layout.SKILL_CAPTION_CHARS * frame.skill_caption_font + 2 * pad
+  local height = round4(Layout.SKILL_CAPTION_HEIGHT * frame.scale)
+  set_rect(frame.skill_button_caption, cx - width / 2, frame.skill_button.y - s4(GAP_SM, scale, Tokens.GRID) - height,
+    width, height)
 end
 
 local function protect_scene(frame)
@@ -256,9 +280,12 @@ local function overlays(frame)
   local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
   local gm_x = math.max(frame.gm_toggle.x, Layout.rect_right(frame.joystick) + gap)
-  local avail = math.min(right, frame.skill_button.x - gap) - gm_x
   local gm_w = s4(Layout.GM_WIDTH, scale, Layout.GM_MIN_WIDTH)
   local gm_h = math.min(floor4(frame.modal_avail_height), round4(Layout.GM_HEIGHT * scale))
+  if frame.hud_top + gm_h + gap > frame.skill_button_caption.y then
+    right = math.min(right, math.min(frame.skill_button.x, frame.skill_button_caption.x) - gap)
+  end
+  local avail = right - gm_x
   set_rect(frame.gm_drawer, gm_x, frame.hud_top, math.max(1, math.min(gm_w, avail)), gm_h)
 end
 

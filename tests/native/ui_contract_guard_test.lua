@@ -392,20 +392,47 @@ describe("全态 UI 几何与 Token 守卫", function()
   it("平板不放大阅读字阶，施放区按短边锚定并完整显示四字技能名", function()
     local factory, snap = FakeUiFactory.new(), full_hud_snap()
     local panel = UiKit.HudPanel.new(factory):Init()
-    snap.snakes[1].held_skill = "DisguiseMine"
-    panel:Update(snap)
+    local frame = UiKit.Layout.new_frame()
     for _, viewport in ipairs(VIEWPORTS) do
       local width, height = viewport[1], viewport[2]
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
       assert.is_true(panel:Relayout(width, height))
       local nodes, tag = factory.nodes, width .. "x" .. height
       local button, caption = nodes.skill_cast_button:world_rect(), nodes.skill_cast_caption
-      assert.are.equal("伪装地雷", caption.Text, tag)
+      for _, skill in ipairs({
+        { "DisguiseMine", "伪装地雷" }, { "AutoTurret", "自动炮台" },
+        { "InkBomb", "墨汁炸弹" }, { "MudSwamp", "泥巴沼泽" },
+      }) do
+        snap.snakes[1].held_skill = skill[1]
+        panel:Update(snap)
+        assert.are.equal(skill[2], caption.Text, tag)
+        if width == 1920 and height >= 1080 then
+          assert.is_true(caption:world_rect().w >= 4 * 32 + 24, tag .. " 四字名签含安全边距至少需要 152 px")
+        end
+        assert_text_fits(caption, tag, 12)
+      end
+      local badge = nodes.skill_cast_badge:world_rect()
+      assert.are.same(frame.skill_button_caption, badge)
+      assert.are.same(badge, caption:world_rect())
+      assert.are.equal(button.x + button.w / 2, badge.x + badge.w / 2)
+      assert.is_true(badge.y + badge.h < button.y, tag)
+      assert.is_false(nodes.skill_cast_badge.TouchEnabled == true)
+      for _, area in ipairs({ frame.gm_drawer, frame.gm_toggle, frame.leaderboard_toggle, frame.joystick, frame.scene_core }) do
+        assert.is_false(overlaps(area, badge) or overlaps(area, button), tag)
+      end
+      if width == 1920 and height == 1080 then
+        panel:advance_pulse(0.25)
+        assert.are.same({ x = 1584, y = 764, w = 224, h = 224 }, button)
+        assert.are.equal(700, badge.y)
+        assert.are.equal(208, nodes.skill_cast_disc:world_rect().w)
+        assert.are.equal(144, nodes.skill_cast_icon:world_rect().w)
+      end
       if width == 1920 and height >= 1080 then
-        assert.are.equal(24, caption.FontSize, tag)
+        assert.are.equal(32, caption.FontSize, tag)
         assert.are.equal(36, nodes.stat_score_value.FontSize, tag)
       end
-      if width == 1920 and height >= 1440 then assert.is_true(button.w >= 144, tag) end
-      assert.is_true(button.w >= 80 and caption:world_rect().w >= 4 * caption.FontSize, tag)
+      if width == 1920 and height >= 1440 then assert.is_true(button.w >= 296, tag) end
+      assert.is_true(button.w >= 120, tag)
     end
     panel:dispose()
     factory:dispose()
@@ -449,19 +476,25 @@ describe("全态 UI 几何与 Token 守卫", function()
       local btn, icon, cap = assert(f.nodes.skill_cast_button), assert(f.nodes.skill_cast_icon), assert(f.nodes.skill_cast_caption)
       assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible(), label)
       assert.is_true(btn.TouchEnabled == true and btn.Image == ASSET.CIRCLE, label)
-      assert.is_true(same_rgba(btn.Color, C.HUD_SKILL_RING), label)
+      local disc = f.nodes.skill_cast_disc
+      assert.is_true(disc:is_effectively_visible() and disc.Image == ASSET.CIRCLE and same_rgba(disc.Color, C.HUD_SKILL_RING), label)
       local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
       assert.are.same(frame.skill_button, br, label)
       assert.is_true(br.w == br.h, label)
       assert.is_true(ir.w == ir.h and ir.w > 0, label)
       assert.is_true(same_rgba(icon.Color, C.TINT_WHITE), label)
       assert.are.equal("official://image/14095", icon.Image, label)
-      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, label)
-      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, label)
+      local dr = disc:world_rect()
+      assert.is_true(dr.w == dr.h and dr.w < br.w and dr.w > ir.w, label)
+      for _, rect in ipairs({ dr, ir }) do
+        assert.are.equal(br.x + br.w / 2, rect.x + rect.w / 2, label)
+        assert.are.equal(br.y + br.h / 2, rect.y + rect.h / 2, label)
+      end
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h < br.y, label)
       assert.are.equal("金钟罩", cap.Text, label)
-      local exp_font = UiKit.Layout.Util.scaled_font(F.CAPTION, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
+      local exp_font = UiKit.Layout.Util.scaled_font(F.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
       assert.are.equal(exp_font, cap.FontSize, label)
-      assert.is_true(cap.FontSize <= F.BODY, label)
+      assert.is_true(cap.FontSize <= F.SUBTITLE, label)
       assert_clean(f.order, sw, sh, label)
       p:dispose()
     end
