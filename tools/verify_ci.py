@@ -8,7 +8,7 @@ import time
 
 from .verification_gate import LANES, PYTHON_SUITES, RACE, check_results, render_summary, require, targets
 from .verification_runner import Check, digest, evidence, inventory, invoke, snapshot_inputs
-from .verify import names, validate
+from .verify import executable, names, validate
 
 
 def resolve(event, paths, root=Path(".")):
@@ -57,7 +57,7 @@ def probe(name, output):
         raw = invoke([sys.executable, "tools/agnesse/run.py", name, "--out", output], 600)
         count = int("AgNesse 能力：" in raw and "均通过" in raw)
     else:
-        command = ("lua", "tools/fast_runner.lua", "--run=full", "--compact", name)
+        command = (str(executable("lua")), "tools/fast_runner.lua", "--run=full", "--compact", name)
         raw = invoke(command, 180)
         count = evidence(Check(name, "L3", command, (Path(name),)), raw)
     (output / (name.replace("/", "-") + ".log")).write_text(raw, encoding="utf-8")
@@ -103,6 +103,7 @@ def run_lane(lane, event, paths, sha, source, output):
             results = fast(item, event, paths, source, output)
         check_results(document, item, results)
         passed[item] = results
+    require(passed, f"{lane} 没有适用的必跑项")
     require(before == inputs(), f"{lane} 运行期间输入漂移")
     report = {"lane": lane, "sha": sha, "plan_digest": digest(document), "passed": passed}
     result.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")

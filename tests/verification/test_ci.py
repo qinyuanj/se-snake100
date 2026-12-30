@@ -108,6 +108,43 @@ class Gate(unittest.TestCase):
                             "passed": {"fixed": []}}
         with self.assertRaises(ValueError):
             audit(document, reports, jobs, "head")
+        reports["fixed"]["passed"] = {}
+        with self.assertRaises(ValueError):
+            audit(document, reports, jobs, "head")
+
+    def test_gate_cli_requires_original_plan_and_recomputes_without_importing_candidate(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            root = Path(folder)
+            candidate = root / "candidate"
+            (candidate / "tests/native").mkdir(parents=True)
+            (candidate / "tools").mkdir()
+            (candidate / "tools/verification.lua").write_text("error('untrusted plan')")
+            (candidate / "tools/verification_gate.py").write_text("raise SystemExit(0)")
+            document = plan("docs/dst.md")
+            for name in document["files"]["static"]:
+                shutil.copy(name, candidate / name)
+            (root / "changes.nul").write_bytes(b"docs/dst.md\0")
+            jobs = dict.fromkeys(("unit", "agnesse", "fixed", "special", "deep"), "skipped")
+            (root / "jobs.json").write_text(json.dumps({**jobs, "plan": "success"}))
+            stage = root / "verify-plan"
+            stage.mkdir()
+            results = [{"id": name, "count": 1, "cached": False} for name in (*document["files"]["static"], "emmy")]
+            (stage / "result.json").write_text(json.dumps({"lane": "static", "sha": "head",
+                "plan_digest": digest(document), "passed": {"static": results}}))
+
+            def gate():
+                return subprocess.run([sys.executable, "-m", "tools.verification_gate", "--event", "pull_request",
+                    "--files-nul", root / "changes.nul", "--candidate-root", candidate, "--artifacts-dir", root,
+                    "--sha", "head", "--jobs-json", root / "jobs.json"], capture_output=True)
+
+            self.assertNotEqual(gate().returncode, 0)
+            (stage / "plan.json").write_text(json.dumps(document))
+            result = gate()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            document["plan"]["items"][0]["reason"] = "self-attested"
+            (stage / "plan.json").write_text(json.dumps(document))
+            self.assertNotEqual(gate().returncode, 0)
 
     def test_lane_cli_emits_stage_outputs_and_rejects_truncated_changes(self):
         Path("tmp").mkdir(exist_ok=True)

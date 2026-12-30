@@ -16,14 +16,7 @@ LANES = {
     "special": ("mutation", "tla"),
     "deep": ("dst", "load", "integration", "transport"),
 }
-JOB_FOR_LANE = {
-    "static": "plan",
-    "unit": "unit",
-    "agnesse": "agnesse",
-    "fixed": "fixed",
-    "special": "special",
-    "deep": "deep",
-}
+JOB_FOR_LANE = {lane: "plan" if lane == "static" else lane for lane in LANES}
 RACE = "specs/exploration/payment-race.json"
 LOAD = "tests/integration/performance_test.lua"
 PYTHON_SUITES = {"tests/verification", "tests/agnesse"}
@@ -90,12 +83,11 @@ def audit(document, reports, jobs, sha, root=Path(".")):
         job_name = JOB_FOR_LANE[lane]
         needed = required.intersection(items)
         expected_status = "success" if needed else "skipped"
-        actual_status = jobs.get(job_name)
+        actual_status = jobs[job_name]
         require(actual_status == expected_status,
                 f"上游作业 {job_name} 状态异常：实际 {actual_status!r}，期望 {expected_status!r}")
         if not needed:
-            if lane in reports:
-                require(reports[lane].get("passed") == {}, f"{lane} 应跳过却包含执行记录")
+            require(lane not in reports, f"{lane} 应跳过却包含执行记录")
             continue
         require(lane in reports, f"缺少必跑阶段证据：{lane}")
         report = reports[lane]
@@ -119,10 +111,10 @@ def render_summary(document, heading="### 验证计划与合并闸口核验"):
 
 def load_reports(artifacts_dir):
     reports = {}
-    for lane, job_name in JOB_FOR_LANE.items():
-        candidate = artifacts_dir / f"verify-{job_name}/result.json"
-        if candidate.is_file():
-            reports[lane] = json.loads(candidate.read_text(encoding="utf-8"))
+    lanes = {f"verify-{job}": lane for lane, job in JOB_FOR_LANE.items()}
+    for folder in artifacts_dir.glob("verify-*"):
+        require(folder.name in lanes, f"未知制品：{folder.name}")
+        reports[lanes[folder.name]] = json.loads((folder / "result.json").read_bytes())
     return reports
 
 
@@ -150,7 +142,6 @@ def main():
     paths = names(opts.files_nul.read_bytes().decode("utf-8"))
     document = resolve(opts.event, paths, opts.candidate_root)
     jobs = json.loads(opts.jobs_json.read_text(encoding="utf-8"))
-    reports = load_reports(opts.artifacts_dir)
     for entry in document["plan"]["items"]:
         decision = "必跑" if entry["required"] else "合法跳过"
         print(f"{decision} {entry['id']} ({entry['layer']}): {entry['reason']}", flush=True)
@@ -158,10 +149,16 @@ def main():
     if opts.summary_file:
         with opts.summary_file.open("a", encoding="utf-8") as handle:
             handle.write(summary)
+    original = json.loads((opts.artifacts_dir / "verify-plan/plan.json").read_bytes())
+    require(digest(original) == digest(document), "Stage 0 计划与独立重算不符")
+    reports = load_reports(opts.artifacts_dir)
     device_tiers = audit(document, reports, jobs, opts.sha, opts.candidate_root)
+    print("离线证据核验通过，待核实机档位：", device_tiers, flush=True)
     if device_tiers:
         pr = {"number": opts.pr_number, "user": {"id": opts.pr_author_id}}
-        verify_devices(opts.candidate_root, device_tiers, opts.repository, pr, verifier_root=Path.cwd())
+        verified = verify_devices(opts.candidate_root, device_tiers, opts.repository, pr, verifier_root=Path.cwd())
+        for record in verified:
+            print("已核实机回执：", record, flush=True)
     print("gate 校验通过", flush=True)
 
 
