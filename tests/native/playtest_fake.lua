@@ -220,6 +220,7 @@ function M.make(state)
 
   ui_root.GetDescendants = function()
     refresh_nodes()
+    if state.ui_disposed then return { { Name = "画布0" }, { Name = "" }, { Name = "结算画布（退出前展示）" } } end
     local seen, out = {}, {}
     for _, n in ipairs(state.ui_nodes or {}) do
       seen[n.Name] = true
@@ -370,6 +371,10 @@ function M.make(state)
   }
 
   local bootstrap = {}
+  bootstrap.dispose = function()
+    state.ui_disposed = not state.leaked_ui
+    return true
+  end
   bootstrap.on_message = function(fn)
     local entry = { fn = fn, disposed = false }
     message_listeners[#message_listeners + 1] = entry
@@ -777,6 +782,7 @@ function M.make(state)
           return state.stop_exit or 0, dkjson.encode({ ok = state.stop_exit == nil }), ""
         end
         calls.plays = calls.plays + 1
+        state.ui_disposed = false
         calls.play_argv = argv
         if state.play_unknown then
           if use_dynamic_play then

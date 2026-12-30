@@ -79,6 +79,15 @@ for _, name in ipairs({ 'skill_cast_badge', 'skill_cast_button', 'leaderboard_se
 end
 return { ready = true }
 ]]
+local DISPOSE_UI_CODE = B_HDR .. ROOT_HDR .. [[
+if not B.dispose() then return false end
+local canvas = { ['画布0'] = true, [''] = true, ['结算画布（退出前展示）'] = true }
+for _, node in ipairs(rt:GetDescendants()) do
+  if not canvas[node.Name] then return false end
+  canvas[node.Name] = nil
+end
+return true
+]]
 local PROD_ENTER_CODE = B_HDR .. FIND_LOCAL .. "local inp = B.input()\n"
   .. "if not fl(B.view()) and inp then pcall(inp.select_color, inp, 3) end\nreturn fl(B.view()) ~= nil\n"
 
@@ -847,6 +856,8 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
     if not sok then return sinfo and sinfo.err or "自测失败" end
     local a3_ok, a3_err = check_a3(d, r, vp, sinfo and sinfo.shots)
     if not a3_ok then return a3_err end
+    r.disposed = exec_client(d, exe, DISPOSE_UI_CODE) == true
+    if not r.disposed then return "释放失败或仍有 UI 节点" end
   end
 
   for _, vp in ipairs(viewports) do
