@@ -12,7 +12,7 @@ from .verification_gate import positive, require
 from .verification_runner import invoke
 
 
-REVIEWS_REF = "refs/heads/device-reviews"
+REVIEWS_BRANCH = "device-reviews"
 MAX_REVIEW_AGE = timedelta(days=7)
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -98,12 +98,22 @@ def read_bytes(reader, route):
 
 
 def read_object(reader, route):
+    raw = read_bytes(reader, route)
     try:
-        parsed = json.loads(read_bytes(reader, route).decode("utf-8"))
+        parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as error:
         raise ValueError(f"可信实机凭证损坏：{route}") from error
     require(isinstance(parsed, dict), f"可信实机凭证必须是对象：{route}")
     return parsed
+
+
+def review_snapshot(reader):
+    branch = read_object(reader, f"branches/{REVIEWS_BRANCH}")
+    require(branch.get("name") == REVIEWS_BRANCH and branch.get("protected") is True,
+            "实机复核分支未受保护")
+    revision = branch["commit"]["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", revision), "实机复核分支缺少提交标识")
+    return revision
 
 
 def check_fresh_timestamp(raw_timestamp):
@@ -129,6 +139,7 @@ def check_comment(comment, repository, issue_number, comment_id, submitter_id, a
     allowed = allowed_reviewers.get(str(actor_id)) if isinstance(allowed_reviewers, dict) else None
     require(isinstance(allowed, list) and tier in allowed, f"复核人无 {tier} 档位授权")
     check_fresh_timestamp(comment.get("created_at"))
+    require(comment.get("updated_at") == comment["created_at"], "复核评论已编辑，须重新签核")
     return actor_id
 
 
@@ -183,7 +194,8 @@ def verify_devices(candidate_root, tiers, repository, pr, reader=None, verifier_
     pr_number = pr["number"]
     submitter_id = pr["user"]["id"]
     fetch = github_reader(repository) if reader is None else reader
-    policy = read_object(fetch, f"contents/policy.json?ref={REVIEWS_REF}")
+    revision = review_snapshot(fetch)
+    policy = read_object(fetch, f"contents/policy.json?ref={revision}")
     issue_number = policy.get("issue")
     require(positive(issue_number), "实机策略缺少有效复核议题号")
     issue = read_object(fetch, f"issues/{issue_number}")
@@ -206,8 +218,8 @@ def verify_devices(candidate_root, tiers, repository, pr, reader=None, verifier_
         actor_id = check_comment(comment, repository, issue_number, comment_id, submitter_id,
                                  policy.get("reviewers"), tier)
         sessions = check_review_payload(comment.get("body"), repository, pr_number, tier, expected_sha)
-        receipt_bytes = read_bytes(fetch, f"contents/{pr_number}/{tier}/receipt.json?ref={REVIEWS_REF}")
-        report_bytes = read_bytes(fetch, f"contents/{pr_number}/{tier}/report.json?ref={REVIEWS_REF}")
+        receipt_bytes = read_bytes(fetch, f"contents/{pr_number}/{tier}/receipt.json?ref={revision}")
+        report_bytes = read_bytes(fetch, f"contents/{pr_number}/{tier}/report.json?ref={revision}")
         require(hashlib.sha256(receipt_bytes).hexdigest() == expected_sha, f"{tier} 回执字节与激活摘要不匹配")
         authority = {
             "kind": "review",
@@ -219,4 +231,5 @@ def verify_devices(candidate_root, tiers, repository, pr, reader=None, verifier_
         }
         run_lua_verifier(verifier_root, candidate_root, tier, environment, receipt_bytes, report_bytes, authority)
         verified.append({"tier": tier, "comment": comment_id, "receipt_sha256": expected_sha})
+    require(review_snapshot(fetch) == revision, "复核分支已变化，请重新核验授权")
     return verified

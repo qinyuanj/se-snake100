@@ -48,14 +48,17 @@ io.write(json.encode({receipt=device.issue(content, raw),report=raw}))
                        "sessions": ["new"], "receipt_sha256": digest}
         self.comment = {"id": 93, "issue_url": "https://api.github.com/repos/test/demo/issues/8",
                         "user": {"id": 72, "type": "User"}, "created_at": datetime.now(timezone.utc).isoformat()}
+        self.comment["updated_at"] = self.comment["created_at"]
+        self.branch = {"name": "device-reviews", "protected": True, "commit": {"sha": "a" * 40}}
 
     def read(self, route):
         return {
+            "branches/device-reviews": json.dumps(self.branch).encode(),
             "issues/8": b'{"state":"open"}',
             "issues/comments/93": json.dumps({**self.comment, "body": json.dumps(self.review)}).encode(),
-            "contents/policy.json?ref=refs/heads/device-reviews": json.dumps(self.policy).encode(),
-            "contents/42/quick/receipt.json?ref=refs/heads/device-reviews": self.receipt,
-            "contents/42/quick/report.json?ref=refs/heads/device-reviews": self.report,
+            "contents/policy.json?ref=" + "a" * 40: json.dumps(self.policy).encode(),
+            "contents/42/quick/receipt.json?ref=" + "a" * 40: self.receipt,
+            "contents/42/quick/report.json?ref=" + "a" * 40: self.report,
         }[route]
 
     def verify(self):
@@ -65,6 +68,8 @@ io.write(json.encode({receipt=device.issue(content, raw),report=raw}))
     def test_only_independent_active_scoped_review_can_be_used(self):
         self.verify()
         for target, field, invalid in (
+            (self.branch, "protected", False), (self.branch, "name", "feature"),
+            (self.comment, "updated_at", "2020-01-01T00:00:00Z"),
             (self.pr["user"], "id", 72), (self.comment["user"], "id", 73),
             (self.comment["user"], "type", "Bot"), (self.comment, "id", 94),
             (self.comment, "issue_url", "https://api.github.com/repos/test/demo/issues/42"),
@@ -79,6 +84,17 @@ io.write(json.encode({receipt=device.issue(content, raw),report=raw}))
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.verify()
             target[field] = original
+
+    def test_revocation_during_verification_invalidates_snapshot(self):
+        from tools.verification_device import verify_devices
+
+        def revoke(route):
+            if "report.json" in route:
+                self.branch["commit"]["sha"] = "b" * 40
+            return self.read(route)
+
+        with self.assertRaisesRegex(ValueError, "复核分支已变化"):
+            verify_devices(self.root, ["quick"], "test/demo", self.pr, revoke)
 
     def test_missing_or_stale_bytes_cannot_be_replaced_by_pr_files(self):
         (self.root / "policy.json").write_text(json.dumps(self.policy))
