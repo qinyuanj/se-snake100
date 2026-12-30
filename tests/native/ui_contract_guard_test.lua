@@ -106,6 +106,11 @@ local function assert_clean(nodes, sw, sh, label)
       push(r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5, "越界: " .. name)
       push(r.w <= 0 or r.h <= 0, "零尺寸: " .. name)
       push(nd.kind == "EUITextLabel" and nd.FontSize < UiKit.Layout.MIN_FONT_SIZE, "字号过小: " .. name)
+      if nd.kind == "EUIImage" and (name:match("^skill_cast_icon") or (nd.Image and nd.Image ~= "")) then
+        local meta = UiKit.Tokens.ASSET_META[nd.Image]
+        push(not meta, name .. ": 未核验资产 " .. tostring(nd.Image))
+        push(meta and meta.icon and r.w ~= r.h, name .. ": 非等比图标")
+      end
       if nd.kind == "EUIImage" and nd.is_button == true then
         push(nd.Disabled ~= true and nd.TouchEnabled ~= true, "可用按钮触控被关: " .. name)
         local lbl = nd.children ~= nil and nd.children[1] or nil
@@ -362,6 +367,28 @@ describe("全态 UI 几何与 Token 守卫", function()
     assert.is_nil(tokens.ASSET_META["official://image/10059"])
     assert.is_nil(tokens.ASSET_META["official://image/10060"])
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
+  end)
+
+  it("十种技能的主图和角标都须登记，动态未登记引用不得通过", function()
+    local factory, snap = FakeUiFactory.new(), full_hud_snap()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    panel:Relayout(1920, 1080)
+    for _, spec in ipairs(require("tests.support.skill_ui_expectations").list) do
+      snap.snakes[1].held_skill = spec.id
+      panel:Update(snap)
+      assert.are.equal(spec.image, factory.nodes.skill_cast_icon.Image)
+      assert_clean(factory.order, 1920, 1080, spec.id)
+    end
+    for _, name in ipairs({ "skill_cast_icon", "skill_cast_icon_mark_1" }) do
+      local node = assert(factory.nodes[name])
+      local original = node.Image
+      node:set_image("official://image/99999")
+      local ok, err = pcall(assert_clean, factory.order, 1920, 1080, name)
+      node:set_image(original)
+      assert.is_false(ok, name)
+      assert.is_truthy(tostring(err):find("未核验资产 official://image/99999", 1, true), tostring(err))
+    end
+    panel:dispose()
   end)
 
   it("HUD 右下技能按钮在八档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
