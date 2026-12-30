@@ -142,6 +142,28 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
 
   after_each(teardown)
 
+  it("选色商城失去会话快照后退回选色，重新收到本人档案才恢复预购", function()
+    local ui = boot_ui(true)
+    local nodes = ui.by_name
+    local function selecting(seq)
+      local msg = make_snap(seq, seq, true)
+      msg.snakes, msg.local_player.entity_id = {}, nil
+      fire_ch(CH.SNAPSHOT, msg)
+      fake:advance_frame(1 / 60)
+    end
+    selecting(1)
+    tap_node(ui, nodes.color_open_shop_button)
+    fake:advance_frame(1 / 60)
+    assert.is_true(eff_vis(nodes.revive_shop_card))
+    fire_ch(CH.SNAPSHOT, ArenaHelpers.make_snapshot({ seq = 2, tick = 2 }))
+    fake:advance_frame(1 / 60)
+    assert.is_false(eff_vis(nodes.revive_shop_card))
+    assert.is_true(eff_vis(nodes.color_modal_mask))
+    assert.is_false(nodes.color_open_shop_button.TouchEnabled)
+    selecting(3)
+    assert.is_true(nodes.color_open_shop_button.TouchEnabled)
+  end)
+
   it("首条快照直接进入复活等待，不依赖存活帧或阵亡事件即可读到当次损失", function()
     local nodes = boot_ui(true).by_name
     send_snap(1, 100, false)

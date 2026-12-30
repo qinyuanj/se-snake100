@@ -921,7 +921,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("选色长名称保留两侧留白，说明与十二个按钮原地重排", function()
+  it("选色长名称保留两侧留白，蛇体预览、引导与强化入口原地重排互不遮挡", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.ColorPanel.new(factory, { palette = ArenaViewApi.Config.PALETTE }):Init()
     panel:Update(nil)
@@ -930,12 +930,27 @@ describe("全态 UI 几何与 Token 守卫", function()
       local tag = vp[1] .. "x" .. vp[2]
       assert.is_true(panel:Relayout(vp[1], vp[2]))
       assert.are.equal("莓果紫红", nodes.color_10_button._label.Text)
+      local preview = {}
+      for part = 1, 5 do
+        local segment = assert(nodes["color_preview_" .. part], tag)
+        assert.is_true(segment:is_effectively_visible() and not segment.TouchEnabled, tag)
+        local bounds = segment:world_rect()
+        assert.are.equal(bounds.w, bounds.h, tag)
+        assert.is_false(overlaps(bounds, nodes.color_status:world_rect()), tag)
+        assert.is_false(overlaps(bounds, nodes.color_open_shop_button:world_rect()), tag)
+        preview[part] = bounds
+      end
       for index = 1, 12 do
         local button = nodes["color_" .. index .. "_button"]
         assert_text_fits(button, tag, 8)
         assert.is_true(button.TouchEnabled, tag)
+        local card = nodes["color_" .. index .. "_card"]:world_rect()
+        for _, bounds in ipairs(preview) do assert.is_false(overlaps(card, bounds), tag) end
+        assert.is_false(overlaps(card, nodes.color_open_shop_button:world_rect()), tag)
       end
       assert_text_fits(nodes.color_hint, tag)
+      assert_text_fits(nodes.color_status, tag)
+      assert_text_fits(nodes.color_open_shop_button, tag, 8)
       assert.are.equal(count, factory.create_count)
     end
     panel:dispose()

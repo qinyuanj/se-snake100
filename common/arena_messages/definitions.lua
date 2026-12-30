@@ -188,7 +188,7 @@ local SHOP_ITEM_SCHEMA = t_obj({
   { "at_max_level", T_BOOL }, { "unavailable", T_BOOL, true },
 })
 local LOCAL_PLAYER_SCHEMA = t_obj({
-  { "entity_id", EID }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
+  { "entity_id", EID, true }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
   { "lifetime_revive_count", COUNT }, { "session_revive_count", COUNT },
   { "upgrades", t_obj({
     { "SNAKE_BODY", LEVEL }, { "SPEED", LEVEL }, { "SIZE", LEVEL }, { "MAGNET", LEVEL }, { "REVIVE_TIME_CARD", LEVEL },
@@ -288,7 +288,7 @@ local MESSAGE_DEFINITIONS = {
     { "mode", REVIVE_MODE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
   }),
   [MESSAGE_TYPES.PURCHASE_RESULT] = def_msg(CHANNELS.SHOP, {
-    { "request_id", REQ_ID }, { "entity_id", EID }, { "account_id", ACC_ID, true },
+    { "request_id", REQ_ID }, { "entity_id", EID, true }, { "account_id", ACC_ID, true },
     { "product", UPGRADE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
     { "level", LEVEL }, { "max_level", MAX_LEVEL }, { "cost", COUNT },
     { "currency", CURRENCY_ENUM }, { "balance", COUNT }, { "revive_remaining_ticks", TICKS, true },

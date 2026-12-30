@@ -181,6 +181,7 @@ function RevivePanel.new(factory, options)
       terminal_text = EMPTY_TEXT, session_account = nil,
       shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, waiting_vis = {}, mode_rows = {},
       on_revive = o and o.on_revive or nil, on_purchase = o and o.on_purchase or nil,
+      on_color_back = o and o.on_color_back or nil,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _mode_visible = Spoke.State.new(),
   }, RevivePanel)
@@ -198,6 +199,19 @@ local function can_click(panel, in_shop)
   local view = panel._view
   return not panel._disposed and panel._mode_visible:now() ~= false and view.visible
     and (view.shop_source ~= nil) == in_shop
+end
+
+local function set_color_shop(panel, open)
+  local model = panel._m
+  model.backing.visible = open
+  model.backing.shop_source = open and "color" or nil
+  for _, row in ipairs(SHOP_ROWS) do refresh_shop_one(model, row.id) end
+  return commit(panel)
+end
+
+function RevivePanel:open_color_shop()
+  if self._disposed or not self._m.selecting or self._view.visible then return false end
+  return set_color_shop(self, true)
 end
 
 ---@return ClientRevivePanel
@@ -239,6 +253,11 @@ function RevivePanel:Init()
 
   local function navigate(in_shop)
     if not can_click(self, in_shop) then return end
+    if m.backing.shop_source == "color" then
+      set_color_shop(self, false)
+      if m.on_color_back then m.on_color_back() end
+      return
+    end
     m.backing.shop_source = not in_shop and "revive" or nil
     commit(self)
   end
@@ -374,6 +393,7 @@ function RevivePanel:Update(source)
     or (type(source.tick) == "number" and source.tick or nil)) or nil
   if tick ~= nil then m.last_tick = tick end
   local lp, was_vis = has_src and source.local_player or nil, b.visible
+  m.selecting = PanelBase.can_preorder(lp)
   local revive_prot = m.revive_tick ~= nil and (tick == nil or tick <= m.revive_tick)
   if type(lp) ~= "table" then
     if not revive_prot then
@@ -426,7 +446,7 @@ function RevivePanel:Update(source)
       end
     else
       m.waiting, m.remaining_tick = false, nil
-      reset_waiting(m, false)
+      if not m.selecting or b.shop_source ~= "color" then reset_waiting(m, false) end
     end
     m.session_rc, b.session_revive_count = rc, rc or 0
   end

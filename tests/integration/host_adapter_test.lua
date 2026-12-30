@@ -326,7 +326,13 @@ describe("server.gate Host 宿主适配", function()
       for _, s in ipairs(snaps[i].snakes) do ok_t(min_dist_snake(self_s.x_m, self_s.y_m, s) <= clip_exit_r) end
       for _, pk in ipairs(snaps[i].pickups) do ok_t(H.distance_between(self_s, pk) <= clip_exit_r) end
     end
-    assert.is_nil(snaps[3].local_player)
+    local selecting = assert(snaps[3].local_player)
+    fields(selecting, {
+      account_id = "acc-3", gold_beans = 15, paradise_coins = 50, lifetime_revive_count = 1,
+      entity_id = H.NIL, revive = H.NIL,
+    })
+    eq(0, selecting.shop.SNAKE_BODY.level)
+    eq(0, selecting.shop.SPEED.level)
     assert.is_not_nil(HH.find_snake_by_account(snaps[3], "acc-1"))
     assert.is_not_nil(HH.find_snake_by_account(snaps[3], "acc-2"))
 
