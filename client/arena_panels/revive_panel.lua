@@ -6,6 +6,7 @@ local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 local ReviveConfig = require("client.arena_panels.revive_config")
+local ReviveShop = require("client.arena_panels.revive_shop")
 
 local TICK_RATE = Kernel.Config.TICK_RATE
 local MAX_WAIT_TENTHS = math.tointeger(Kernel.Config.REVIVE.WAIT_MAX_S * 10) or 600
@@ -164,8 +165,7 @@ function RevivePanel.new(factory, options)
       backing = backing, modes = modes, allowed = allowed, shops = shops,
       pending_purchases = {}, deferred = {}, episode = 0, waiting = false, req_order = 0, fb_order = 0,
       terminal_text = EMPTY_TEXT, session_account = nil,
-      shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, waiting_vis = {}, shop_vis = {},
-      mode_rows = {}, shop_rows = {},
+      shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, waiting_vis = {}, mode_rows = {},
       on_revive = o and o.on_revive or nil, on_purchase = o and o.on_purchase or nil,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _mode_visible = Spoke.State.new(),
@@ -210,38 +210,32 @@ function RevivePanel:Init()
     }, "slot", vis)
   end
 
-  local function button(name, parent, color, tc, init_t, opt_t)
-    return PanelBase.create_button(self, name, {
-      parent = parent, image = Tokens.ASSET.ROUND_RECT, color = color, disable_color = C.BTN_DISABLED,
-      text_color = tc, text = opt_t, font_size = F.SUBTITLE, stretch = Tokens.STRETCH.BUTTON,
+  local function button(name, parent, nodes, text, gold, callback)
+    local btn = PanelBase.create_button(self, name, {
+      parent = parent, image = Tokens.ASSET.ROUND_RECT, color = gold and C.BTN_GOLD or C.BTN_BLUE,
+      disable_color = C.BTN_DISABLED, text_color = gold and C.BTN_GOLD_TEXT or C.BTN_BLUE_TEXT,
+      text = text == nil and STATUS_BUY or nil, font_size = F.SUBTITLE, stretch = Tokens.STRETCH.BUTTON,
       z_order = Z.MODAL_CONTENT, disabled = true,
-    }, init_t, "slot", true, vis)
-  end
-
-  local function mk_btn(name, parent, color, tc, init_t, opt_t, map_key, id, cb_key)
-    local btn = button(name, parent, color, tc, init_t, opt_t)
-    local in_shop = vis == m.shop_vis
+    }, text, "slot", true, nodes)
     if btn.on_click ~= nil then
-      btn:on_click(function()
-        local e, cb = self._view[map_key][id], m[cb_key]
-        if can_click(self, in_shop) and e ~= nil and e.enabled and cb ~= nil then
-          cb(id)
-        end
-      end)
+      btn:on_click(callback)
     end
     return btn
   end
 
-  local function navigation(name, text, in_shop)
-    local btn = button(name, m.bg, C.BTN_BLUE, C.BTN_BLUE_TEXT, text)
-    if btn.on_click ~= nil then
-      btn:on_click(function()
-        if not can_click(self, in_shop) then return end
-        m.backing.shop_source = not in_shop and "revive" or nil
-        commit(self)
-      end)
+  local function navigate(in_shop)
+    if not can_click(self, in_shop) then return end
+    m.backing.shop_source = not in_shop and "revive" or nil
+    commit(self)
+  end
+
+  local function shop_button(name, parent, nodes, product)
+    if product == nil then
+      return button(name, parent, nodes, ReviveConfig.SHOP_BACK, false, function() navigate(true) end)
     end
-    return btn
+    return button(name, parent, nodes, nil, false, function()
+      if can_click(self, true) and m.shops[product].enabled and m.on_purchase then m.on_purchase(product) end
+    end)
   end
 
   m.root = PanelBase.create_container(self, "revive_root", { z_order = Z.MODAL_MASK }, "slot", vis)
@@ -262,50 +256,19 @@ function RevivePanel:Init()
     m.mode_rows[i] = {
       card = mcard,
       price_icon = price_icon(p .. "_price_icon", mcard, row.price_icon),
-      button = mk_btn(p .. "_button", mcard, C.BTN_GOLD, C.BTN_GOLD_TEXT, row.label, nil,
-        "modes_by_id", id, "on_revive"),
+      button = button(p .. "_button", mcard, vis, row.label, true, function()
+        if can_click(self, false) and m.modes[id].enabled and m.on_revive then m.on_revive(id) end
+      end),
       label = lbl(p .. "_label", mcard, C.TEXT_DARK, true, F.SUBTITLE, "center", row.label),
       price = lbl(p .. "_price", mcard, C.TEXT_GOLD, false, F.SUBTITLE, "left", row.price_text),
       effect = lbl(p .. "_effect", mcard, C.TEXT_DARK, false, F.BODY, "center", row.effect_text),
       status = lbl(p .. "_status", mcard, C.TEXT_SUB, false, F.CAPTION, "center", nil, true),
     }
   end
-  m.open_shop = navigation("revive_open_shop_button", ReviveConfig.SHOP_TITLE, false)
-  vis = m.shop_vis
-  m.shop_title = lbl("revive_shop_title", bg, C.TEXT_DARK, true, F.TITLE, "center", ReviveConfig.SHOP_TITLE)
-  m.shop_caption = lbl("revive_shop_countdown_caption", bg, C.TEXT_DARK, true, F.BODY, "right", ReviveConfig.SHOP_COUNTDOWN)
-  m.shop_countdown = lbl("revive_shop_countdown_value", bg, C.TEXT_GOLD, true, F.SUBTITLE, "left", nil, true)
-  m.shop_back = navigation("revive_shop_back_button", ReviveConfig.SHOP_BACK, true)
-  m.shop_card = card("revive_shop_card", bg)
-  for i, row in ipairs(SHOP_ROWS) do
-    local id = row.id
-    local p = "revive_shop_" .. id
-    m.shop_rows[i] = {
-      button = mk_btn(p .. "_button", m.shop_card, C.BTN_BLUE, C.BTN_BLUE_TEXT, nil, STATUS_BUY,
-        "shop_by_id", id, "on_purchase"),
-      name = lbl(p .. "_name", m.shop_card, C.TEXT_DARK, true, F.SUBTITLE, "left", row.label),
-      price_icon = price_icon(p .. "_price_icon", m.shop_card, row.price_icon),
-      price = lbl(p .. "_price", m.shop_card, C.TEXT_GOLD, false, F.SUBTITLE, "left", nil, true),
-      level = lbl(p .. "_level", m.shop_card, C.TEXT_DARK, false, F.SUBTITLE, "left", nil, true),
-      status = lbl(p .. "_status", m.shop_card, C.TEXT_SUB, false, F.BODY, "left", row.effect_text),
-    }
-  end
+  m.open_shop = button("revive_open_shop_button", bg, vis, ReviveConfig.SHOP_TITLE, false, function() navigate(false) end)
+  m.shop_page = ReviveShop.Init(self, bg, shop_button)
   self._initialized = true
   return self
-end
-
-local function layout_shop_row(panel, index)
-  local model = panel._m
-  local frame, row = model.layout, model.shop_rows[index]
-  local rects = frame.shop_rows[index]
-  row.digits = #panel._view.shop[index].price_text
-  Layout.compute_shop_row(frame, index, row.digits)
-  place_rect(panel, row.name, rects.name, frame.subtitle_font)
-  place_rect(panel, row.price_icon, rects.price_icon)
-  place_rect(panel, row.price, rects.price, frame.subtitle_font)
-  place_rect(panel, row.level, rects.level, frame.subtitle_font)
-  place_rect(panel, row.status, rects.status, frame.body_font)
-  place_rect(panel, row.button, rects.button, frame.subtitle_font)
 end
 
 local function layout_nodes(self, sw, sh)
@@ -316,12 +279,7 @@ local function layout_nodes(self, sw, sh)
   place_rect(self, m.mask, frame.screen)
   place_rect(self, m.bg, frame.screen)
   place_rect(self, m.open_shop, frame.navigation, frame.subtitle_font)
-  place_rect(self, m.shop_back, frame.navigation, frame.subtitle_font)
-  place_rect(self, m.shop_title, frame.shop_title, frame.title_font)
-  place_rect(self, m.shop_caption, frame.shop_caption, frame.body_font)
-  place_rect(self, m.shop_countdown, frame.shop_countdown, frame.subtitle_font)
-  place_rect(self, m.shop_card, frame.shop_card)
-  for index = 1, #m.shop_rows do layout_shop_row(self, index) end
+  ReviveShop.Relayout(m.shop_page, frame)
   place_rect(self, m.cd_card, frame.countdown_card)
   place_rect(self, m.cd_cap, frame.countdown_caption, frame.title_font)
   place_rect(self, m.cd_val, frame.countdown_value, frame.title_font)
@@ -353,28 +311,18 @@ project = function(panel, width, height, visible)
   local shopping = visible and view.shop_source ~= nil
   set_visible_list(panel, m.vis, visible)
   set_visible_list(panel, m.waiting_vis, waiting)
-  set_visible_list(panel, m.shop_vis, shopping)
+  ReviveShop.Update(m.shop_page, view, shopping)
   expect(panel, m.open_shop, "set_disabled", not waiting)
-  expect(panel, m.shop_back, "set_disabled", not shopping)
   local cause_txt = view.death_cause_text or EMPTY_TEXT
   expect(panel, m.cd_cause, "set_visible", waiting and cause_txt ~= EMPTY_TEXT)
   expect(panel, m.cd_cause, "set_text", cause_txt)
   expect(panel, m.cd_val, "set_text", view.countdown_text)
-  if shopping then expect(panel, m.shop_countdown, "set_text", view.countdown_text) end
   local fb = (not view.visible and view.feedback_text ~= STATUS_REVIVE_OK) and EMPTY_TEXT or view.feedback_text
   expect(panel, m.fb_text, "set_text", fb)
   for i, row in ipairs(m.mode_rows) do
     local e = view.modes[i]
     expect(panel, row.status, "set_text", e.status_text)
     if row.button.set_disabled ~= nil then expect(panel, row.button, "set_disabled", not waiting or not e.enabled) end
-  end
-  for i, row in ipairs(m.shop_rows) do
-    local e = view.shop[i]
-    if row.digits and row.digits ~= #e.price_text then layout_shop_row(panel, i) end
-    expect(panel, row.price, "set_text", e.price_text)
-    expect(panel, row.level, "set_text", e.level_text)
-    expect(panel, row.button, "set_text", e.status_text)
-    if row.button.set_disabled ~= nil then expect(panel, row.button, "set_disabled", not shopping or not e.enabled) end
   end
 end
 

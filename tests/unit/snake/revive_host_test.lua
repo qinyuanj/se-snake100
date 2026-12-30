@@ -141,6 +141,54 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
 
   after_each(teardown)
 
+  it("停在永久强化时免费或付费回场直接恢复 HUD，迟到购买回执不重开且下一轮从复活页开始", function()
+    for _, paid in ipairs({ false, true }) do
+      local ui, orders = boot_ui(true), {}
+      local nodes = ui.by_name
+      fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
+        local message = assert(Protocol.decode(payload))
+        if message.type == MT.PURCHASE_REQUEST or message.type == MT.CHOOSE_REVIVE then
+          orders[#orders + 1] = message
+        end
+      end)
+      send_snap(1, 100, true)
+      send_snap(2, 110, false)
+      fake:advance_frame(0.4)
+      if paid then
+        tap_node(ui, nodes.revive_mode_keep_revive_button)
+        fields(orders[1], { type = MT.CHOOSE_REVIVE, mode = MODES.KEEP_REVIVE })
+      end
+      assert.are.equal(nodes.revive_open_shop_button, tap_node(ui, nodes.revive_open_shop_button))
+      fake:advance_frame(1 / 60)
+      assert.is_true(eff_vis(nodes.revive_shop_card))
+      tap_node(ui, nodes.revive_shop_SPEED_button)
+      local purchase = orders[#orders]
+      fields(purchase, { type = MT.PURCHASE_REQUEST, product = UPGRADES.SPEED })
+      if paid then
+        fire_rev(1, orders[1].request_id)
+        assert.is_false(eff_vis(nodes.revive_shop_card))
+      else
+        send_snap(3, 289, false, { remaining_ticks = 1 })
+        assert.are.equal("0.1s", nodes.revive_shop_countdown_value.Text)
+      end
+      send_snap(4, 290, true, { session_revive_count = 1 })
+      assert.is_true(eff_vis(nodes.hud_card_bg))
+      assert.is_false(eff_vis(nodes.revive_modal_mask))
+      fire_ch(CH.SHOP, Protocol.new_message(MT.PURCHASE_RESULT, 1, {
+        request_id = purchase.request_id, entity_id = 7, account_id = "acc-1", product = UPGRADES.SPEED,
+        ok = true, level = 1, max_level = 30, cost = 15, currency = Protocol.CURRENCIES.GOLD_BEANS, balance = 5,
+      }))
+      assert.is_true(eff_vis(nodes.hud_card_bg))
+      assert.is_false(eff_vis(nodes.revive_shop_card))
+      assert.are.equal("1/30", nodes.revive_shop_SPEED_level.Text)
+      send_snap(5, 350, false, { session_revive_count = 1 })
+      fake:advance_frame(0.4)
+      assert.is_true(eff_vis(nodes.revive_open_shop_button))
+      assert.is_false(eff_vis(nodes.revive_shop_card))
+      assert.are.equal(paid and 2 or 1, #orders)
+    end
+  end)
+
   it("create_ui_factory 按钮适配与 create_revive_panel 接线、回执及 dispose 停用", function()
     local ui = boot_ui()
     local btn, clicked = assert(assert(BS.create_ui_factory()):create_button("buy")), 0

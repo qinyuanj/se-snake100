@@ -487,6 +487,7 @@ end
 ---@field navigation ClientUiRect
 ---@field shop_card ClientUiRect
 ---@field shop_rows table<string, ClientUiRect>[]
+---@field shop_digits integer[]
 ---@field mode_rows table<string, ClientUiRect>[]
 ---@field feedback_text ClientUiRect
 
@@ -494,8 +495,9 @@ end
 ---@return ClientReviveLayout
 function Layout.new_revive_frame(viewport)
   local rect = Layout.new_rect
-  local shop_rows, mode_rows = {}, {}
+  local shop_rows, shop_digits, mode_rows = {}, {}, {}
   for i = 1, #ReviveConfig.SHOP_ROWS do
+    shop_digits[i] = #tostring(ReviveConfig.SHOP_ROWS[i].default_price)
     shop_rows[i] = {
       name = rect(), price_icon = rect(), price = rect(), level = rect(), status = rect(), button = rect(),
     }
@@ -512,7 +514,7 @@ function Layout.new_revive_frame(viewport)
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
     countdown_cause = rect(), countdown_effect = rect(),
-    shop_title = rect(), shop_card = rect(), shop_rows = shop_rows,
+    shop_title = rect(), shop_card = rect(), shop_rows = shop_rows, shop_digits = shop_digits,
     shop_caption = rect(), shop_countdown = rect(), navigation = rect(),
     mode_rows = mode_rows, feedback_text = rect(),
   }
@@ -540,6 +542,7 @@ local DIGIT_WIDTH_EM = 0.6
 local FEEDBACK_CLEARANCE = 64
 
 function Layout.compute_shop_row(out, index, digits)
+  out.shop_digits[index] = digits
   local scale, subtitle, grid = out.viewport.scale, out.subtitle_font, Tokens.GRID
   local pad, gap = s4(CARD_PAD, scale, grid * 2), s4(GAP_SM, scale, grid)
   local row, card = out.shop_rows[index], out.shop_card
@@ -577,8 +580,8 @@ local function layout_shop(out, left, width, top, bottom, gap)
   set_rect(out.shop_caption, caption_x, countdown_y, caption_w, countdown)
   set_rect(out.shop_countdown, caption_x + caption_w + gap, countdown_y, value_w, countdown)
   set_rect(out.shop_card, left, card_y, width, bottom - card_y)
-  for index, product in ipairs(ReviveConfig.SHOP_ROWS) do
-    Layout.compute_shop_row(out, index, #tostring(product.default_price))
+  for index, digits in ipairs(out.shop_digits) do
+    Layout.compute_shop_row(out, index, digits)
   end
 end
 
