@@ -20,6 +20,20 @@ local function take(queue, draw, choice)
   return table.remove(queue, ready[rank]), rank
 end
 
+local function dispatch(queue, task, world)
+  local result = { at_ms = task.at_ms, op = task.op, event = task.event }
+  local ok, delay, operation = coroutine.resume(task.thread, result)
+  assert(ok, delay)
+  if coroutine.status(task.thread) == "suspended" then
+    result.yield_ms = delay
+    queue[#queue + 1] = {
+      at_ms = task.at_ms + delay, op = operation or "resume", event = task.event, thread = task.thread,
+    }
+  end
+  world:observe(result)
+  return result
+end
+
 function Dst.run(spec)
   local world = World.new(spec.initial, stream(spec.seed))
   local trace = {
@@ -28,17 +42,18 @@ function Dst.run(spec)
   }
   local queue, now, draw = {}, 0, stream(spec.seed ~ 0x80000000)
   for index, event in ipairs(spec.events) do
-    queue[index] = { at_ms = event.at_ms, op = event.op, event = index }
+    queue[index] = {
+      at_ms = event.at_ms, op = event.op, event = index,
+      thread = coroutine.create(function(result) world:dispatch(event, result) end),
+    }
   end
   while #queue > 0 do
     local step = #trace.choices + 1
-    local result, rank = take(queue, draw, spec.choices and spec.choices[step])
+    local task, rank = take(queue, draw, spec.choices and spec.choices[step])
     trace.choices[step] = rank
-    world:advance(result.at_ms - now)
-    now = result.at_ms
-    world:dispatch(spec.events[result.event], result)
-    world:observe(result)
-    trace.observations[step] = result
+    world:advance(task.at_ms - now)
+    now = task.at_ms
+    trace.observations[step] = dispatch(queue, task, world)
   end
   world:close()
   return trace

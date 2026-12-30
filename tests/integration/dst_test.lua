@@ -8,6 +8,85 @@ local function scenario(events, choices, seed)
 end
 
 describe("交易确定性模拟", function()
+  it("虚拟心跳越过支付窗口，保留同一步内超时和迟到成功两条回执", function()
+    local trace = Dst.run(scenario({
+      { at_ms = 0, op = "buy", product = "SIZE" },
+      { at_ms = 15001, op = "pay", product = "SIZE" },
+    }))
+    local request = trace.observations[1].request_id
+    local paid = trace.observations[2]
+    assert.are.same({
+      { request_id = request, ok = false, reason = "purchase_timeout" },
+      { request_id = request, ok = true },
+    }, paid.received)
+  end)
+
+  it("断线重连切换客户端会话，旧玩家的迟到付款仍归原订单", function()
+    local trace = Dst.run(scenario({
+      { at_ms = 0, op = "buy", product = "SIZE" },
+      { at_ms = 1, op = "pay", product = "SIZE", delay_ms = 10 },
+      { at_ms = 2, op = "disconnect" },
+      { at_ms = 3, op = "reconnect" },
+      { at_ms = 4, op = "buy", product = "SPEED", drop = true },
+    }))
+    local history = trace.observations
+    assert.is_false(history[3].online)
+    assert.is_true(history[4].online)
+    assert.matches("%-2%-purchase%-3$", history[5].request_id)
+    assert.are.same({ 11, 1, 1 }, { history[6].at_ms, history[6].SIZE, history[6].writes })
+  end)
+
+  it("延迟的指令保留原请求标识，后发先至；丢包不触达宿主", function()
+    local trace = Dst.run(scenario({
+      { at_ms = 0, op = "buy", product = "SIZE", delay_ms = 20 },
+      { at_ms = 1, op = "buy", product = "SPEED" },
+      { at_ms = 2, op = "pay", product = "SPEED", delay_ms = 8 },
+      { at_ms = 510, op = "buy", product = "SIZE", drop = true },
+    }))
+    local sent, fast, pending, callback, late, dropped = table.unpack(trace.observations)
+    assert.are.same({ 0, 1, 0 }, { sent.panels, fast.panels, pending.receipts })
+    assert.are.same({ "callback", 10, fast.request_id, 1 },
+      { callback.op, callback.at_ms, callback.receipt_id, callback.SPEED })
+    assert.are.same({ "deliver", 20, sent.request_id }, { late.op, late.at_ms, late.request_id })
+    assert.is_true(dropped.dropped)
+    assert.are.equal(late.panels, dropped.panels)
+  end)
+
+  it("写入让出后，在同刻另一付款之前或之后恢复，队列可见状态不同", function()
+    local events = {
+      { at_ms = 0, op = "buy", product = "SIZE" },
+      { at_ms = 1, op = "buy", product = "SPEED" },
+      { at_ms = 2, op = "store", outcome = "OK", pause_ms = 10 },
+      { at_ms = 3, op = "pay", product = "SIZE" },
+      { at_ms = 13, op = "pay", product = "SPEED" },
+    }
+    local queued = Dst.run(scenario(events, { 1, 1, 1, 1, 1 }))
+    local resumed = Dst.run(scenario(events, { 1, 1, 1, 1, 2 }))
+    local blocked, second, last = table.unpack(queued.observations, 4)
+    assert.are.same({ 10, 0, 0 }, { blocked.yield_ms, blocked.writes, second.receipts })
+    assert.are.same({ "resume", 4, 13, 2, 1, 1 }, { last.op, last.event, last.at_ms, last.receipts, last.SIZE, last.SPEED })
+    local early = resumed.observations[5]
+    assert.are.same({ "resume", 1, 1, 0 }, { early.op, early.receipts, early.SIZE, early.SPEED })
+    assert.are.equal(2, resumed.observations[6].receipts)
+    assert.are.same(queued, Dst.run(queued))
+  end)
+
+  it("写前失败不落账，写后超时已落账；真实重试不重复升级", function()
+    local trace = Dst.run(scenario({
+      { at_ms = 0, op = "buy", product = "SIZE" },
+      { at_ms = 1, op = "store", outcome = "BEFORE" },
+      { at_ms = 2, op = "store", outcome = "UNKNOWN" },
+      { at_ms = 3, op = "pay", product = "SIZE" },
+    }))
+    local paid = trace.observations[4]
+    assert.are.same({
+      { outcome = "BEFORE", SIZE = 0, SPEED = 0 },
+      { outcome = "UNKNOWN", SIZE = 1, SPEED = 0 },
+      { outcome = "OK", SIZE = 1, SPEED = 0 },
+    }, paid.updates)
+    assert.are.same({ 1, 3, 1, true }, { paid.SIZE, paid.writes, paid.receipts, paid.ok })
+  end)
+
   it("同刻按显式候选序号选择先付款或先开窗；不指定时由种子裁决", function()
     local events = {
       { at_ms = 0, op = "buy", product = "SIZE" },

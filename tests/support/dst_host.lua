@@ -14,6 +14,26 @@ local function isolated_environment()
   return env
 end
 
+local function attach_storage(world)
+  local update = world.store.UpdateAsync
+  world.store.UpdateAsync = function(store, key, transform)
+    if key ~= world.account then return update(store, key, transform) end
+    local fault = table.remove(world.faults, 1) or {}
+    if fault.pause_ms then coroutine.yield(fault.pause_ms) end
+    store.update_failures = fault.outcome == "BEFORE" and 1 or 0
+    store.update_failures_after_write = fault.outcome == "UNKNOWN" and 1 or 0
+    local version = store.versions[key]
+    local ok, result = pcall(update, store, key, transform)
+    local levels = store.data[key].permanent_levels
+    world.updates[#world.updates + 1] = {
+      outcome = ok and "OK" or (version == store.versions[key] and "BEFORE" or "UNKNOWN"),
+      SIZE = levels.SIZE, SPEED = levels.SPEED,
+    }
+    if not ok then error(result, 0) end
+    return result
+  end
+end
+
 function World.new(initial, random_int)
   local env = isolated_environment()
   local helpers = env.require("tests.support.host_test_helpers")
@@ -23,7 +43,7 @@ function World.new(initial, random_int)
   local account, store = initial.account_id, fake:account_store()
   store.data[account] = helpers.make_account_record(0, 0, nil, initial.revives)
   local self = setmetatable({
-    host = host, fake = fake, store = store, account = account, helpers = helpers,
+    host = host, fake = fake, store = store, account = account, helpers = helpers, faults = {}, updates = {},
     goods = env.require("tests.support.server_gate_harness").GoodsCatalog,
     protocol = env.require("common.arena_messages.api").Protocol,
     input_type = env.require("client.gate.api").Input, random_int = random_int,
@@ -35,6 +55,8 @@ function World.new(initial, random_int)
     end))
   end)
   self:join()
+  helpers.wait_until_revive_waiting(fake, self.player)
+  attach_storage(self)
   return self
 end
 
@@ -49,7 +71,7 @@ function World:join()
   end
   send(self.input:enter_room())
   send(self.input:select_color(1))
-  self.helpers.wait_until_revive_waiting(fake, self.player)
+  self.online = true
 end
 
 function World:advance(delta_ms)
@@ -59,29 +81,53 @@ function World:advance(delta_ms)
 end
 
 function World:dispatch(event, observation)
+  local player = self.player
   if event.op == "buy" then
+    if not self.online then observation.rejected = "offline"; return end
     local ok, err, message = self.input:purchase_request(event.product)
-    assert(ok, err)
+    if not ok then observation.rejected = err; return end
     observation.request_id = message.request_id
-    self.helpers.send_command(self.fake, message)
+    if event.drop then observation.dropped = true; return end
+    if event.delay_ms then
+      local delivered = coroutine.yield(event.delay_ms, "deliver")
+      delivered.request_id = message.request_id
+    end
+    self.helpers.send_command_as(self.fake, player, message)
+  elseif event.op == "store" then
+    self.faults[#self.faults + 1] = event
+  elseif event.op == "disconnect" then
+    if self.online then self.fake:remove_player(player) end
+    self.online = false
+  elseif event.op == "reconnect" then
+    if not self.online then self:join() end
   elseif event.op == "pay" then
     local raw_id = assert(self.goods.get_raw_id(event.product))
-    self.fake.commodity_service:complete_purchase(raw_id, 1, self.player)
+    if event.delay_ms then coroutine.yield(event.delay_ms, "callback") end
+    self.fake.commodity_service:complete_purchase(raw_id, 1, player)
   else
     error("未知事件")
   end
 end
 
 function World:observe(result)
+  result.online = self.online
+  if #self.updates > 0 then result.updates, self.updates = self.updates, {} end
   local levels = self.store.data[self.account].permanent_levels
   result.SIZE, result.SPEED = levels.SIZE, levels.SPEED
   result.panels = #self.fake.commodity_service.prompt_calls
   result.writes = self.helpers.count_store_calls(self.store, "UpdateAsync", self.account)
   local receipts = self.fake:outbound(self.protocol.CHANNELS.SHOP)
-  result.receipts = #receipts
-  if #receipts > 0 then
-    local latest = assert(self.protocol.decode(receipts[#receipts].payload))
-    result.receipt_id, result.ok, result.reason = latest.request_id, latest.ok, latest.reason
+  for index = (self.receipts or 0) + 1, #receipts do
+    local message = assert(self.protocol.decode(receipts[index].payload))
+    result.received = result.received or {}
+    result.received[#result.received + 1] = {
+      request_id = message.request_id, ok = message.ok, reason = message.reason,
+    }
+    self.latest = message
+  end
+  self.receipts, result.receipts = #receipts, #receipts
+  if self.latest then
+    result.receipt_id, result.ok, result.reason = self.latest.request_id, self.latest.ok, self.latest.reason
   end
 end
 
