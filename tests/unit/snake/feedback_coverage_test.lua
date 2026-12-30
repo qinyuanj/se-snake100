@@ -186,6 +186,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
           lifetime_revive_count = 0, session_revive_count = 0,
           revive = {
             remaining_ticks = 180, total_ticks = 240, death_x_m = 0, death_y_m = 0,
+            death_cause = cause, pre_death_score = 10, pre_death_segments = 1,
             available_modes = { Protocol.REVIVE_MODES.FREE },
           },
           shop = {},
@@ -360,6 +361,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     fire_snap(31, 50, {}, {}, {
       revive = {
         remaining_ticks = 240, total_ticks = 240, death_x_m = 99, death_y_m = 0,
+        death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
         available_modes = { Protocol.REVIVE_MODES.FREE },
       },
     })

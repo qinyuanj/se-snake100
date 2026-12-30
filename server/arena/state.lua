@@ -358,6 +358,7 @@ function Revive.begin_waiting(state, snake)
   w.death_tick, w.death_x_m, w.death_y_m = state.tick, snake.x_m, snake.y_m
   local p = w.preserved
   p.score, p.permanent_body_levels = snake.pre_death_score or snake.score, snake.permanent_body_levels or 0
+  w.death_cause, w.pre_death_segments = snake.pending_death_cause, Formulas.segmentsFromScore(p.score)
   p.speed_pickup_count, p.size_pickup_count = snake.speed_pickup_count or 0, snake.size_pickup_count or 0
   p.magnet_pickup_count, p.held_skill = snake.magnet_pickup_count or 0, snake.held_skill
   session.revive_waiting = w

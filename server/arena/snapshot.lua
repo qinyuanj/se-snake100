@@ -100,6 +100,8 @@ local function fill_local_player(target, state, account_id, session, encoder_opt
   revive_row.remaining_ticks = Revive.remaining_ticks(state, session)
   revive_row.total_ticks, revive_row.death_x_m, revive_row.death_y_m =
     waiting.total_ticks, waiting.death_x_m, waiting.death_y_m
+  revive_row.death_cause, revive_row.pre_death_segments = waiting.death_cause, waiting.pre_death_segments
+  revive_row.pre_death_score, revive_row.pre_death_held_skill = waiting.preserved.score, waiting.preserved.held_skill
   if encoder_opt ~= nil then
     local modes = revive_row.available_modes
     local mode_count = Revive.fill_modes(state, modes)

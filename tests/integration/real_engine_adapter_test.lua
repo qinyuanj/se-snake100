@@ -57,6 +57,7 @@ local function make_snap(seq, state, skill, score, x, y, omit)
   if state == "revive" then
     rev = {
       remaining_ticks = 90, total_ticks = 180, death_x_m = x or 0, death_y_m = y or 0, available_modes = { "free" },
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
     }
   end
   if not omit and state ~= "left" then
@@ -871,6 +872,7 @@ describe("真实引擎宿主接入与入口启动", function()
       click("color_open_shop_button", false, "snap")
       expect_ui({
         "color_modal_mask", false, "revive_shop_card", true, "revive_countdown_card", false,
+        "revive_summary_card", false, "revive_auto_hint", false,
         "btn_toggle_leaderboard", false, "leaderboard_title", false,
         "revive_shop_countdown_caption", false, "revive_shop_countdown_value", false,
         "revive_shop_SPEED_button_text", "已满级", "revive_shop_SPEED_button", { TouchEnabled = false },
@@ -1819,7 +1821,7 @@ describe("真实引擎宿主接入与入口启动", function()
         if name == "revive_shop_title" and tw[name] == 1 then error("引擎拒绝文案") end
       end, "Text")
     end })
-    expect_ui({ "revive_countdown_caption", "复活倒计时", "revive_shop_title", "" })
+    expect_ui({ "revive_countdown_caption", "免费复活倒计时", "revive_shop_title", "" })
     same({ revive_countdown_caption = 1, revive_shop_title = 1 }, tw)
     go({ "a", 1 / 60 }, { "u", { "revive_shop_title", "永久强化" } })
     same({ revive_countdown_caption = 1, revive_shop_title = 2 }, tw)

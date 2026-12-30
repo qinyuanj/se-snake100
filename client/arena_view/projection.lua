@@ -37,7 +37,10 @@ local LP_FIELDS = {
   "lifetime_revive_count", "session_revive_count", "last_input_seq",
 }
 local SHOP_ITEM_FIELDS = { "level", "max_level", "price_gold_beans", "at_max_level", "unavailable" }
-local REVIVE_FIELDS = { "death_x_m", "death_y_m", "remaining_ticks", "total_ticks" }
+local REVIVE_FIELDS = {
+  "death_x_m", "death_y_m", "remaining_ticks", "total_ticks",
+  "death_cause", "pre_death_score", "pre_death_segments", "pre_death_held_skill",
+}
 local SNAKE_FIELDS = { "entity_id", "kind", "account_id", "color_index", "score", "held_skill", "leaving" }
 local ATTR_FIELDS = { "speed_tier", "size_tier", "magnet_tier" }
 local BUFF_FIELDS = {
