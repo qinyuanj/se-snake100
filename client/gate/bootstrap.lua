@@ -1583,6 +1583,7 @@ local function apply_ui_feedback_cue(s, cue)
     if s.auto_mount_enabled and not s.revive_waiting then
       s.death_hold_active = true
       if s.skill_input ~= nil then s.skill_input.buf_active = false end
+      if s.hud_panel ~= nil then s.hud_panel:cancel_cast() end
       s.death_hold_started_s = s.clock_s
       s.death_hold_until_s = s.clock_s + (cue.hold_s or ArenaView.DEATH_HOLD_NORMAL_S)
       local cause_txt = cue.cause ~= nil and DEATH_CAUSE_TEXT[cue.cause] or nil
@@ -2310,11 +2311,11 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
           drain_and_apply_feedback(s)
           local v = av:view()
           local ls = find_local_snake_in_view(v)
-          if ls ~= nil and ls.held_skill ~= s.held_skill then
+          if not s.death_hold_active and ls ~= nil and ls.held_skill ~= nil and ls.held_skill ~= s.held_skill then
             s.held_skill = ls.held_skill
             -- 30Hz 拾取事件即时投影到 HUD 右下技能按钮，避免苦等 10Hz 快照才显示图标。
             if s.hud_panel ~= nil then s.hud_panel:Update(v) end
-            if s.held_skill ~= nil then flush_skill_buffer(s) end
+            flush_skill_buffer(s)
           end
         end
         if ch == CH.SNAPSHOT then

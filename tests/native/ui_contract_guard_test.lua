@@ -415,6 +415,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.is_false(overlaps(area, badge) or overlaps(area, button), tag)
       end
       if width == 1920 and height == 1080 then
+        panel:advance_pulse(0.25)
         assert.are.same({ x = 1584, y = 764, w = 224, h = 224 }, button)
         assert.are.equal(700, badge.y)
         assert.are.equal(208, nodes.skill_cast_disc:world_rect().w)

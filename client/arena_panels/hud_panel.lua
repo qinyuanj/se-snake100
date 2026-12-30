@@ -14,7 +14,8 @@ local scaled_font = Layout.Util.scaled_font
 
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
 local PULSE_DURATION_S = 0.22
-local CAST_TIMEOUT_S = 1
+local CAST_TIMEOUT_S, PICKUP_POP_S, CAST_WAVE_S = 1, 0.20, 0.36
+local PRESS_END_REMAINING_S = CAST_TIMEOUT_S - 0.08
 local PULSE_INDEX = { score = 1, segments = 2, speed = 3, size = 4, magnet = 5, skill = 6 }
 local REQUIRED_METHODS = { "create_label", "create_image" }
 local STAT_ROWS = {
@@ -43,7 +44,7 @@ local EMPTY_BUFFS = {
 ---@field _stat_rows table[]
 ---@field _status_rows table[]
 ---@field _skill_cast_nodes ClientPanelNode[]
----@field _cast { phase: string, remaining: number }
+---@field _cast { phase: string, remaining: number, entity_id: integer? }
 local HudPanel = {}
 HudPanel.__index = HudPanel
 PanelBase.bind_runtime(HudPanel)
@@ -90,9 +91,27 @@ end
 
 local function set_cast(self, phase, duration)
   local cast = self._cast
-  if cast.phase == phase then return end
+  if cast.phase == phase and duration == nil then return end
   cast.phase, cast.remaining = phase, duration or 0
   PanelBase.bump(self._revision)
+end
+
+local function sync_cast(self, snake, skill)
+  local cast = self._cast
+  local entity = snake and snake.entity_id
+  local same = entity ~= nil and entity == cast.entity_id
+  cast.entity_id = entity
+  if not snake or self._visible:now() == false then
+    set_cast(self, "hidden")
+  elseif skill ~= nil then
+    if not same or skill ~= self._view.held_skill or cast.phase == "hidden" then
+      set_cast(self, "pickup", PICKUP_POP_S)
+    end
+  elseif same and cast.phase == "pending" then
+    set_cast(self, "success", CAST_WAVE_S)
+  elseif not same or cast.phase ~= "success" then
+    set_cast(self, "hidden")
+  end
 end
 
 local function flush_cast(self)
@@ -102,7 +121,7 @@ end
 
 local function cast_ready(self)
   local phase = self._cast.phase
-  return not self._disposed and (phase == "ready" or phase == "pressed")
+  return not self._disposed and (phase == "pickup" or phase == "ready" or phase == "pressed")
 end
 
 function HudPanel:cast_skill()
@@ -113,6 +132,12 @@ function HudPanel:cast_skill()
   if not sent and self._cast.phase == "pending" then set_cast(self, "ready") end
   flush_cast(self)
   return sent
+end
+
+function HudPanel:cancel_cast()
+  if self._disposed or not self._initialized then return end
+  set_cast(self, "hidden")
+  PanelBase.sync(self, project)
 end
 
 -- 触发指定统计行或技能卡的短时高亮脉冲（零热路径表/字符串分配，仅状态翻转时写颜色）。
@@ -135,10 +160,15 @@ end
 function HudPanel:advance_pulse(dt)
   if self._disposed or not self._initialized or type(dt) ~= "number" or dt <= 0 then return end
   local cast = self._cast
-  if cast.phase == "pending" then
+  if cast.remaining > 0 then
+    local previous = cast.remaining
     cast.remaining = cast.remaining - dt
     if cast.remaining <= 0 then
-      set_cast(self, "ready")
+      set_cast(self, cast.phase == "success" and "hidden" or "ready")
+      PanelBase.sync(self, project)
+    elseif cast.phase ~= "pending"
+      or (previous > PRESS_END_REMAINING_S and cast.remaining <= PRESS_END_REMAINING_S) then
+      PanelBase.bump(self._revision)
       PanelBase.sync(self, project)
     end
   end
@@ -206,7 +236,10 @@ function HudPanel:Init()
     PanelBase.card_opts(nil, C.HUD_SURFACE, ZC, Tokens.STRETCH.HUD_CARD, Tokens.OPACITY.HUD_SURFACE), "direct")
   local sk_cap = cl(self, "skill_cast_caption", badge, C.HUD_TEXT, true, F.SUBTITLE, "center", Z.HUD_ACCENT,
     EMPTY_TEXT, "direct_text")
-  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, badge }
+  local wave = PanelBase.create_image(self, "skill_cast_wave", {
+    image = Tokens.ASSET.CIRCLE, color = C.HUD_ACCENT, opacity = Tokens.OPACITY.HUD_SKILL_WAVE, z_order = ZC,
+  }, "direct")
+  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, badge, wave }
   if sk_btn.on_click == nil or not sk_btn:on_click(function() self:cast_skill() end) then
     error("UI 工厂绑定技能释放按钮失败: skill_cast_button", 2)
   end
@@ -259,10 +292,50 @@ local function layout_nodes(self, _, sh)
   end
   local sn = self._skill_cast_nodes
   PanelBase.place_rect(self, sn[1], f.skill_button, nil, sh)
-  PanelBase.place_rect(self, sn[2], f.skill_button_icon)
-  PanelBase.place_rect(self, sn[4], f.skill_button_disc)
   PanelBase.place_rect(self, sn[5], f.skill_button_caption, nil, sh)
   place(self, sn[3], 0, 0, f.skill_button_caption.w, f.skill_button_caption.h, f.skill_caption_font)
+end
+
+local function project_cast(self, visible)
+  local view, frame, cast = self._view, self._frame, self._cast
+  local button, image, caption, disc, badge, wave = table.unpack(self._skill_cast_nodes)
+  local phase, remaining = cast.phase, cast.remaining
+  local shown = visible and phase ~= "hidden" and view.held_skill ~= nil
+  local success = visible and phase == "success"
+  expect(self, button, "set_visible", shown)
+  expect(self, image, "set_visible", shown)
+  expect(self, disc, "set_visible", shown)
+  expect(self, badge, "set_visible", shown or success)
+  expect(self, caption, "set_visible", shown or success)
+  expect(self, wave, "set_visible", success)
+  if success then
+    local left, top, width, height = Layout.skill_wave(frame, remaining / CAST_WAVE_S)
+    place(self, wave, left, top, width, height, nil, frame.height)
+  end
+  local down = phase == "pressed" or (phase == "pending" and remaining > PRESS_END_REMAINING_S)
+  local pop = phase == "pickup" and remaining / PICKUP_POP_S or 0
+  local icon = frame.skill_button_icon
+  local left, top, size, icon_top = Layout.skill_face(frame, pop, down)
+  place(self, disc, left, top, size, size)
+  place(self, image, icon.x, icon_top, icon.w, icon.h)
+  local ring = phase == "pending" and Tokens.COLOR.HUD_ACCENT
+    or phase == "pickup" and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_CLEAR
+  expect(self, button, "set_rgba", ring)
+  expect(self, disc, "set_rgba", down and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
+  expect(self, button, "set_disabled", not shown or not cast_ready(self))
+  expect(self, image, "set_image", view.held_skill_icon or EMPTY_TEXT)
+  expect(self, caption, "set_text", success and "已施放" or view.held_skill_name or EMPTY_TEXT)
+  local spec = skills[view.held_skill]
+  local marks = shown and spec and spec.marks or nil
+  for index, node in ipairs(self._skill_marks) do
+    local layer = marks and marks[index]
+    expect(self, node, "set_visible", layer ~= nil)
+    if layer then
+      expect(self, node, "set_image", layer[1])
+      expect(self, node, "set_rgba", layer[2])
+      place(self, node, Layout.skill_mark_rect(layer, icon.w))
+    end
+  end
 end
 
 project = function(self, width, height, visible, mask)
@@ -289,28 +362,8 @@ project = function(self, width, height, visible, mask)
     sl.mask = mask
   end
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
-  local spec, skill_shown = skills[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
-  set_visible_list(self, sn, skill_shown)
-  local phase = self._cast.phase
-  expect(self, sn[1], "set_rgba", phase == "pending" and Tokens.COLOR.HUD_ACCENT or Tokens.COLOR.HUD_SKILL_CLEAR)
-  if sn[4].set_rgba ~= nil then
-    expect(self, sn[4], "set_rgba",
-      phase == "pressed" and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
-  end
-  if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown or not cast_ready(self)) end
-  expect(self, sn[2], "set_image", view.held_skill_icon or EMPTY_TEXT)
-  expect(self, sn[3], "set_text", view.held_skill_name or EMPTY_TEXT)
-  local marks = skill_shown and spec and spec.marks or nil
-  for index, node in ipairs(self._skill_marks) do
-    local layer = marks and marks[index]
-    expect(self, node, "set_visible", layer ~= nil)
-    if layer then
-      expect(self, node, "set_image", layer[1])
-      expect(self, node, "set_rgba", layer[2])
-      place(self, node, Layout.skill_mark_rect(layer, self._frame.skill_button_icon.w))
-    end
-  end
+  project_cast(self, visible)
 
   local shown_mask = visible and mask or 0
   expect(self, self._status_bg, "set_visible", visible and shown_mask ~= 0)
@@ -351,10 +404,10 @@ function HudPanel:Update(source)
   PanelBase.assert_init(self, "HudPanel")
   local snake, m = PanelBase.find_local_snake(source), self._m
   local b, sb = m.backing, snake and snake.buffs or EMPTY_BUFFS
-  local skill = snake and snake.held_skill or nil
-  if b.held_skill ~= skill then
-    set_cast(self, skill ~= nil and self._visible:now() ~= false and "ready" or "hidden")
-  end
+  local player = source and source.local_player
+  local active = snake and not snake.leaving and not (player and player.revive)
+  local skill = active and snake.held_skill or nil
+  sync_cast(self, active and snake or nil, skill)
   local changed = PanelBase.sync_snake_stats(b, m.attr, snake) or b.held_skill ~= skill
   b.held_skill = skill
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
@@ -383,7 +436,11 @@ end
 ---@return boolean
 function HudPanel:set_visible(visible)
   if not self._disposed and self._visible:now() ~= visible then
-    set_cast(self, visible and self._view.held_skill ~= nil and "ready" or "hidden")
+    if visible and self._view.held_skill ~= nil then
+      set_cast(self, "pickup", PICKUP_POP_S)
+    else
+      set_cast(self, "hidden")
+    end
   end
   return PanelBase.set_visible(self, "HudPanel", visible, project)
 end

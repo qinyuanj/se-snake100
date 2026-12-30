@@ -22,7 +22,7 @@ Tokens.Z = {
   MODAL_MASK = 100, MODAL_PANEL = 110, MODAL_CARD = 114, MODAL_CONTENT = 118, MODAL_LABEL = 122,
   TOAST = 200,
 }
-Tokens.OPACITY = { SOLID = 1.0, HUD_SURFACE = 0.86, GM_SURFACE = 0.90, MODAL_MASK = 0.56 }
+Tokens.OPACITY = { SOLID = 1.0, HUD_SURFACE = 0.86, HUD_SKILL_WAVE = 0.42, GM_SURFACE = 0.90, MODAL_MASK = 0.56 }
 
 -- 语义九宫格边距（top/bottom/left/right），由宿主适配层按节点尺寸 floor(dim * 0.4) 钳制后下发。
 Tokens.STRETCH = {

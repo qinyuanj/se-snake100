@@ -336,6 +336,8 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     for i = 1, #sent do if sent[i].type == Protocol.MESSAGE_TYPES.CAST_SKILL then casts_near = casts_near + 1 end end
     assert.are.equal(1, casts_near)
     assert.is_true(#state.audio_calls > audio_before)
+    local skill_btn, caption = state.by_name.skill_cast_button, state.by_name.skill_cast_caption
+    assert.is_true(skill_btn.Visible and not skill_btn.TouchEnabled)
 
     -- 3. EffectUnit 池化复用与 SoundService 节流验证
     for k = 1, 6 do
@@ -347,11 +349,14 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
       step_frame(0.6)
     end
     local stats = assert(Bootstrap.feedback_stats())
+    assert.is_true(skill_btn.Visible and caption.Text == "火环", "实时施放事件不能代替权威快照")
+    assert.is_false(state.by_name.skill_cast_wave.Visible)
     assert.is_true(stats.effect_restarts > 0, "EffectUnit 未触发池化 Restart 复用")
     assert.is_true(stats.audio_throttled > 0, "SoundService 高频限流未生效")
 
     -- 4. 阵亡 0.35s 短定格：死后立即切 REVIVING 先停留在战场并展示死因横幅，点击/按键立即跳过进入复活面板
     fire_ev(30, 50, { { event_type = ET.DEATH, entity_id = 1, cause = CAUSES.WALL, x_m = 99, y_m = 0 } })
+    assert.is_false(skill_btn.Visible or caption.Visible or state.by_name.skill_cast_wave.Visible)
     fire_snap(31, 50, {}, {}, {
       revive = {
         remaining_ticks = 240, total_ticks = 240, death_x_m = 99, death_y_m = 0,

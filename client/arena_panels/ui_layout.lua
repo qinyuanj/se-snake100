@@ -185,6 +185,20 @@ local function centered_square(rect, side, size)
   set_rect(rect, inset, inset, size, size)
 end
 
+function Layout.skill_face(frame, pop_remaining, down)
+  local disc, icon = frame.skill_button_disc, frame.skill_button_icon
+  local inset = round4((disc.w - icon.w) * pop_remaining / 4)
+  local shift = down and disc.y or 0
+  return disc.x + inset, disc.y + inset + shift, disc.w - 2 * inset, icon.y + shift
+end
+
+function Layout.skill_wave(frame, remaining)
+  local hit = frame.skill_button
+  local inset = round4(frame.skill_button_icon.x * remaining)
+  local size = hit.w - inset * 2
+  return hit.x + inset, hit.y + inset, size, size
+end
+
 local function hand_controls(frame)
   local sw, sh = frame.width, frame.height
   local margin, bmargin = frame.margin, frame.bottom_margin

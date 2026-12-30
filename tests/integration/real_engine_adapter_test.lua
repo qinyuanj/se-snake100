@@ -802,6 +802,12 @@ describe("真实引擎宿主接入与入口启动", function()
         if c[1] ~= nil then
           assert_skill_ui(c[1])
         else
+          if #casts > 0 and i == 1 then
+            assert.is_true(req("skill_cast_wave").Visible)
+            eq("已施放", req("skill_cast_caption").Text)
+            adv(0.4)
+          end
+          assert.is_false(req("skill_cast_wave").Visible)
           same({ false, false }, { req("skill_cast_icon").Visible, req("skill_cast_caption").Visible })
         end
         eq(nodes_before_skill, #engine.nodes, tostring(c[1]) .. i)
@@ -2496,11 +2502,15 @@ describe("真实引擎宿主接入与入口启动", function()
     adv(0.91)
     ok_t(skill_btn_ready())
     eq(1, #casts, "不自动补发等待期间的操作")
+    local ready_y = req("skill_cast_icon").Position.y
     key_down("Space")
     click_skill_btn()
     eq(2, #casts)
     ok_t(btn.Visible and not btn.TouchEnabled)
+    ok_t(req("skill_cast_icon").Position.y < ready_y, "空格提交同步下沉")
     same(rgba_t(UiTokens.COLOR.HUD_ACCENT), btn.Color)
+    snap(3, "revive")
+    assert.is_false(req("skill_cast_wave").Visible or req("skill_cast_caption").Visible)
   end)
 
   it("PC 端 Space 与右下技能按钮共享施放、严格过滤、同帧防重、五态纯边沿触发与回滚清理", function()
