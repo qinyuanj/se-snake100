@@ -461,4 +461,41 @@ describe("R3技能到期边界：Giantize 与 Vacuum 在 expires_tick 当拍停�
       end
     end)
   end)
+
+  it("同拍施放又拾回同名技能：权威施放计数推进且新道具仍在手", function()
+    local hero = { account_id = "acc-1", color_index = 5, x_m = 0, y_m = 0, heading_rad = 0 }
+    local first_tick, second_tick = NAT_INT, NAT_INT * 2
+    local first_x = H.position_at_tick(hero, first_tick) + COLLISION_OFFSET_M
+    local second_x = H.position_at_tick(hero, second_tick) + COLLISION_OFFSET_M
+    local sim = Core.Simulation.new({ rng = H.build_rng({ hero }, {
+      [1] = { roll = ROLLS.GOLDEN_BELL, x_m = first_x, y_m = 0 },
+      [2] = { roll = ROLLS.GOLDEN_BELL, x_m = second_x, y_m = 0 },
+    }, { unit_default = 0.5 }) })
+    H.spawn_all(sim, { hero })
+    step_to(sim, first_tick + 1)
+    assert_fields(sim:snapshot().snakes[1], { held_skill = SKILLS.GOLDEN_BELL, skill_cast_seq = 0 })
+    step_to(sim, second_tick)
+    sim:drain_events()
+    cast_at(sim, "acc-1", 3, SKILLS.GOLDEN_BELL, second_tick + 1)
+    local snap = sim:snapshot()
+    local full = assert(math.tointeger(Config.SKILLS.GoldenBell.DURATION_S * Config.TICK_RATE))
+    assert_fields(snap.snakes[1], { held_skill = SKILLS.GOLDEN_BELL, skill_cast_seq = 1 })
+    assert.are.equal(full, snap.snakes[1].buffs.golden_bell_ticks)
+    local events = sim:drain_events()
+    assert.are.equal(EVENTS.SKILL_CAST, events[1].event_type)
+    assert_fields(H.round_trip_snapshot(snap, 1).snakes[1], { held_skill = SKILLS.GOLDEN_BELL, skill_cast_seq = 1 })
+  end)
+
+  it("十种技能成功施放各推进一次权威施放计数，被拒施放不推进", function()
+    for _, skill in pairs(SKILLS) do
+      local sim, ctx = H.stage_skill_cast(Core.Simulation.new, {
+        spawns = { { account_id = "acc-1", color_index = 5, x_m = 0, y_m = 0, heading_rad = 0 } },
+        skill = skill,
+      })
+      assert_fields(ctx.snapshot.snakes[1], { held_skill = H.NIL, skill_cast_seq = 1 })
+      assert.is_true(H.submit_cast(sim, "acc-1", 4, skill, ctx.cast_tick + 1))
+      step_to(sim, ctx.cast_tick + 1)
+      assert_fields(sim:snapshot().snakes[1], { held_skill = H.NIL, skill_cast_seq = 1 })
+    end
+  end)
 end)

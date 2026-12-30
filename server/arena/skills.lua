@@ -97,6 +97,7 @@ function Skills.cast(state, snake, skill, events, first_active_tick)
   local spec = BUFF_BY_SKILL[skill]
   if spec == nil then return false end
   snake.held_skill = nil
+  snake.skill_cast_seq = (snake.skill_cast_seq or 0) + 1
   snake[spec.ticks], snake[spec.start], snake[spec.expires] = ticks, active_from, active_from + ticks
   if events ~= nil then
     local e = Events.push(events, Protocol.EVENT_TYPES.SKILL_CAST, state.tick)

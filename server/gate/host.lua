@@ -40,6 +40,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field connections table[]
 ---@field is_current fun(): boolean
 ---@field account table
+---@field board_cooldowns table<string, number>
 
 ---@class SnakeHostSession
 ---@field random_int fun(lower: integer, upper: integer): integer
@@ -57,6 +58,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field immediate_snapshot_players SnakePlayerEpoch[]
 ---@field immediate_snapshot_seen table<string, boolean>
 ---@field leaderboards table<string, table>
+---@field coin_board table
 ---@field outbound table<string, table>
 ---@field control_queue function[]
 ---@field deferred_tasks function[]
@@ -227,6 +229,9 @@ end
 local function send_msg(s, message, player, is_broadcast)
   if not s then return false, "not_mounted" end
   if not is_broadcast and not player then return false, "invalid_player" end
+  if is_broadcast and type(message) == "table" and message.self_entry ~= nil then
+    return false, Protocol.ERRORS.INVALID_FIELD
+  end
   local env, err = encode_envelope(message)
   if not env then return false, err end
   local remote = s.outbound[message.channel]
@@ -274,10 +279,10 @@ local function leaderboard_payload(s, cache)
     if raw ~= cache.raw_names[idx] then
       cache.raw_names[idx] = raw
       local name = sanitize_display_name(raw)
-      if name ~= cache.names[idx] then cache.names[idx], cache.envelope = name, nil end
+      if name ~= cache.names[idx] then cache.names[idx], cache.message = name, nil end
     end
   end
-  if cache.envelope then return cache.envelope end
+  if cache.message then return cache.message end
   local entries = {}
   for idx, e in ipairs(snap.entries) do
     entries[idx] = { rank = e.rank, account_id = e.account_id, value = e.value, display_name = cache.names[idx] }
@@ -285,10 +290,19 @@ local function leaderboard_payload(s, cache)
   local msg, err = Protocol.new_message(Protocol.MESSAGE_TYPES.LEADERBOARD, next_outbound_seq(s), {
     board = snap.board, data_version = snap.data_version, entries = entries,
   })
-  if not msg then return nil, nil, err end
-  local env, enc_err = encode_envelope(msg)
-  cache.envelope = env
-  return env, msg, enc_err
+  cache.message = msg
+  return msg, err
+end
+
+local function send_leaderboard(s, cache, msg, ep)
+  local personal = s.persistence:leaderboard_self(msg.board, ep.account_id, cache.index)
+  if personal then personal.display_name = sanitize_display_name(member(ep.player, "Name")) end
+  if not ep.is_current() then return false, "player_offline" end
+  local projected, err = Protocol.new_message(msg.type, msg.seq, {
+    board = msg.board, data_version = msg.data_version, entries = msg.entries, self_entry = personal,
+  })
+  if not projected then return false, err end
+  return send_msg(s, projected, ep.player, false)
 end
 
 local function enqueue_board_refresh(s, board, limit, in_task)
@@ -306,29 +320,30 @@ local function enqueue_board_refresh(s, board, limit, in_task)
   ---@return boolean, table?, string?
   local function attempt(lim, push_all)
     local function needed() return active_session == s and (push_all or next(st.waiting) ~= nil) end
-    local ok, snap, err = s.persistence:read_leaderboard(board, lim ~= FULL_LEADERBOARD and lim or nil, needed)
+    local public_limit = lim ~= FULL_LEADERBOARD and lim or nil
+    local recipients = push_all and s.players or st.waiting
+    local ok, snap, err, index = s.persistence:read_leaderboard(board, public_limit, needed,
+      lim == FULL_LEADERBOARD or next(s.players) ~= nil, recipients)
     if active_session ~= s then return false, nil, "not_mounted" end
     if not ok or not snap then return false, nil, err end
     if snap.data_version < st.last_version then return false, nil, "stale_leaderboard_version" end
     local cache = {
-      snapshot = snap, raw_names = {}, names = {}, expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S,
+      snapshot = snap, index = index, raw_names = {}, names = {},
+      expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S,
     }
-    local env, msg, enc_err = leaderboard_payload(s, cache)
-    if not env then return false, nil, enc_err end
+    local msg, enc_err = leaderboard_payload(s, cache)
+    if not msg then return false, nil, enc_err end
     if not needed() then return false, nil, "leaderboard_stale" end
     st.last_version, st.cache = snap.data_version, lim == FULL_LEADERBOARD and cache or nil
-    local remote = s.outbound[Protocol.CHANNELS.LEADERBOARD]
-    if push_all then
-      if lim == FULL_LEADERBOARD then st.waiting = {} end
-      local sent, send_err = fire_remote(s, remote, "FireAllClients", env)
-      if not sent then return false, nil, send_err end
-    else
-      local waiting = st.waiting
-      st.waiting = {}
-      for _, ep in pairs(waiting) do
-        if ep.is_current() then fire_remote(s, remote, "FireClient", ep.player, env) end
+    if lim == FULL_LEADERBOARD then st.waiting = {} end
+    local failure
+    for _, ep in pairs(recipients) do
+      if ep.is_current() then
+        local sent, send_err = send_leaderboard(s, cache, msg, ep)
+        if not sent and ep.is_current() then failure = send_err end
       end
     end
+    if failure then return false, nil, failure end
     return true, msg, nil
   end
   local function run_all()
@@ -352,6 +367,57 @@ local function enqueue_board_refresh(s, board, limit, in_task)
   local ok, msg, err = spawn_task(s, run_all)
   if not ok then st.in_flight = false end
   return ok, msg, err
+end
+
+local function send_player_boards(s, ep)
+  for _, board in ipairs(LEADERBOARD_BOARDS) do
+    if not ep.is_current() then return end
+    local state = s.leaderboards[board]
+    local cache = state.cache
+    local msg = cache and s.leaderboard_time_s < cache.expires_s and leaderboard_payload(s, cache) or nil
+    if not ep.is_current() then return end
+    if not msg or not send_leaderboard(s, cache, msg, ep) then
+      if not ep.is_current() then return end
+      state.waiting[ep.account_id] = ep
+      enqueue_board_refresh(s, board, nil, true)
+    end
+  end
+end
+
+local function read_coin_board()
+  local found, service = safe_call(game, "GetService", "RankService")
+  if not found or not service then return nil end
+  local ok, source = safe_call(service, "GetEmbedRankListAsync", "coin")
+  if not ok or type(source) ~= "table" then return nil end
+  local entries = {}
+  for index = 1, math.min(#source, Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES) do
+    local item = source[index]
+    if type(item) ~= "table" or type(item.ranking) ~= "number" then return nil end
+    local name = sanitize_display_name(item.rank_key)
+    local rank = math.tointeger(item.ranking)
+    if not name or not rank or rank < 1 or rank > Protocol.LIMITS.MAX_RANK or not is_finite_number(item.score) then
+      return nil
+    end
+    entries[index] = { rank = rank, display_name = name, value = item.score }
+  end
+  return entries
+end
+
+local function send_coin_board(s, ep)
+  local state = s.coin_board
+  local function deliver(target)
+    if target.is_current() then send_new(s, Protocol.MESSAGE_TYPES.COIN_LEADERBOARD, state.payload, target.player) end
+  end
+  if state.payload and s.leaderboard_time_s < state.expires_s then return deliver(ep) end
+  state.waiting[ep.account_id] = ep
+  if state.loading then return end
+  state.loading = true
+  local entries = read_coin_board()
+  state.payload = { available = entries ~= nil, entries = entries or {} }
+  state.expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S
+  local waiting = state.waiting
+  state.waiting, state.loading = {}, false
+  for _, target in pairs(waiting) do deliver(target) end
 end
 
 local function build_ordered_port(store)
@@ -517,6 +583,7 @@ local function attach_player(s, intent)
   ---@type SnakePlayerEpoch
   local ep = PlayerEpoch.new()
   ep.session, ep.player, ep.account_id, ep.ready, ep.connections = s, player, aid, false, {}
+  ep.board_cooldowns = {}
   ep.is_current = function() return ep.ready and owns_player(s, ep) end
   s.account_generations[aid] = (s.account_generations[aid] or 0) + 1
   s.players[aid], s.player_objects[player], s.player_order[#s.player_order + 1] = ep, ep, aid
@@ -707,6 +774,12 @@ local function connect_session_signals(s, builder, services, command, gm)
     end
     local ep = command_player(s, player)
     if not ep or not owns_player(s, ep) then return end
+    local query = msg.type == Protocol.MESSAGE_TYPES.LEADERBOARD_REQUEST
+    if query then
+      local key = msg.coins and "coins" or "personal"
+      if s.leaderboard_time_s < (ep.board_cooldowns[key] or 0) then return end
+      ep.board_cooldowns[key] = s.leaderboard_time_s + Host.LEADERBOARD.REFRESH_COOLDOWN_S
+    end
     local function run_cmd()
       return run_spawned(s, function()
         if not ep.is_current() then return false, "player_offline" end
@@ -714,6 +787,10 @@ local function connect_session_signals(s, builder, services, command, gm)
         return ep.account.when_ready(function()
           if not ep.is_current() then return false, "player_offline" end
           if not s.simulation then return false, "not_mounted" end
+          if query then
+            if msg.coins then send_coin_board(s, ep) else send_player_boards(s, ep) end
+            return true
+          end
           local paid = msg.type == Protocol.MESSAGE_TYPES.CHOOSE_REVIVE and msg.mode ~= Protocol.REVIVE_MODES.FREE
           if msg.type == Protocol.MESSAGE_TYPES.PURCHASE_REQUEST or paid then
             return s.purchase:request_purchase(ep.player, ep.account_id, msg)
@@ -874,20 +951,7 @@ local function init_session(s, builder)
       for _, b in ipairs(boards) do s.leaderboards[b].dirty = true end
       for _, b in ipairs(boards) do enqueue_board_refresh(s, b, nil, true) end
     end,
-    on_player_spawn = function(ep)
-      local remote = s.outbound[Protocol.CHANNELS.LEADERBOARD]
-      for _, b in ipairs(LEADERBOARD_BOARDS) do
-        if not ep.is_current() then return end
-        local st = s.leaderboards[b]
-        local env = st.cache and s.leaderboard_time_s < st.cache.expires_s and leaderboard_payload(s, st.cache) or nil
-        if not ep.is_current() then return end
-        if not env or not fire_remote(s, remote, "FireClient", ep.player, env) then
-          if not ep.is_current() then return end
-          st.waiting[ep.account_id] = ep
-          enqueue_board_refresh(s, b, nil, true)
-        end
-      end
-    end,
+    on_player_spawn = function(ep) send_player_boards(s, ep) end,
   })
   for _, ch in ipairs(SERVER_TO_CLIENT_CHANNELS) do
     local remote = new_remote_event(s, builder, ch)
@@ -951,7 +1015,7 @@ function Host.mount(random_int)
     accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, leaderboard_time_s = 0,
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
     snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},
-    leaderboards = {}, outbound = {}, control_queue = {}, deferred_tasks = {},
+    leaderboards = {}, coin_board = { waiting = {} }, outbound = {}, control_queue = {}, deferred_tasks = {},
     account_generations = {}, pending_joins = {}, initial_joins = {},
   }
   ---@cast s SnakeHostSession
@@ -1024,7 +1088,10 @@ function Host.refresh_leaderboard(board, limit)
     return false, nil, "invalid_leaderboard_limit"
   end
   local max_e = Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES
-  return enqueue_board_refresh(s, board, (limit == nil or limit >= max_e) and FULL_LEADERBOARD or limit, false)
+  local ok, message, err = enqueue_board_refresh(s, board, (limit == nil or limit >= max_e) and FULL_LEADERBOARD or limit, false)
+  if not ok or not message then return ok, message, err end
+  local public, invalid = Protocol.validate_message(message)
+  return public ~= nil, public, invalid
 end
 
 ---@return string

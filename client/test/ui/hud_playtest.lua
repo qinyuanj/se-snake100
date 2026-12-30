@@ -4,6 +4,7 @@ local RunService = game:GetService("RunService")
 if RunService == nil or not RunService:IsStudio() then return end
 
 local Kernel = require("common.arena_rules.api")
+local Bootstrap = require("client.gate.api").Bootstrap
 local TF = require("client.test.ui.ui_playtest_framework")
 local PH = require("client.test.ui.playtest_helpers")
 
@@ -16,7 +17,10 @@ local function rects_disjoint(a, b)
     or (a.Position.y + a.Size.y <= b.Position.y + 1) or (b.Position.y + b.Size.y <= a.Position.y + 1)
 end
 
-local steps = PH.enter_arena_steps(0.8, 2.0, { immortal = 120, check_hidden = "color_modal_bg" }, {
+local steps = PH.enter_arena_steps(0.8, 1.2, { immortal = 120, check_hidden = "color_modal_bg" }, {
+  { name = "clear_held", delay = 0.2, fn = function(r)
+    if GM_ENABLED then r:assert("clear_sent", Bootstrap.send_gm({ action = "skill.clear" })) end
+  end },
   TF.scene("战斗 HUD 结构、GM 分叉与屏幕几何"),
   { name = "check_hud_and_controls", delay = 0.5, fn = function(r)
     PH.assert_visible_all(r, "", nil, { "hud_card_bg", "hud_status_bg" })
@@ -70,7 +74,76 @@ local steps = PH.enter_arena_steps(0.8, 2.0, { immortal = 120, check_hidden = "c
     PH.log_node_geom("btn_toggle_leaderboard_text", lb_label)
     print(string.format("[TEST:GEOM] hud_viewport resolution=%sx%s root=%sx%s", dev.x, dev.y, rs.x, rs.y))
   end },
-  TF.screenshotStep("hud"),
 })
 
+local function check_caption(r)
+  local button, badge = TF.findNode("skill_cast_button"), TF.findNode("skill_cast_badge")
+  PH.assert_visible_all(r, "held", nil, { "skill_cast_button", "skill_cast_icon", "skill_cast_badge", "skill_cast_caption" })
+  r:assertTouchEnabled("cast_ready", button, true)
+  r:assertEqual("mine_icon", TF.findNode("skill_cast_icon").Image, "official://image/14107")
+  r:assertText("mine_name", TF.findNode("skill_cast_caption"), "伪装地雷")
+  PH.assert_text_fits(r, TF.findNode("skill_cast_caption"))
+  r:assert("badge_above_touch", badge.Position.y > button.Position.y + button.Size.y)
+  for _, name in ipairs({ "skill_cast_button", "skill_cast_badge", "hud_card_bg", "hud_status_bg" }) do
+    PH.assert_combat_safe(r, TF.findNode(name))
+  end
+end
+
+local function full_badges(r)
+  local panel, nodes = PH.open_manual_panel(r, Bootstrap.create_hud, "full_hud")
+  local size, ids = assert(TF.rootNode).Size, PH.node_ids()
+  panel:Update({ local_entity_id = 7, snakes = { { entity_id = 7, score = 1280,
+    buffs = { speed_boots_ticks = 90, giantize_ticks = 60, vacuum_ticks = 30, golden_bell_ticks = 120,
+      protection_ticks = 60, mud_slowed = true } } } })
+  panel:set_visible(true)
+  for _, width in ipairs({ 960, 800, size.x }) do panel:Relayout(width, width == size.x and size.y or 480) end
+  PH.assert_stable(r, ids)
+  local rows, count = {}, 0
+  for _, key in ipairs({ "speed_boots", "giantize", "vacuum", "golden_bell", "mud_swamp", "protection" }) do
+    local prefix = "status_" .. key
+    local badge = nodes[prefix .. "_badge"]
+    r:assertVisible(prefix, badge)
+    PH.assert_inside(r, badge, nodes.hud_status_bg, prefix)
+    PH.assert_text_fits(r, nodes[prefix .. "_name"])
+    PH.assert_text_fits(r, nodes[prefix .. "_time"])
+    if not rows[badge.Position.y] then rows[badge.Position.y], count = true, count + 1 end
+  end
+  r:assertEqual("two_buff_rows", count, 2)
+  PH.assert_combat_safe(r, nodes.hud_status_bg)
+  panel:set_visible(false)
+  panel:dispose()
+end
+
+if GM_ENABLED then
+  steps[#steps + 1] = { name = "grant_mine", fn = function(r)
+    r:assert("grant_sent", Bootstrap.send_gm({ action = "skill.grant", skill = "DisguiseMine" }))
+  end }
+  steps[#steps + 1] = { name = "caption_and_hotspot", delay = 0.6, fn = function(r)
+    check_caption(r)
+    r.shared.ids = PH.node_ids()
+    local button = TF.findNode("skill_cast_button")
+    r.shared.left, r.shared.width = button.Position.x, button.Size.x
+    PH.click_all(r, { "btn_settings", "pref_caption" })
+  end }
+  steps[#steps + 1] = { name = "icon_only", delay = 0.2, fn = function(r)
+    local button = TF.findNode("skill_cast_button")
+    r:assert("icon_same_hitbox", not PH.node_visible("skill_cast_badge") and PH.node_visible("skill_cast_icon")
+      and button.Position.x == r.shared.left and button.Size.x == r.shared.width)
+    PH.click_all(r, { "pref_hand", "pref_size", "pref_density", "pref_x_plus", "btn_settings" })
+  end }
+  steps[#steps + 1] = { name = "left_hand", delay = 0.2, fn = function(r)
+    local button = TF.findNode("skill_cast_button")
+    r:assert("mirrored", PH.node_visible("right_joystick") and not PH.core_gui_enabled("Joystick")
+      and button.Position.x < assert(TF.rootNode).Size.x / 2 and button.Size.x > r.shared.width)
+    PH.assert_combat_safe(r, button, true)
+    PH.log_node_geom("mirrored_button", button)
+    PH.click_all(r, { "btn_settings", "pref_x_minus", "pref_density", "pref_size", "pref_hand", "pref_caption", "btn_settings" })
+  end }
+  steps[#steps + 1] = { name = "restore_and_stress", delay = 0.3, fn = function(r)
+    check_caption(r)
+    PH.assert_stable(r, r.shared.ids)
+    full_badges(r)
+  end }
+end
+steps[#steps + 1] = TF.screenshotStep("hud")
 TF.runSteps(TF.createRunner("hud_panel"), steps)

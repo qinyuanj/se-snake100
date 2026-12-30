@@ -1,127 +1,46 @@
-# Testspec：client/arena_panels 界面组
+# Testspec：战斗操控、榜单与安全等待态
 
-## 1. 模块信息
+## 模块与边界
 
-- 模块名：`client.arena_panels`（选色 / 战斗 HUD / 榜单 / 复活与复活商城 / 开发期 GM 抽屉）
-- 所在端：客户端（`client/`）
-- 运行时入口：地图 `client/main.lua` 启动时经 `client/gate/bootstrap.lua` 装配并创建面板节点
-- 面板实现：`client/arena_panels/{color,hud,leaderboard,revive,gm}_panel.lua`（自包含状态模型与视图）
-- 面板基座：`client/arena_panels/panel_base.lua`（公共投影调度、写槽重试与技能名真源）
-- 视觉真源：`client/arena_panels/ui_tokens.lua`（资源 URI、字号、Z 层、圆角九宫格、配色）
-- 几何真源：`client/arena_panels/ui_layout.lua`（多画幅双轴缩放、安全区、HUD/控件矩形）
+`client.gate.api.Bootstrap` 自动挂载 `client.arena_panels`。几何和样式分别取自 `ui_layout.lua` 和 `ui_tokens.lua`。`client/test/ui/` 仅供 Studio 注入，不改动启动入口，不向生产模块添加测试接口。按钮本体是 `EUIImage`，文字是子 `EUITextLabel`（`<name>_text`）。检查显隐须考虑父链，检查字号须读标签，检查位置须区分根坐标和父节点内坐标。EUI 原点在左下。
 
-## 2. 节点清单
+### 运行前
 
-### 进房选色
+1. 用 `EGGY_WORKSPACE` 指向真实绑定宿主，指定目标 `--editor-instance`。确认 SE 编辑空闲、地图 ID 与会话归属；逐文件比较三端源码、宿主和 `editor-cli --json code diff --workspace <宿主>`。仅本轮变更可按 `code push --dry-run --show-diff --json` 审阅后同步；复查无跳过、无意外删除、差异为空。其他人在用或出现外来改动立即停写。
+2. `lua tools/cli.lua smoke --tier quick --expect-mode prod` 验证双端构建、关键 UI 节点、快照推进与生产 GM 隔离；开发版用 `--expect-mode dev`。`quick` 不自动停，运行者仅停止自己启动的会话并等编辑器空闲。
+3. 开发版运行 `lua tools/cli.lua smoke --tier matrix --expect-mode dev --viewports 4x3,1280x720,1200x540,960x540,800x480,450x800`。默认五场景，可用 `--scenes` 选择子集；`gm`、`revive` 只在开发版运行。每个场景独立重启，记录会话、设计根尺寸、相机与截图尺寸，不能把小窗截图尺寸当成 EUI 字体单位。若 `Free` 实际尺寸与请求不符，保留失败记录，在编辑器可用区域内选同比例尺寸另跑。结束恢复原画幅和本轮临时代码。
 
-| 节点 | 类型 | 父节点 | 说明 |
-| --- | --- | --- | --- |
-| `color_modal_mask` | EUIImage | 无 | 全屏遮罩 |
-| `color_modal_bg` | EUIImage | 无 | 弹窗底板 |
-| `color_title` | EUITextLabel | `color_modal_bg` | 标题「选择蛇体配色」 |
-| `color_hint` | EUITextLabel | `color_modal_bg` | 副标题说明 |
-| `color_status` | EUITextLabel | `color_modal_bg` | 选色确认状态 |
-| `color_N_card` | EUIImage | `color_modal_bg` | 第 N 个配色子卡，N 为 1..12 |
-| `color_N_swatch` | EUIImage | `color_N_card` | 圆形色块，可点击 |
-| `color_N_button` | EUIImage + 子 EUITextLabel | `color_N_card` | 配色按钮，可点击；文案在子标签 `color_N_button_text` |
+## 选色与入场（`color`）
 
-### 战斗 HUD
+- `color_modal_mask` 和 `color_modal_bg` 是同级节点。检查 `color_title`、`color_hint`、蛇体 `color_preview_*` 与上次配色高亮。12 个 `color_N_card`、卡内 `_swatch`、`_button` 均可单击；实测 `_button_text` 的长色名宽度。`color_btn_settings` 打开选色态设置，手位改变后操作提示随之改变。
+- 从 `color_open_shop_button` 打开永久强化，隐藏色卡、阵亡摘要和倒计时，禁用摇杆。检查五项强化的效果与等级，点 `revive_shop_back_button` 回选色，比较前后 `UnitId` 集合。其他场景用第 3 张整卡进入战斗。
 
-| 节点 | 类型 | 父节点 | 说明 |
-| --- | --- | --- | --- |
-| `hud_card_bg` | EUIImage | 无 | 左侧统计卡底板 |
-| `hud_status_bg` | EUIImage | 无 | 左侧状态卡底板 |
-| `stat_score_caption` / `stat_score_value` | EUITextLabel | `hud_card_bg` | 积分行 |
-| `stat_segments_caption` / `stat_segments_value` | EUITextLabel | `hud_card_bg` | 蛇身节行 |
-| `stat_speed_caption` / `stat_speed_value` | EUITextLabel | `hud_card_bg` | 速度行 |
-| `stat_size_caption` / `stat_size_value` | EUITextLabel | `hud_card_bg` | 体型行 |
-| `stat_magnet_caption` / `stat_magnet_value` | EUITextLabel | `hud_card_bg` | 吸收行 |
-| `skill_cast_button` | EUIImage | 无 | 右下圆形技能施放触控底环（`official://image/11018`，`frame.skill_button` 内 1:1 等比），点击直接施放当前持有的头顶技能 |
-| `skill_cast_icon` | EUIImage | `skill_cast_button` | 1:1 方形原色技能图标子节点（`TINT_WHITE`），取自 10 技能单一真源并原地切换 |
-| `skill_cast_caption` | EUITextLabel | `skill_cast_button` | 底部一行受控 `CAPTION` 字阶技能名小标 |
-| `status_<id>_icon` / `status_<id>_name` / `status_<id>_time` | EUIImage / EUITextLabel | `hud_status_bg` | 六行增益减益 |
-| （蛋仔原生摇杆 / PC WASD） | CoreGuiType.Joystick + UserInputService | 宿主原生 | 移动由蛋仔原生摇杆（`CoreGuiType.Joystick` + `UserInputService.JoystickStart/Move/End`）与 PC 端 WASD（`UserInputService.InputBegan/InputEnded` + `IsKeyDown` 失焦纠偏）共同控制，共用相机基底映射与 HUD 门控，摇杆优先于键盘，无自定义 `joystick_move` EUI 节点 |
-| （PC Space） | UserInputService | 宿主原生 | PC 端空格键（`UserInputService.InputBegan` + `Enums.KeyCode.Space`）与 `skill_cast_button` 共用施放门面、单更新帧防重与 150ms 条件预缓冲；原生 `CoreGuiType.JumpButton` 纳入全模式永久禁用列表且不订阅 `ClickEggyJump` |
-| `btn_toggle_leaderboard` | EUIImage + 子 EUITextLabel | 无 | 右上榜单开关 |
+## 常驻信息与施放（`hud`）
 
-### 榜单
+- `hud_card_bg` 主读积分、节数，速度、体型、吸收档位共一行。`hud_status_bg` 仅在有增减益时出现；用 `Bootstrap.create_hud` 和手动快照覆盖六徽章两行满载，检查 `status_<id>_badge` 内名称、时间与边界，跨尺寸重排不得增删节点。以 `GetDescendants` 的 `UnitId` 差集隔离手动实例。
+- 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。开发版通过 GM 发放伪装地雷，检查 `skill_cast_disc`、`skill_cast_icon`、圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
+- 通过 `btn_settings` 切换 `pref_caption`，纯图标不移动热区；切换 `pref_hand`、`pref_size`、`pref_density`、`pref_x_plus` 后左侧大键配右侧 `right_joystick`，原生摇杆关闭。恢复标准手位与独立名签再截图。默认会话内生效，不推断持久化。
+- 视觉核对地面拾取物、头顶 `SceneGui` 下 `skill_scene_<序号>_icon` 和技能键的原色主图、角标颜色及轮廓。攻击红橙、陷阱紫、防御金、强化青绿。已布设地雷伪装成 `Food5`，不应带图标。十种技能逐一核对与单次抽样分开记录。
 
-| 节点 | 类型 | 父节点 | 说明 |
-| --- | --- | --- | --- |
-| `leaderboard_modal_mask` | EUIImage | 无 | 全屏遮罩 |
-| `leaderboard_modal_bg` | EUIImage | 无 | 弹窗底板 |
-| `leaderboard_title` / `leaderboard_subtitle` | EUITextLabel | `leaderboard_modal_bg` | 标题与副标题 |
-| `leaderboard_tab_<id>` | EUIImage + 子 EUITextLabel | `leaderboard_modal_bg` | 4 个互斥榜签：`kills` / `revives` / `contribution` / `coins` |
-| `leaderboard_kills_card` / `leaderboard_revives_card` | EUIImage | `leaderboard_modal_bg` | 人屠榜 / 复活榜子卡；仅当前选中榜签对应的子卡可见 |
-| `leaderboard_<board>_row_<n>_rank/_player/_value` | EUITextLabel | `leaderboard_<board>_card` | 榜单行，最多 10 行 |
-| `leaderboard_platform_contribution_card` / `leaderboard_platform_coins_card` | EUIImage | `leaderboard_modal_bg` | 贡献榜 / 投币榜展示卡；仅对应平台榜签选中时可见 |
+## 榜单（`leaderboard`）
 
-### 复活与复活商城
+- 战斗点 `btn_toggle_leaderboard`，`leaderboard_modal_bg` 展开而 `leaderboard_modal_mask` 不出现，原开关让位给 `leaderboard_close`。仅 `leaderboard_tab_kills`、`leaderboard_tab_revives` 可见。摇杆不关闭，开发版在开榜时分发施放点击，等权威持有清空。此处不等同物理点击。
+- 用 `Bootstrap.create_leaderboard_panel` 注入两榜各十条合法消息。完整榜检查遮罩、前三领奖台、`leaderboard_platform_contribution` 未开放提示和 `leaderboard_platform_coins` 入口；平台回执不可用时不伪造数据。
+- 切换战斗形态，检查十行顺序、行高与列值。`leaderboard_list` 裁切 `leaderboard_content`；装不下时 `ScrollToPercent` 并读取实际百分比，装得下时核对末行。比较切榜和滚动前后的固定 `leaderboard_self`，`_rank` 为“我的名次 17”，`_value` 取本人累计值。关闭手动实例，重开真实战斗榜截图，避免叠绘。
 
-| 节点 | 类型 | 父节点 | 说明 |
-| --- | --- | --- | --- |
-| `revive_root` | EUILayout | 无 | 复活界面根容器 |
-| `revive_modal_mask` / `revive_modal_bg` | EUIImage | `revive_root` | 全屏遮罩与全屏底板 |
-| `revive_countdown_card` | EUIImage | `revive_modal_bg` | 倒计时自动复活子卡（位于内容区顶部） |
-| `revive_countdown_caption` / `revive_countdown_value` / `revive_countdown_effect` | EUITextLabel | `revive_countdown_card` | 倒计时标题、剩余秒数与自动免费复活效果说明（无免费复活按钮） |
-| `revive_shop_title` / `revive_shop_card` | EUITextLabel / EUIImage | `revive_modal_bg` | 复活商城标题与卡片（位于倒计时下方；商品顺序 `SNAKE_BODY` / `SIZE` / `SPEED` / `MAGNET` / `REVIVE_TIME_CARD`，其中 `SNAKE_BODY` 与 `REVIVE_TIME_CARD` 上限 `99`） |
-| `revive_shop_<KEY>_price_icon` | EUIImage | `revive_shop_card` | 金豆原色方图 `official://image/15055`，右侧 `_price` 依次为 5、10、15、20、5，快照提供报价时以 `price_gold_beans` 为准 |
-| `revive_shop_<KEY>_name` / `_price` / `_status` | EUITextLabel | `revive_shop_card` | 商品名、金豆价格与静态效果说明文案（`_status` 展示 `effect_text`） |
-| `revive_shop_<KEY>_level` | EUITextLabel | `revive_shop_card` | 永久强化当前等级（`X/上限`，最窄画幅下 `99/99` 不截断不重叠） |
-| `revive_shop_<KEY>_button` | EUIImage + 子 EUITextLabel（`revive_shop_<KEY>_button_text`） | `revive_shop_card` | 购买按钮；动态状态文案在 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），禁用态 `TouchEnabled=false` 且染色 `BTN_DISABLED` |
-| `revive_mode_<mode>_card` | EUIImage | `revive_modal_bg` | 两张付费复活方式子卡（仅 `paradise_coin` / `keep_revive`，同排位于商城下方） |
-| `revive_mode_<mode>_price_icon` | EUIImage | `revive_mode_<mode>_card` | 乐园币 `official://image/15056` 配 `100`，保级复活用金豆 `official://image/15055` 配 `5` |
-| `revive_mode_<mode>_label` / `_price` / `_effect` / `_status` / `_button` / `_button_text` | EUITextLabel / EUIImage | `revive_mode_<mode>_card` | 方式卡内标题、价格、静态效果说明（`_effect`）、状态（`_status`）、按钮与按钮文案；禁用态 `TouchEnabled=false` 且染色 `BTN_DISABLED` |
-| `revive_feedback_text` | EUITextLabel | `revive_modal_bg` | 购买反馈 |
+## 阵亡、复活和永久强化（`revive`）
 
-### 开发期 GM 抽屉（仅开发构建存在）
+- GM 发技能、快捷阵亡。检查 `revive_root`、全屏底板、`revive_countdown_card` 内死因与秒数、`revive_summary_card` 内阵亡前积分/节数/技能和共同规则。对照 `Bootstrap.view().local_player.revive`，不读取已消失的蛇体。`revive_mode_paradise_coin_card`、`revive_mode_keep_revive_card` 下的按钮、币种、效果和状态对应权威可用方式。无免费按钮。
+- 点 `revive_open_shop_button`，等商城可见后检查摘要隐藏、`revive_shop_countdown_value` 与快照拍数同步下降、返回原页，再次打开，等待自动免费回场并恢复 HUD 和摇杆。按可见节点等下一帧投影，不以点击信号送达为页面已切换的依据。
+- `revive_shop_card` 内 `revive_shop_<KEY>_*` 顺序为 `SNAKE_BODY`、`SIZE`、`SPEED`、`MAGNET`、`REVIVE_TIME_CARD`。检查 `_name`、`_status` 效果、`_level`、`_price_icon`、`_price` 和 `_button_text`。金豆 `15055`、乐园币 `15056`，方图原色、与金额居中。
+- 只用独立 `Bootstrap.create_revive_panel` 手动实例的 `begin_revive`、`apply_revive_result`、`begin_purchase` 演练双卡互斥、拒绝恢复和五项“已满级 / 购买 / 不可用 / 待确认”组合。**不得点击任何付款按钮或调用付费请求端口**。最终截图的 `4.0s`、阵亡数据、待确认提示来自夹具，不是实付回执。
 
-| 节点 | 类型 | 父节点 | 说明 |
-| --- | --- | --- | --- |
-| `gm_toggle` | EUIImage + 子 EUITextLabel | 无 | HUD 卡片右侧的 GM 入口 |
-| `gm_drawer` | EUILayout | 无 | 抽屉容器 |
-| `gm_drawer_bg` / `gm_title` / `gm_collapse` / `gm_status` | EUIImage / EUITextLabel / EUIImage + 子 EUITextLabel / EUITextLabel | `gm_drawer` | 抽屉头部 |
-| `gm_tab_attr` / `gm_tab_body` / `gm_tab_skill` / `gm_tab_immortal` / `gm_tab_quick` | EUIImage + 子 EUITextLabel | `gm_drawer` | 五个 Tab |
-| `gm_page_attr` / `gm_page_body` / `gm_page_skill` / `gm_page_immortal` / `gm_page_quick` | EUILayout | `gm_drawer` | 五个 Tab 页容器 |
-| `gm_attr_<key>_label` / `_value` / `_minus` / `_plus` | EUITextLabel / EUIImage + 子 EUITextLabel | `gm_page_attr` | 速度 / 体型 / 吸收档位行 |
-| `gm_attr_max` | EUIImage + 子 EUITextLabel | `gm_page_attr` | 三项属性拉满 |
-| `gm_body_score_label` / `gm_body_score_value` | EUITextLabel | `gm_page_body` | 积分只读展示 |
-| `gm_body_score_minus` / `gm_body_score_plus` / `gm_body_score_set` | EUIImage + 子 EUITextLabel | `gm_page_body` | 积分增减与直设 |
-| `gm_skill_<SkillId>` | EUIImage + 子 EUITextLabel | `gm_page_skill` | 10 个头顶技能 |
-| `gm_skill_clear` | EUIImage + 子 EUITextLabel | `gm_page_skill` | 清除技能 |
-| `gm_immortal_label` / `gm_immortal_on` / `gm_immortal_off` | EUITextLabel / EUIImage + 子 EUITextLabel | `gm_page_immortal` | 金钟罩无敌开关 |
-| `gm_quick_max` / `gm_quick_reset_score` / `gm_quick_kill` / `gm_quick_clear` | EUIImage + 子 EUITextLabel | `gm_page_quick` | 快捷指令 |
+## 开发期 GM（`gm`）
 
-## 3. 交互逻辑
+`gm_toggle` 打开 `gm_drawer`，`gm_tab_attr/body/skill/immortal/quick` 对应 `gm_page_*` 互斥显示。测五个标签，检查无敌 10 秒、属性加档、发金钟罩和改分后的回执、蛇体和 HUD 联动。生产构建不得有 `gm_` 节点或开发通道。
 
-- **选色**：单击 `color_N_swatch` 或 `color_N_button` 即刻发送选色指令，无二次确认；服务端确认后面板隐藏，战斗 HUD 出现。
-- **HUD 布局**：统计卡与状态卡左对齐。购物车进入左栏时，两张卡一起避开原生购物车，GM 入口和抽屉跟随统计卡右缘。竖屏下统计卡已低于购物车时，左栏沿用屏幕边距。
-- **HUD**：数值与状态行随快照刷新；仅当处于战斗 HUD 且权威快照 `held_skill ~= nil` 时，右下自绘圆形技能按钮（`skill_cast_button` + `skill_cast_icon` + `skill_cast_caption`）整按钮可见且 `TouchEnabled = true`，图标与技能名统一取自 `SKILL_SPECS / SKILL_ICONS / SKILL_NAMES` 单一真源原地切换，`OnTouchBegan / OnTouchEnded` 提供按下态染色反馈，`OnClicked` 与 PC 端 `Space` 共用 `trigger_skill_cast` 入口（同帧防重、纯边沿触发、不做本地乐观消费，保留 150ms 条件预缓冲）。空手、权威清空、选色、复活等待、榜单、DevGM 模式及 `dispose()` 后整按钮隐藏且不可触发；原生 `CoreGuiType.JumpButton` 与其余 5 个动作/复位按钮全模式永久禁用且不订阅 `ClickEggyJump`；右上独立头顶技能卡已移除，蛇头上方 3D 技能模型保持不变。
-- **榜单**：`btn_toggle_leaderboard` 点击切换榜单模态；榜单展开时收起 GM 抽屉并隐藏 GM 入口。4 个榜签互斥切换：同一时刻只显示一个人屠/复活子卡或一张平台展示卡；满 10 条数据时按模态安全高度计算可见行数（横屏目标画幅 10 行全显），所有行与子卡不得越出底板安全区。
-- **榜单满数据自测**：`leaderboard_playtest` 在真实 4 Tab 联动断言后关闭自动榜单，用公开 `Bootstrap.create_leaderboard_panel` 创建手动实例并注入两榜各 10 条合法榜单消息；脚本通过按节点稳定 `UnitId` 对 `GetRootNode():GetDescendants()` 做的创建前后差集收集本实例节点，避免与自动实例同名节点混淆，脚本结束后随下一轮试玩重启回收。
-- **复活**：玩家阵亡后 `revive_root` 全屏展示倒计时自动复活区（顶部）、复活商城、乐园币与保级两张付费复活卡及底部反馈，不展示免费复活卡与合并惩罚卡。倒计时归零后服务端自动触发免费复活并关闭面板；商城按钮动态文案在子标签 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），`_status` 为静态效果说明；方式卡效果说明在 `_effect`，可用时 `_status.Text=""`，任一付费复活提交后两张卡同时显示「待确认」并禁用，服务端禁止时显示「不可用」；存在待确认项时底部反馈栏显示非报错等待提示。七处价格图标原图均为 156×156，白色原色渲染，按 1:1 缩放，与右侧纯数字金额垂直居中，检查横竖屏下完整可读、无重叠、无越界。自测脚本先经真实 GM 击杀验证服务端正倒计时严格递减、两张付费卡实时状态与全屏底板和内部卡片安全区，再用公开 `Bootstrap.create_revive_panel` 手动实例先验默认 Z 层顺序，再临时 `+1000` 局部 Z 避免与底层自动复活面板叠绘，验证保级复活待确认时两张卡都禁用、失败后恢复，再覆盖商城「已满级 / 不可用 / 待确认 / 购买」组合态并截图；可用/禁用态同时核对 `TouchEnabled` 与按钮颜色（`BTN_GOLD`/`BTN_BLUE` vs `BTN_DISABLED`）。
-- **GM 抽屉**：`gm_toggle` 点击展开/收起；Tab 按钮切换页容器，同一时刻只有一个页可见；控件点击通过开发通道发送指令，客户端状态行先显示「已发送：<动作>」，随后被服务端 `GM_INJECT` 回执覆盖为实际结果（如「速度档位 → 1」「无敌锁开启 10 秒」）。
-- **GM 联动**：属性加档、改分、发技能、开无敌后，服务端权威状态回灌快照，HUD 的速度档位、积分、右下技能按钮与增益行（金钟罩倒计时）必须同步变化。
-- **按钮结构**：`EUIImage` 色块承载点击与染色（`TouchEnabled` + `OnClicked`），文案一律挂在子 `EUITextLabel`（`<name>_text`），因此按钮自身的 `FontSize` 为空，字号断言必须读子标签。右下技能按钮不使用 `create_button`，改用 `EUIImage` 圆形底环（`official://image/11018`）+ `OnTouchBegan/OnTouchEnded` 按下态染色 + 子 `EUIImage` 1:1 原色图标（`TINT_WHITE`）+ 子 `EUITextLabel` `CAPTION` 技能名小标。
+## 证据与人工前台
 
-## 4. 关键常量
-
-- 选色配色数量：12
-- 榜单最大显示行数：10（行高有可读下限，矮屏按可用高度裁剪可见行数）
-- HUD 统计行数：5（积分、蛇身节、速度、体型、吸收）
-- HUD 状态行数：6
-- GM Tab 数：5
-- GM 属性档位项数：3
-- GM 头顶技能项数：10
-- GM 快捷指令数：4
-
-## 5. 设计意图
-
-选色与战斗 HUD 用冷暗半透材质压住战场背景，弹窗类界面用明亮浅白底板把信息拉离战场；所有几何来自 `ui_layout.lua` 的多画幅双轴缩放，父容器是真容器，子节点坐标相对父容器左下角原点换算；GM 抽屉只读局内状态并只改局内属性，不提供永久强化测试入口，因此不存在污染账号数据的面。
-
-## 多画幅实机采集约定
-
-- 覆盖 ≥2 档不同长宽比（如编辑态 `GameViewService` 切 `Ratio4X3` 1166×874 与 `Free` 1280×720），每场景独立重启试玩轮，逐轮记录 `play_session`、`[TEST:GEOM]` 实际节点矩形/字号、截图尺寸与 `log trace`（要求 `errors=0, warnings=0`）。
-- 统一自动入口：`lua tools/cli.lua smoke --tier matrix --viewports 4x3,1280x720`；可选 `--scenes color,hud,gm,leaderboard,revive` 子集与 `--timeout` / `--allow-warnings` / `--expect-mode`（`matrix` 与 `--no-restart` 互斥）。证据包保存在 `evidence/playtest-<时间戳>/report.json` 与 PNG，不自动删除；确认审查后可执行 `lua tools/cli.lua smoke --clean-evidence <YYYYMMDD-HHMMSS>` 显式清理单个证据目录。
-- 手动实例夹具职责：5 组脚本保留各自视觉与多画幅安全带断言；`leaderboard_playtest` 的手动满 10 行榜单实例与 `revive_playtest` 的 `ReviveShop` 组合态仅用于满数据排版与终态截图验收，编排器只消费 `[TEST:*]` 标记与终态截图，不在离线或矩阵工具里复刻这些逻辑分支断言。
-- 真实桌面指针抽检（独立于矩阵框架点击路径）：`lua tools/cli.lua smoke --tier pointer`（需开发构建与可见桌面游戏窗口）。工具经外部 Win32 `SendInput` 完成选色点击与左下摇杆两正交方向拖拽、松手归零、阵亡隐藏后等待倒计时自动免费复活回 HUD，再在另一落点重拖；无可见窗口时报告 `status="skipped"` 与原因（退出码 0），绝不降级为 `OnClicked` 或 `Bootstrap.input():set_direction`。
+- 每轮仅一个最终视觉检查点。检查 `evidence/playtest-<时间戳>/report.json`、`[TEST:GEOM]` 和 PNG，核对可读性、对齐、重叠、原生控件与视野、图标、留白和状态。要求日志零错误零告警，截图后 `Bootstrap.dispose()`，EUI 根除引擎画布外不得有残留，最后停止本轮。发布记录分别列明真实渲染、夹具、物理输入和未验项。保留证据待审阅，清理只能指定本轮 `--clean-evidence`。
+- **仅人工前台**：确认开发构建、目标实例和桌面焦点后，由验收人执行 `lua tools/cli.lua smoke --tier pointer --editor-instance <实例>`。工具通过 `SendInput` 点击选色、拖拽、开榜、正交拖拽、两次发放伪装地雷并分别点击与按空格，确认权威消耗后关榜、阵亡、免费复活和换点重拖。`skipped` 不算通过。
+- 另由人工在按住 WASD 或摇杆时滚动、切榜、点技能热区边缘、同帧混按空格、按 `Escape`，复核左右手、下沉/取消、等待确认、成功扩散和拒绝恢复。确认全屏弹窗阻断操控。`OnClicked:Fire`、程序化滚动和离线输入替身均不能替代这一步。

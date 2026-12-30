@@ -11,11 +11,13 @@ local lfs = require("lfs")
 local VIEWPORTS = {
   { 1920, 1440 }, { 1920, 1199 }, { 1920, 1080 }, { 1280, 720 },
   { 2280, 1080 }, { 2402, 1080 }, { 1920, 886 }, { 720, 1280 },
+  { 960, 540 }, { 800, 480 }, { 2400, 1080 }, { 1920, 1441 },
 }
 local PANEL_FILES = {
   "client/arena_panels/hud_panel.lua", "client/arena_panels/color_panel.lua",
   "client/arena_panels/leaderboard_panel.lua", "client/arena_panels/revive_panel.lua",
-  "client/arena_panels/gm_panel.lua",
+  "client/arena_panels/gm_panel.lua", "client/arena_panels/revive_shop.lua",
+  "client/arena_panels/hud_settings.lua",
 }
 -- 独立字面量清单：GM 五个 Tab 的 ID 契约来自 ADR-0004，不从被测面板读取 GmConfig 自证。
 local GM_TAB_IDS = { "attr", "body", "skill", "immortal", "quick" }
@@ -92,6 +94,19 @@ local function overlaps(a, b)
   return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 end
 
+local function assert_text_fits(node, tag, padding)
+  local label = node._label or node
+  assert.is_true(label:is_effectively_visible(), tag .. " " .. label.name)
+  assert.is_true(#label.Text > 0, label.name)
+  local rect, lines = label:world_rect(), 0
+  for line in label.Text:gmatch("[^\n]+") do
+    lines = lines + 1
+    local width = utf8.len(line) * label.FontSize + 2 * (padding or 0)
+    assert.is_true(rect.w >= width, tag .. " " .. label.name .. " 需要 " .. width .. "，实际 " .. rect.w)
+  end
+  assert.is_true(lines > 0 and rect.h >= lines * label.FontSize, tag .. " " .. label.name .. " 行高不足")
+end
+
 local function assert_clean(nodes, sw, sh, label)
   local vs, inter, vis_cnt = {}, {}, 0
 
@@ -103,9 +118,24 @@ local function assert_clean(nodes, sw, sh, label)
     if nd:is_effectively_visible() then
       vis_cnt = vis_cnt + 1
       local r, name = nd:world_rect(), tostring(nd.name)
-      push(r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5, "越界: " .. name)
       push(r.w <= 0 or r.h <= 0, "零尺寸: " .. name)
+      local parent = nd.parent
+      while parent do
+        if parent.kind == "EUIListView" and parent.ClippingEnabled then
+          local clip = parent:world_rect()
+          push(r.x < clip.x or r.x + r.w > clip.x + clip.w, "横向裁切: " .. name)
+          local top = math.max(r.y, clip.y)
+          r.h, r.y = math.max(0, math.min(r.y + r.h, clip.y + clip.h) - top), top
+        end
+        parent = parent.parent
+      end
+      push(r.h > 0 and (r.x < -0.5 or r.y < -0.5 or r.x + r.w > sw + 0.5 or r.y + r.h > sh + 0.5), "越界: " .. name)
       push(nd.kind == "EUITextLabel" and nd.FontSize < UiKit.Layout.MIN_FONT_SIZE, "字号过小: " .. name)
+      if nd.kind == "EUIImage" and (name:match("^skill_cast_icon") or (nd.Image and nd.Image ~= "")) then
+        local meta = UiKit.Tokens.ASSET_META[nd.Image]
+        push(not meta, name .. ": 未核验资产 " .. tostring(nd.Image))
+        push(meta and meta.icon and r.w ~= r.h, name .. ": 非等比图标")
+      end
       if nd.kind == "EUIImage" and nd.is_button == true then
         push(nd.Disabled ~= true and nd.TouchEnabled ~= true, "可用按钮触控被关: " .. name)
         local lbl = nd.children ~= nil and nd.children[1] or nil
@@ -123,7 +153,7 @@ local function assert_clean(nodes, sw, sh, label)
         push(st.top + st.bottom >= r.h or st.left + st.right >= r.w, "九宫格折叠: " .. name)
       end
       if nd.name:match("_price_icon$") then push(nd.TouchEnabled == true, "价格图标拦截触控: " .. name) end
-      if nd.kind == "EUITextLabel" or nd.kind == "EUIButton" or name:match("_price_icon$") ~= nil then
+      if r.h > 0 and (nd.kind == "EUITextLabel" or nd.kind == "EUIButton" or name:match("_price_icon$") ~= nil) then
         inter[#inter + 1] = { name = name, rect = r }
       end
     end
@@ -177,7 +207,8 @@ local function full_revive_snap()
     tick = 100,
     local_player = {
       entity_id = 7, shop = shop,
-      revive = { total_ticks = 240, remaining_ticks = 180, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
+      revive = { total_ticks = 240, remaining_ticks = 180, available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE },
+        death_cause = "DisguiseMine", pre_death_score = 5129, pre_death_segments = 512, pre_death_held_skill = "InkBomb" },
     },
   }
 end
@@ -208,6 +239,7 @@ local function revive_shop_snap(card_level, card_max, card_maxed)
     local_player = {
       entity_id = 7, gold_beans = 320, paradise_coins = 48, shop = shop,
       revive = { total_ticks = 300, remaining_ticks = 150,
+        death_cause = "Scalpel", pre_death_score = 39, pre_death_segments = 3,
         available_modes = { M.FREE, M.PARADISE_COIN, M.KEEP_REVIVE } },
     },
   }
@@ -226,8 +258,9 @@ local function project_full_states(sw, sh)
       p:apply_message(full_lb_msg(Protocol.LEADERBOARD_BOARDS.REVIVES, 1))
       p:set_visible(true)
     end },
-    { "复活等待与复活商城", UiKit.RevivePanel, function(p) p:Update(rev_snap) end },
-    { "复活等待与复活商城（减时卡满级）", UiKit.RevivePanel, function(p) p:Update(rev_snap_max) end },
+    { "复活等待", UiKit.RevivePanel, function(p) p:Update(rev_snap) end },
+    { "永久强化", UiKit.RevivePanel, function(p) p:Update(rev_snap) end, nil, true },
+    { "永久强化（减时卡满级）", UiKit.RevivePanel, function(p) p:Update(rev_snap_max) end, nil, true },
     { "开发期 GM 面板", UiKit.GmPanel, function(p)
       p:Update(full_hud_snap())
       p:set_mode(true, false)
@@ -242,6 +275,11 @@ local function project_full_states(sw, sh)
     sp[3](p)
     if tree ~= nil then
       tree:flush()
+      if sp[5] then
+        assert.is_true(f.nodes.revive_open_shop_button:simulate_click())
+        tree:flush()
+        assert.is_true(f.nodes.revive_shop_card:is_effectively_visible())
+      end
       assert.is_nil(tree.fault)
       tree:dispose()
     end
@@ -364,7 +402,78 @@ describe("全态 UI 几何与 Token 守卫", function()
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
   end)
 
-  it("HUD 右下技能按钮在八档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
+  it("平板不放大阅读字阶，施放区按短边锚定并完整显示四字技能名", function()
+    local factory, snap = FakeUiFactory.new(), full_hud_snap()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    local frame = UiKit.Layout.new_frame()
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert.is_true(panel:Relayout(width, height))
+      local nodes, tag = factory.nodes, width .. "x" .. height
+      local button, caption = nodes.skill_cast_button:world_rect(), nodes.skill_cast_caption
+      for _, skill in ipairs({
+        { "DisguiseMine", "伪装地雷" }, { "AutoTurret", "自动炮台" },
+        { "InkBomb", "墨汁炸弹" }, { "MudSwamp", "泥巴沼泽" },
+      }) do
+        snap.snakes[1].held_skill = skill[1]
+        panel:Update(snap)
+        assert.are.equal(skill[2], caption.Text, tag)
+        if width == 1920 and height >= 1080 then
+          assert.is_true(caption:world_rect().w >= 4 * 32 + 24, tag .. " 四字名签含安全边距至少需要 152 px")
+        end
+        assert_text_fits(caption, tag, 12)
+      end
+      local badge = nodes.skill_cast_badge:world_rect()
+      assert.are.same(frame.skill_button_caption, badge)
+      assert.are.same(badge, caption:world_rect())
+      assert.are.equal(button.x + button.w / 2, badge.x + badge.w / 2)
+      assert.is_true(badge.y + badge.h < button.y, tag)
+      assert.is_false(nodes.skill_cast_badge.TouchEnabled == true)
+      for _, area in ipairs({ frame.gm_drawer, frame.gm_toggle, frame.leaderboard_toggle, frame.joystick, frame.scene_core }) do
+        assert.is_false(overlaps(area, badge) or overlaps(area, button), tag)
+      end
+      if width == 1920 and height == 1080 then
+        panel:advance_pulse(0.25)
+        assert.are.same({ x = 1584, y = 764, w = 224, h = 224 }, button)
+        assert.are.equal(700, badge.y)
+        assert.are.equal(208, nodes.skill_cast_disc:world_rect().w)
+        assert.are.equal(144, nodes.skill_cast_icon:world_rect().w)
+      end
+      if width == 1920 and height >= 1080 then
+        assert.are.equal(32, caption.FontSize, tag)
+        assert.are.equal(36, nodes.stat_score_value.FontSize, tag)
+      end
+      if width == 1920 and height >= 1440 then assert.is_true(button.w >= 296, tag) end
+      assert.is_true(button.w >= 120, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("十种技能的主图和角标都须登记，动态未登记引用不得通过", function()
+    local factory, snap = FakeUiFactory.new(), full_hud_snap()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    panel:Relayout(1920, 1080)
+    for _, spec in ipairs(require("tests.support.skill_ui_expectations").list) do
+      snap.snakes[1].held_skill = spec.id
+      panel:Update(snap)
+      assert.are.equal(spec.image, factory.nodes.skill_cast_icon.Image)
+      assert_clean(factory.order, 1920, 1080, spec.id)
+    end
+    for _, name in ipairs({ "skill_cast_icon", "skill_cast_icon_mark_1" }) do
+      local node = assert(factory.nodes[name])
+      local original = node.Image
+      node:set_image("official://image/99999")
+      local ok, err = pcall(assert_clean, factory.order, 1920, 1080, name)
+      node:set_image(original)
+      assert.is_false(ok, name)
+      assert.is_truthy(tostring(err):find("未核验资产 official://image/99999", 1, true), tostring(err))
+    end
+    panel:dispose()
+  end)
+
+  it("HUD 右下技能按钮在十二档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
     local C, ASSET, F = UiKit.Tokens.COLOR, UiKit.Tokens.ASSET, UiKit.Tokens.FONT_SIZE
     local function same_rgba(c, t)
       return type(c) == "table" and c.r == t[1] and c.g == t[2] and c.b == t[3] and c.a == (t[4] or 255)
@@ -380,25 +489,107 @@ describe("全态 UI 几何与 Token 守卫", function()
       local btn, icon, cap = assert(f.nodes.skill_cast_button), assert(f.nodes.skill_cast_icon), assert(f.nodes.skill_cast_caption)
       assert.is_true(btn:is_effectively_visible() and icon:is_effectively_visible() and cap:is_effectively_visible(), label)
       assert.is_true(btn.TouchEnabled == true and btn.Image == ASSET.CIRCLE, label)
-      assert.is_true(same_rgba(btn.Color, C.HUD_SKILL_RING), label)
+      local disc = f.nodes.skill_cast_disc
+      assert.is_true(disc:is_effectively_visible() and disc.Image == ASSET.CIRCLE and same_rgba(disc.Color, C.HUD_SKILL_RING), label)
       local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
       assert.are.same(frame.skill_button, br, label)
       assert.is_true(br.w == br.h, label)
       assert.is_true(ir.w == ir.h and ir.w > 0, label)
       assert.is_true(same_rgba(icon.Color, C.TINT_WHITE), label)
       assert.are.equal("official://image/14095", icon.Image, label)
-      assert.is_true(ir.x >= br.x and ir.x + ir.w <= br.x + br.w and ir.y >= br.y and ir.y + ir.h <= cr.y, label)
-      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, label)
+      local dr = disc:world_rect()
+      assert.is_true(dr.w == dr.h and dr.w < br.w and dr.w > ir.w, label)
+      for _, rect in ipairs({ dr, ir }) do
+        assert.are.equal(br.x + br.w / 2, rect.x + rect.w / 2, label)
+        assert.are.equal(br.y + br.h / 2, rect.y + rect.h / 2, label)
+      end
+      assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h < br.y, label)
       assert.are.equal("金钟罩", cap.Text, label)
-      local exp_font = UiKit.Layout.Util.scaled_font(F.CAPTION, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
+      local exp_font = UiKit.Layout.Util.scaled_font(F.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
       assert.are.equal(exp_font, cap.FontSize, label)
-      assert.is_true(cap.FontSize <= F.BODY, label)
+      assert.is_true(cap.FontSize <= F.SUBTITLE, label)
       assert_clean(f.order, sw, sh, label)
       p:dispose()
     end
   end)
 
-  it("八档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
+  it("十二档画幅下六枚独立徽章只占两排，完整显示名称、倒计时且不拦截转向", function()
+    local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    local nodes, count = factory.nodes, factory.create_count
+    panel:Update(full_hud_snap())
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      local card = nodes.hud_card_bg:world_rect()
+      assert.is_true(card.y >= frame.top_left_inset and card.x >= frame.content_left, tag)
+      for _, id in ipairs({ "score", "segments", "speed", "size", "magnet" }) do
+        assert_text_fits(nodes["stat_" .. id .. "_caption"], tag)
+      end
+      local rows, occupied = {}, {}
+      for _, id in ipairs({ "speed_boots", "giantize", "vacuum", "golden_bell", "mud_swamp", "protection" }) do
+        local prefix = "status_" .. id
+        local badge = assert(nodes[prefix .. "_badge"])
+        local rect = badge:world_rect()
+        assert.is_true(badge:is_effectively_visible() and badge.TouchEnabled ~= true, tag .. id)
+        assert.is_true(rect.x >= card.x and rect.x + rect.w <= card.x + card.w, tag .. id)
+        assert.is_true(rect.y > card.y + card.h and rect.y + rect.h <= frame.joystick.y - 12, tag .. id)
+        assert.is_false(overlaps(rect, frame.scene_core), tag .. id)
+        for _, other in ipairs(occupied) do assert.is_false(overlaps(rect, other), tag .. id) end
+        occupied[#occupied + 1] = rect
+        rows[rect.y] = (rows[rect.y] or 0) + 1
+        assert_text_fits(nodes[prefix .. "_name"], tag)
+        assert_text_fits(nodes[prefix .. "_time"], tag)
+      end
+      local row_count = 0
+      for _, columns in pairs(rows) do
+        assert.are.equal(3, columns, tag)
+        row_count = row_count + 1
+      end
+      assert.are.equal(2, row_count, tag)
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("满状态 HUD 原地切换画幅，摇杆上方留出间隔并让出蛇头前方视野", function()
+    local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    local count, nodes = factory.create_count, factory.nodes
+    panel:Update(full_hud_snap())
+    for _, vp in ipairs(VIEWPORTS) do
+      local width, height = vp[1], vp[2]
+      local tag = width .. "x" .. height
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert.is_true(panel:Relayout(width, height))
+      local status = nodes.hud_status_bg:world_rect()
+      local clearance = frame.joystick.y - status.y - status.h
+      assert.is_true(clearance >= 12, tag .. " 摇杆间隔 " .. clearance)
+      local center = { x = width / 3, y = height * 0.3, w = width / 3, h = height * 0.4 }
+      for _, node in ipairs({ nodes.hud_card_bg, nodes.hud_status_bg, nodes.skill_cast_button }) do
+        assert.is_true(node:is_effectively_visible(), tag)
+        assert.is_false(overlaps(node:world_rect(), center), tag .. " " .. node.name)
+      end
+      assert.is_true(nodes.status_protection_name:is_effectively_visible(), tag)
+      assert_clean(factory.order, width, height, tag)
+      panel:set_visible(false)
+      assert.is_false(nodes.skill_cast_button:is_effectively_visible(), tag)
+      assert.is_false(nodes.skill_cast_button.TouchEnabled, tag)
+      panel:set_visible(true)
+      assert.is_true(nodes.skill_cast_button:is_effectively_visible() and nodes.skill_cast_button.TouchEnabled, tag)
+      assert.are.same(frame.skill_button, nodes.skill_cast_button:world_rect(), tag)
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    assert.is_false(nodes.skill_cast_button.TouchEnabled)
+    factory:dispose()
+    assert.are.equal(0, #factory.order)
+  end)
+
+  it("十二档画幅下每个满数据界面态都产出可见节点且零越界零重叠", function()
     for _, vp in ipairs(VIEWPORTS) do
       for _, st in ipairs(project_full_states(vp[1], vp[2])) do
         assert_clean(st.factory.order, vp[1], vp[2], st.name .. " " .. vp[1] .. "x" .. vp[2])
@@ -412,18 +603,21 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:Update(full_revive_snap())
     for _, shot in ipairs(CART_SHOTS) do
       assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
-      assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, "复活等待")
-      local bg = factory.nodes.revive_modal_bg
-      local content_count = 0
-      for _, node in ipairs(factory.order) do
-        if node:is_effectively_visible() then
-          if node.parent == bg then content_count = content_count + 1 end
-          if node ~= bg and node ~= factory.nodes.revive_modal_mask and node ~= factory.nodes.revive_root then
-            assert_clear_of_cart(node, shot)
+      local nodes = factory.nodes
+      for _, page in ipairs({ { "复活等待", 7, nodes.revive_open_shop_button }, { "永久强化", 6, nodes.revive_shop_back_button } }) do
+        assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, page[1])
+        local content_count = 0
+        for _, node in ipairs(factory.order) do
+          if node:is_effectively_visible() then
+            if node.parent == nodes.revive_modal_bg then content_count = content_count + 1 end
+            if node ~= nodes.revive_modal_bg and node ~= nodes.revive_modal_mask and node ~= nodes.revive_root then
+              assert_clear_of_cart(node, shot)
+            end
           end
         end
+        assert.are.equal(page[2], content_count, page[1])
+        assert.is_true(page[3]:simulate_click())
       end
-      assert.are.equal(6, content_count, "倒计时、商城标题和商品卡、两张复活卡、反馈")
     end
     panel:dispose()
   end)
@@ -444,7 +638,160 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:dispose()
   end)
 
-  it("复活等待跨八档画幅原地重排，七组图标与完整金额均在安全区内", function()
+  it("永久强化入口和返回可点击，标题下显示倒计时，同行报价随金额伸缩且不挤占效果", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    local source, nodes = full_revive_snap(), factory.nodes
+    local created = factory.create_count
+    panel:Update(source)
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert_text_fits(nodes.revive_open_shop_button, tag)
+      assert.is_true(nodes.revive_open_shop_button:simulate_click())
+      assert_text_fits(nodes.revive_shop_title, tag)
+      assert_text_fits(nodes.revive_shop_back_button, tag)
+      assert_text_fits(nodes.revive_shop_countdown_caption, tag)
+      assert_text_fits(nodes.revive_shop_countdown_value, tag)
+      local title = nodes.revive_shop_title:world_rect()
+      local countdown = nodes.revive_shop_countdown_value:world_rect()
+      assert.is_true(title.y + title.h <= countdown.y and countdown.y + countdown.h < nodes.revive_shop_card:world_rect().y)
+      for _, price in ipairs({ 5, 15, 1000000000, 5 }) do
+        source.local_player.shop.SNAKE_BODY.price_gold_beans = price
+        panel:Update(source)
+        assert_clean(factory.order, width, height, tag)
+        for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+          local prefix = "revive_shop_" .. id .. "_"
+          for _, key in ipairs({ "name", "level", "price", "status", "button" }) do
+            assert_text_fits(nodes[prefix .. key], tag)
+          end
+          local amount = nodes[prefix .. "price"]
+          assert.are.equal(tostring(source.local_player.shop[id].price_gold_beans), amount.Text)
+          assert.is_true(amount.Size.width <= #amount.Text * amount.FontSize + 2 * UiKit.Tokens.GRID, tag)
+        end
+      end
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
+      assert.are.equal(created, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("复活三层决策按序显示，双卡主按钮在设计基准高 64 至 72 像素，待确认不溢字", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    assert.is_true(panel:begin_revive("paradise_coin", "pending"))
+    local nodes, created = factory.nodes, factory.create_count
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert_clean(factory.order, width, height, tag)
+      local header = nodes.revive_countdown_card:world_rect()
+      local summary = nodes.revive_summary_card:world_rect()
+      local hint = nodes.revive_auto_hint:world_rect()
+      local shop = nodes.revive_open_shop_button:world_rect()
+      assert.is_true(header.y + header.h < summary.y and hint.y + hint.h < shop.y, tag)
+      for _, mode in ipairs({ "paradise_coin", "keep_revive" }) do
+        local prefix = "revive_mode_" .. mode
+        local card = nodes[prefix .. "_card"]:world_rect()
+        local button = nodes[prefix .. "_button"]:world_rect()
+        assert.is_true(summary.y + summary.h < card.y and card.y + card.h < hint.y, tag)
+        assert.are.equal("待确认", nodes[prefix .. "_status"].Text)
+        assert.is_false(nodes[prefix .. "_button"].TouchEnabled)
+        if width >= 1920 and height >= 1080 then
+          assert.is_true(button.h >= 64 and button.h <= 72, tag .. " 主按钮高度 " .. button.h)
+        end
+        assert.is_true(button.h >= 44, tag .. " 主按钮高度 " .. button.h)
+      end
+      for _, node in ipairs(factory.order) do
+        if node.kind == "EUITextLabel" and node:is_effectively_visible() then assert_text_fits(node, tag) end
+      end
+      assert.are.equal(created, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("复活效果保留完整原文，窄窗内反馈不侵入底部安全带", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    local frame, nodes = UiKit.Layout.new_frame(), factory.nodes
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert_text_fits(nodes.revive_countdown_effect, tag)
+      assert.is_true(nodes.revive_open_shop_button:simulate_click())
+      for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+        assert_text_fits(nodes["revive_shop_" .. id .. "_name"], tag)
+        assert_text_fits(nodes["revive_shop_" .. id .. "_status"], tag)
+      end
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
+      assert.are.equal(2, #panel:view().modes)
+      for _, mode in ipairs(panel:view().modes) do
+        local effect = nodes["revive_mode_" .. mode.id .. "_effect"]
+        assert.are.equal(mode.effect_text, (effect.Text:gsub("\n", "")))
+        assert_text_fits(effect, tag)
+      end
+      local feedback = nodes.revive_feedback_text:world_rect()
+      assert.is_true(feedback.y + feedback.h <= height - frame.bottom_margin, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("SE 竖屏复活双卡和商城往返按钮在 450×800 相机下至少高 44 像素", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    local nodes = factory.nodes
+    assert.is_true(panel:Relayout(1920, 3414))
+    local function check_button(node)
+      local pixels = node:world_rect().h * 800 / 3414
+      assert.is_true(pixels >= 44, node.name .. " 相机高度 " .. pixels)
+    end
+    assert_clean(factory.order, 1920, 3414, "竖屏复活")
+    check_button(nodes.revive_mode_keep_revive_button)
+    check_button(nodes.revive_mode_paradise_coin_button)
+    check_button(nodes.revive_open_shop_button)
+    local function font_of(node) return node._label ~= nil and node._label.FontSize or node.FontSize end
+    local price_font = font_of(nodes.revive_mode_keep_revive_price)
+    local effect_font = font_of(nodes.revive_mode_keep_revive_effect)
+    assert.are.equal(UiKit.Tokens.FONT_SIZE.TITLE * 2, price_font, "竖屏价格取受控字阶放大档")
+    assert.are.equal(UiKit.Tokens.FONT_SIZE.HEADING * 2, effect_font, "竖屏效果说明取受控字阶放大档")
+    assert.is_true(price_font * 450 / 1920 >= 16, "竖屏价格等效字号 " .. price_font * 450 / 1920)
+    assert.is_true(effect_font * 450 / 1920 >= 14, "竖屏效果等效字号 " .. effect_font * 450 / 1920)
+    assert.are.equal("立即复活，保留本局成长与持有技能", (nodes.revive_mode_keep_revive_effect.Text:gsub("\n", "")))
+    assert.are.equal("立即复活，重置本局成长与持有技能", (nodes.revive_mode_paradise_coin_effect.Text:gsub("\n", "")))
+    assert.is_truthy(nodes.revive_mode_keep_revive_effect.Text:find("保留", 1, true))
+    assert.is_truthy(nodes.revive_mode_paradise_coin_effect.Text:find("重置", 1, true))
+    assert.is_true(nodes.revive_open_shop_button:simulate_click())
+    assert_clean(factory.order, 1920, 3414, "竖屏商城")
+    check_button(nodes.revive_shop_back_button)
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("平板复活内容自顶向下分配剩余空间，不在反馈下方空出整块屏幕", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    for _, height in ipairs({ 1440, 1441 }) do
+      assert.is_true(panel:Relayout(1920, height))
+      local feedback = factory.nodes.revive_feedback_text:world_rect()
+      local bottom = height - feedback.y - feedback.h
+      assert.is_true(bottom >= 40 and bottom <= height * 0.15, "底部空白 " .. bottom)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("复活等待跨十二档画幅原地重排，七组图标与完整金额均在安全区内", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.RevivePanel.new(factory):Init()
     local created = factory.create_count
@@ -462,7 +809,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       local title = nodes.revive_shop_title:world_rect()
       local shop = nodes.revive_shop_card:world_rect()
       local feedback = nodes.revive_feedback_text:world_rect()
-      assert.is_true(countdown.y == frame.modal_top and countdown.y + countdown.h < title.y)
+      assert.is_true(countdown.y == frame.modal_top and title.y == frame.modal_top and title.y + title.h < shop.y)
       for _, rect in ipairs({ countdown, title, shop, feedback }) do
         assert.are.equal(rect.x, sw - rect.x - rect.w, sw .. "x" .. sh .. " 左右安全边距对称")
         assert.is_true(rect.x >= frame.margin, sw .. "x" .. sh)
@@ -487,6 +834,9 @@ describe("全态 UI 几何与 Token 守卫", function()
           count = count + 1
           local price = assert(nodes[name])
           local tag = name .. " " .. sw .. "x" .. sh
+          if name:match("^revive_shop_") and nodes.revive_open_shop_button.Visible then
+            assert.is_true(nodes.revive_open_shop_button:simulate_click())
+          end
           assert.is_true(icon:is_effectively_visible() and price:is_effectively_visible(), tag)
           local image, amount = icon:world_rect(), price:world_rect()
           assert.are.equal(image.w, image.h, tag)
@@ -506,6 +856,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
       end
       assert.are.equal(7, count)
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
     end
     panel:dispose()
   end)
@@ -539,7 +890,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       { "revive_shop_SNAKE_BODY_name", 18 }, { "revive_shop_SNAKE_BODY_price", 18 },
       { "revive_shop_SNAKE_BODY_level", 18 }, { "revive_mode_keep_revive_price", 18 },
       { "revive_countdown_effect", 16 }, { "revive_feedback_text", 16 },
-      { "revive_death_cause", 16 }, { "revive_mode_paradise_coin_status", 16 },
+      { "revive_death_cause", 22 }, { "revive_mode_paradise_coin_status", 16 },
       { "revive_shop_SNAKE_BODY_button", 18 }, { "revive_mode_keep_revive_button", 18 },
     }
     for _, f in ipairs(fonts) do
@@ -558,6 +909,10 @@ describe("全态 UI 几何与 Token 守卫", function()
       if name then
         icons = icons + 1
         local p = assert(nodes[name])
+        if name:match("^revive_shop_") and nodes.revive_open_shop_button.Visible then
+          assert.is_true(nodes.revive_open_shop_button:simulate_click())
+          assert_clean(factory.order, 960, 540, "960x540 永久强化")
+        end
         assert.is_true(node:is_effectively_visible() and p:is_effectively_visible(), name)
         local ir, pr = node:world_rect(), p:world_rect()
         assert.is_true(pr.w >= #p.Text * p.FontSize, name .. " 短视口金额截断")
@@ -574,7 +929,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:dispose()
   end)
 
-  it("八档画幅下减时卡 98/99 与 99/99 等级文案零截断零重叠，满级按钮禁用触控", function()
+  it("十二档画幅下减时卡 98/99 与 99/99 等级文案零截断零重叠，满级按钮禁用触控", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh = vp[1], vp[2]
       for _, st in ipairs({
@@ -586,6 +941,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.are.equal("0/99", p:view().shop_by_id.REVIVE_TIME_CARD.level_text)
         p:Update(revive_shop_snap(st.level, 99, st.maxed))
         assert.is_true(p:Relayout(sw, sh))
+        assert.is_true(f.nodes.revive_open_shop_button:simulate_click())
         local tag = sw .. "x" .. sh .. " " .. st.text
         assert_clean(f.order, sw, sh, tag)
         local lvl, btn = f.nodes.revive_shop_REVIVE_TIME_CARD_level, f.nodes.revive_shop_REVIVE_TIME_CARD_button
@@ -598,7 +954,156 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("八档画幅下四榜选择零越界零重叠且保持节点句柄", function()
+  it("选色长名称保留两侧留白，蛇体预览、引导与强化入口原地重排互不遮挡", function()
+    local factory = FakeUiFactory.new()
+    local frame = UiKit.Layout.new_frame()
+    factory.layout_frame = frame
+    factory.change_preferences = function(value) frame.preferences = value end
+    local panel = UiKit.ColorPanel.new(factory, { palette = ArenaViewApi.Config.PALETTE }):Init()
+    panel:Update(nil)
+    local count, nodes = factory.create_count, factory.nodes
+    for _, vp in ipairs({ { 844, 390 }, table.unpack(VIEWPORTS) }) do
+      local tag = vp[1] .. "x" .. vp[2]
+      assert.is_true(panel:Relayout(vp[1], vp[2]))
+      local toggle = nodes.color_btn_settings:world_rect()
+      for _, zone in ipairs({ frame.core_top_left, frame.core_top_right, frame.leaderboard_toggle,
+        nodes.color_modal_bg:world_rect(), nodes.color_open_shop_button:world_rect() }) do
+        assert.is_false(overlaps(toggle, zone), tag .. " 选色设置入口")
+      end
+      assert.are.equal("莓果紫红", nodes.color_10_button._label.Text)
+      local preview = {}
+      for part = 1, 5 do
+        local segment = assert(nodes["color_preview_" .. part], tag)
+        assert.is_true(segment:is_effectively_visible() and not segment.TouchEnabled, tag)
+        local bounds = segment:world_rect()
+        assert.are.equal(bounds.w, bounds.h, tag)
+        assert.is_false(overlaps(bounds, nodes.color_status:world_rect()), tag)
+        assert.is_false(overlaps(bounds, nodes.color_open_shop_button:world_rect()), tag)
+        preview[part] = bounds
+      end
+      for index = 1, 12 do
+        local button = nodes["color_" .. index .. "_button"]
+        assert_text_fits(button, tag, 8)
+        assert.is_true(button.TouchEnabled, tag)
+        local card = nodes["color_" .. index .. "_card"]:world_rect()
+        for _, bounds in ipairs(preview) do assert.is_false(overlaps(card, bounds), tag) end
+        assert.is_false(overlaps(card, nodes.color_open_shop_button:world_rect()), tag)
+      end
+      assert_text_fits(nodes.color_hint, tag)
+      assert_text_fits(nodes.color_status, tag)
+      assert_text_fits(nodes.color_open_shop_button, tag, 8)
+      assert.is_true(nodes.color_btn_settings:simulate_click())
+      assert.is_false(nodes.color_1_card:simulate_click())
+      assert.is_false(nodes.color_preview_5:is_effectively_visible())
+      assert.is_false(nodes.color_open_shop_button:is_effectively_visible())
+      local occupied = { toggle, frame.leaderboard_toggle }
+      for _, name in ipairs({ "size", "hand", "density", "caption", "x_minus", "x_text", "x_plus",
+        "y_minus", "y_text", "y_plus" }) do
+        local node = nodes["color_pref_" .. name]
+        local rect = node:world_rect()
+        assert_text_fits(node, tag)
+        for _, other in ipairs(occupied) do assert.is_false(overlaps(other, rect), tag .. name) end
+        occupied[#occupied + 1] = rect
+      end
+      assert.is_true(nodes.color_btn_settings:simulate_click())
+      assert.is_true(nodes.color_preview_5:is_effectively_visible())
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("矮屏与竖屏战斗榜至少显示一整行，极限个人名次和累计值不截字", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.LeaderboardPanel.new(factory):Init()
+    local nodes, message = factory.nodes, full_lb_msg("kills", 2)
+    message.self_entry = { ranked = true, rank = 1000000, value = 1000000000 }
+    panel:set_battle(true)
+    panel:apply_message(message)
+    for _, viewport in ipairs({ { 844, 390 }, { 720, 1280 }, { 960, 540 }, { 800, 480 }, { 1920, 1080 } }) do
+      local width, height = viewport[1], viewport[2]
+      assert.is_true(panel:Relayout(width, height))
+      local tag = width .. "x" .. height
+      assert.is_true(nodes.leaderboard_list:world_rect().h >= nodes.leaderboard_row_1_rank:world_rect().h, tag)
+      assert_text_fits(nodes.leaderboard_self_rank, tag)
+      assert_text_fits(nodes.leaderboard_self_value, tag)
+      assert_clean(factory.order, width, height, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("十三档视口与 64 组偏好下战斗榜同屏避让双侧操作区，纯图标不移圆键", function()
+    local layout = UiKit.Layout
+    local viewports = { { 844, 390 }, table.unpack(VIEWPORTS) }
+    local hud_factory, board_factory = FakeUiFactory.new(), FakeUiFactory.new()
+    local frame = layout.new_frame()
+    hud_factory.layout_frame, board_factory.layout_frame = frame, frame
+    local preferences = Spoke.State.new(frame.preferences)
+    hud_factory.layout_preferences, board_factory.layout_preferences = preferences, preferences
+    local hud = UiKit.HudPanel.new(hud_factory):Init()
+    local board = UiKit.LeaderboardPanel.new(board_factory):Init()
+    local snap, message = full_hud_snap(), full_lb_msg("kills", 2)
+    snap.snakes[1].held_skill = "DisguiseMine"
+    message.self_entry = { ranked = true, rank = 1000000, value = 1000000000 }
+    hud:Update(snap)
+    board:set_battle(true)
+    board:apply_message(message)
+    local hud_created, board_created = hud_factory.create_count, board_factory.create_count
+    for _, viewport in ipairs(viewports) do
+      local width, height = viewport[1], viewport[2]
+      local paired_buttons = {}
+      for mask = 0, 63 do
+        local icon_only = (mask & 32) ~= 0
+        frame.preferences = layout.preferences({
+          handedness = (mask & 1) ~= 0 and "left" or "right",
+          hud_density = (mask & 2) ~= 0 and "full" or "compact",
+          skill_button_size = (mask & 4) ~= 0 and "large" or "standard",
+          skill_button_offset = { x = (mask & 8) ~= 0 and 48 or -48, y = (mask & 16) ~= 0 and 48 or -48 },
+          skill_caption_mode = icon_only and "icon_only" or "caption",
+        })
+        preferences:set(frame.preferences)
+        assert.is_true(hud:Relayout(width, height))
+        assert.is_true(board:Relayout(width, height))
+        local tag = string.format("%dx%d#%d ", width, height, mask)
+        local button = hud_factory.nodes.skill_cast_button:world_rect()
+        local base_key = mask & 31
+        if paired_buttons[base_key] == nil then
+          paired_buttons[base_key] = button
+        else
+          assert.are.same(paired_buttons[base_key], button, tag .. "纯图标不得移动圆键或改变热区")
+        end
+        assert.are.equal(not icon_only, hud_factory.nodes.skill_cast_badge:is_effectively_visible(), tag)
+        assert.are.equal(not icon_only, hud_factory.nodes.skill_cast_caption:is_effectively_visible(), tag)
+        local bn = board_factory.nodes
+        local modal = bn.leaderboard_modal_bg:world_rect()
+        assert.is_true(bn.leaderboard_list:world_rect().h >= bn.leaderboard_row_1_rank:world_rect().h, tag .. "至少一行")
+        assert_text_fits(bn.leaderboard_self_rank, tag)
+        assert_text_fits(bn.leaderboard_self_value, tag)
+        for _, zone in ipairs({
+          frame.scene_core, frame.joystick, button, frame.hud_card, frame.hud_status,
+          frame.settings_toggle, frame.core_top_left, frame.core_top_right,
+        }) do
+          assert.is_false(overlaps(modal, zone), tag .. "战斗榜侵占安全区")
+        end
+        if not icon_only then
+          assert.is_false(overlaps(modal, hud_factory.nodes.skill_cast_badge:world_rect()), tag .. "战斗榜侵占名签")
+        end
+        for index = 1, 6 do
+          local left, top, row_w, row_h = layout.setting_row(frame, index)
+          assert.is_false(overlaps(modal, { x = left, y = top, w = row_w, h = row_h }), tag .. "战斗榜侵占设置行")
+        end
+        assert.are.equal(hud_created, hud_factory.create_count)
+        assert.are.equal(board_created, board_factory.create_count)
+      end
+    end
+    board:dispose()
+    hud:dispose()
+    board_factory:dispose()
+    hud_factory:dispose()
+  end)
+
+  it("十二档画幅下四榜选择零越界零重叠且保持节点句柄", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
       local p = UiKit.LeaderboardPanel.new(f):Init()
@@ -608,14 +1113,39 @@ describe("全态 UI 几何与 Token 守卫", function()
       local count, handles, n = f.create_count, {}, f.nodes
       for i, nd in ipairs(f.order) do handles[i] = nd end
       for _, b in ipairs({ "kills", "revives", "contribution", "coins" }) do
-        assert.is_true(n["leaderboard_tab_" .. b]:simulate_click())
+        local platform = b == "contribution" or b == "coins"
+        local button = n[(platform and "leaderboard_platform_" or "leaderboard_tab_") .. b]
+        assert.is_true(button:simulate_click())
+        local tag = sw .. "x" .. sh
+        assert_text_fits(button, tag, 8)
+        assert_text_fits(n.leaderboard_title, tag)
+        assert_text_fits(n.leaderboard_close, tag)
         assert_clean(f.order, sw, sh, b)
-        assert.is_true(n.leaderboard_kills_row_1_value.Visible == (b == "kills")
-          and n.leaderboard_revives_row_1_value.Visible == (b == "revives")
-          and n.leaderboard_platform_contribution_card.Visible == (b == "contribution")
-          and n.leaderboard_platform_coins_card.Visible == (b == "coins") and f.create_count == count)
+        assert.are.equal(b, p:view().selected_board)
+        assert.are.equal(not platform, n.leaderboard_podium_1.Visible)
+        assert.are.equal(not platform, n.leaderboard_list.Visible)
+        assert.are.equal(count, f.create_count)
         for i, nd in ipairs(handles) do assert.are.equal(nd, f.order[i]) end
       end
+      p:set_battle(true)
+      local frame = UiKit.Layout.new_frame()
+      assert.is_true(UiKit.Layout.compute_into(sw, sh, frame))
+      local rect = n.leaderboard_modal_bg:world_rect()
+      assert.is_false(n.leaderboard_modal_mask.Visible)
+      assert.is_false(n.leaderboard_platform_coins.Visible or n.leaderboard_platform_contribution.Visible)
+      for _, key in ipairs({ "scene_core", "joystick", "skill_button", "skill_button_caption", "core_top_right", "core_top_left" }) do
+        assert.is_false(overlaps(rect, frame[key]), key .. " " .. sw .. "x" .. sh)
+      end
+      assert.is_true(rect.y + rect.h + 4 <= frame.skill_button_caption.y, "浮层须在技能名签上方留空 " .. sw .. "x" .. sh)
+      assert.is_true(rect.w <= sw * 0.36 and rect.h <= sh * 0.47)
+      if sw == 1920 and sh == 1080 then
+        assert.is_true(rect.w >= 560 and rect.h >= 480 and rect.y + rect.h <= sh - 380)
+      end
+      assert.is_true(n.leaderboard_list:world_rect().h >= n.leaderboard_row_1_rank:world_rect().h)
+      assert_text_fits(n.leaderboard_tab_kills, "人屠榜", 8)
+      assert_text_fits(n.leaderboard_tab_revives, "复活榜", 8)
+      assert_clean(f.order, sw, sh, "战斗榜")
+      assert.are.equal(count, f.create_count)
       p:dispose()
       f:dispose()
       for _, nd in ipairs(handles) do assert.is_true(nd.disposed) end
@@ -623,17 +1153,19 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("八档画幅下 GM 五个 Tab 展开态零重叠零越界且同一时刻只有一个 Tab 可见", function()
+  it("十二档画幅下 GM 五个页签留足文字边距、零重叠零越界且同一时刻只有一页可见", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
       local gm = UiKit.GmPanel.new(f):Init()
       gm:Relayout(sw, sh)
       gm:Update(full_hud_snap())
       gm:set_mode(true, false)
-      f.nodes.gm_toggle:simulate_click()
+      assert.is_true(f.nodes.gm_toggle:simulate_click())
       for _, tab_id in ipairs(GM_TAB_IDS) do
-        f.nodes["gm_tab_" .. tab_id]:simulate_click()
+        local tab = f.nodes["gm_tab_" .. tab_id]
+        assert.is_true(tab:simulate_click())
         local label, active = "GM " .. tab_id .. " " .. sw .. "x" .. sh, 0
+        assert_text_fits(tab, label, 8)
         assert_clean(f.order, sw, sh, label)
         for _, other in ipairs(GM_TAB_IDS) do
           local page = f.nodes["gm_page_" .. other]
@@ -641,25 +1173,87 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
         assert.are.equal(1, active, label)
       end
+      gm:dispose()
+      f:dispose()
     end
   end)
 
-  it("布局计算覆盖八档视口，各热区零越界且互不重叠", function()
+  it("换手、完整成长卡、大号和四角极限微调在十三档视口原地重排，名签与操作区互不侵占", function()
+    local layout = UiKit.Layout
+    local function check(frame, nodes, tag)
+      local areas = {
+        joystick = frame.joystick, button = nodes.skill_cast_button:world_rect(),
+        caption = nodes.skill_cast_badge:world_rect(), settings = frame.settings_toggle,
+        gm = frame.gm_toggle, board = frame.leaderboard_toggle, banner = frame.combat_banner, scene = frame.scene_core,
+      }
+      assert.are.same(frame.skill_button, areas.button)
+      assert.are.same(frame.skill_button_caption, areas.caption)
+      assert.are.equal(frame.preferences.handedness == "left", areas.button.x < areas.joystick.x)
+      assert.is_true(areas.button.w >= 120 and areas.button.w == areas.button.h)
+      assert_text_fits(nodes.skill_cast_caption, tag, 12)
+      for key, rect in pairs(areas) do
+        assert.is_true(rect.x >= frame.margin and layout.rect_right(rect) <= frame.width - frame.margin
+          and rect.y >= 0 and layout.rect_bottom(rect) <= frame.height - frame.bottom_margin, tag .. key)
+        for other, box in pairs(areas) do
+          if key ~= other then assert.is_false(overlaps(rect, box), tag .. key .. "/" .. other) end
+        end
+        for _, zone in ipairs({ frame.core_top_left, frame.core_top_right, frame.hud_status, frame.hud_card }) do
+          assert.is_false(overlaps(rect, zone), tag .. key .. " 侵入原生区或成长卡")
+        end
+        for index = 1, 6 do
+          local left, top, width, height = layout.setting_row(frame, index)
+          assert.is_false(overlaps(rect, { x = left, y = top, w = width, h = height }), tag .. key .. " 侵入设置")
+        end
+      end
+      local badges = nodes.hud_status_bg:world_rect()
+      local last = nodes.status_protection_badge:world_rect()
+      assert.are.equal(layout.rect_bottom(badges), layout.rect_bottom(last))
+      assert.is_true(layout.rect_bottom(badges) + 12 <= math.min(areas.joystick.y,
+        frame.preferences.handedness == "left" and areas.caption.y or frame.height), tag .. " 徽章净距")
+      assert_text_fits(nodes.status_protection_name, tag)
+      assert_text_fits(nodes.status_speed_boots_time, tag)
+      for _, rect in ipairs({ areas.joystick, areas.button, areas.caption }) do
+        assert.is_false(overlaps(frame.gm_drawer, rect), tag .. " GM 侵入操作区")
+      end
+    end
+    for mask = 0, 31 do
+      local frame = layout.new_frame({
+        handedness = mask & 1 ~= 0 and "left" or "right",
+        hud_density = mask & 2 ~= 0 and "full" or "compact",
+        skill_button_size = mask & 4 ~= 0 and "large" or "standard",
+        skill_button_offset = { x = mask & 8 ~= 0 and 48 or -48, y = mask & 16 ~= 0 and 48 or -48 },
+      })
+      local factory = FakeUiFactory.new()
+      factory.layout_frame = frame
+      local hud = UiKit.HudPanel.new(factory):Init()
+      local count = factory.create_count
+      hud:Update(full_hud_snap())
+      for _, viewport in ipairs({ { 844, 390 }, table.unpack(VIEWPORTS) }) do
+        assert.is_true(hud:Relayout(viewport[1], viewport[2]))
+        check(frame, factory.nodes, viewport[1] .. "×" .. viewport[2] .. " 组合 " .. mask .. " ")
+        assert.are.equal(count, factory.create_count)
+      end
+      hud:dispose()
+      factory:dispose()
+    end
+  end)
+
+  it("布局计算覆盖十二档视口，各热区零越界且互不重叠", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
-        1, 204, { x = 144, y = 204, w = 348, h = 244 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
+        1, 204, { x = 144, y = 204, w = 348, h = 100 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
       },
       ["2402x1080"] = {
-        1, 204, { x = 180, y = 204, w = 348, h = 244 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
+        1, 204, { x = 180, y = 204, w = 348, h = 100 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
       },
       ["720x1280"] = {
-        0.55, 236, { x = 20, y = 236, w = 192, h = 132 }, { x = 20, y = 1148, w = 120, h = 120 }, 220,
+        0.55, 236, { x = 20, y = 236, w = 200, h = 56 }, { x = 20, y = 1148, w = 120, h = 120 }, 228,
       },
     }
     local zones = {
       "hud_card", "hud_status", "leaderboard_toggle",
-      "joystick", "skill_button", "gm_drawer", "gm_toggle",
+      "joystick", "skill_button", "gm_drawer", "gm_toggle", "scene_core", "combat_banner",
     }
     for _, vp in ipairs(VIEWPORTS) do
       assert.is_true(UiKit.Layout.compute_into(vp[1], vp[2], frame))
@@ -678,6 +1272,13 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_false(overlaps(frame.gm_drawer, frame.joystick), "GM 抽屉与摇杆热区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.skill_button), "GM 抽屉与右下技能按钮区重叠")
       assert.is_false(overlaps(frame.gm_drawer, frame.hud_card), "GM 抽屉与 HUD 热区重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.hud_status), "GM 抽屉与状态卡重叠")
+      assert.is_false(overlaps(frame.gm_drawer, frame.leaderboard_toggle), "GM 抽屉与榜单开关重叠")
+      for _, key in ipairs({ "hud_card", "hud_status", "leaderboard_toggle", "gm_toggle", "joystick", "skill_button" }) do
+        assert.is_false(overlaps(frame.scene_core, frame[key]), key .. " 遮挡前方视野")
+        assert.is_false(overlaps(frame.combat_banner, frame[key]), key .. " 与通知重叠")
+      end
+      assert.is_false(overlaps(frame.combat_banner, frame.scene_core), "战斗通知遮挡前方视野")
       assert.is_false(overlaps(frame.skill_button, frame.joystick), "右下技能按钮区与摇杆热区重叠")
       assert.is_false(overlaps(frame.skill_button, frame.leaderboard_toggle), "右下技能按钮区与榜单开关重叠")
       assert.are.equal(frame.skill_button.w, frame.skill_button.h, "右下技能按钮区等比")
@@ -719,7 +1320,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     f:close()
   end)
 
-  it("复活界面文本映射取自受控字阶，左右对称与顶对齐契约覆盖八档画幅", function()
+  it("复活界面文本映射取自受控字阶，左右对称与顶对齐", function()
     local expected_fonts = {
       ["1920x1080"] = { 40, 32, 28, 32, 24 }, ["720x1280"] = { 22, 18, 16, 18, 16 },
       ["1280x720"] = { 27, 21, 19, 21, 16 },
@@ -746,7 +1347,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         and n.revive_mode_keep_revive_effect.FontSize == exp[3] and n.revive_feedback_text.FontSize == exp[3], tag)
       assert.is_true(n.revive_shop_SNAKE_BODY_button._label.FontSize == exp[4]
         and n.revive_mode_keep_revive_button._label.FontSize == exp[4], tag)
-      assert.is_true(n.revive_death_cause.FontSize == exp[5] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
+      assert.is_true(n.revive_death_cause.FontSize == exp[1] and n.revive_mode_paradise_coin_status.FontSize == exp[5],
         tag)
       panel:dispose()
     end
@@ -801,5 +1402,28 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.is_nil(source:find("local function " .. fn, 1, true), path)
       end
     end
+  end)
+
+  it("榜单最终几何由 ui_layout 产出，面板只投影消费矩形", function()
+    local L = UiKit.Layout
+    assert.is_function(L.new_leaderboard_grid)
+    local frame, grid, rect = L.new_frame(), L.new_leaderboard_grid(), L.new_rect()
+    assert.is_true(L.compute_into(1920, 1080, frame))
+    L.leaderboard_grid(frame, grid, rect, false)
+    assert.are.equal(grid.body_y + grid.podium_h + grid.gap, grid.list_rect.y)
+    assert.are.equal(grid.self_y - grid.gap - grid.list_rect.y, grid.list_rect.h)
+    assert.are.equal(grid.left, grid.list_rect.x)
+    assert.are.equal(grid.inner, grid.list_rect.w)
+    assert.are.equal(grid.left, grid.title_rect.x)
+    assert.are.equal(grid.podium_w, grid.podium_rects[2].w)
+    assert.are.equal(grid.podium_h, grid.podium_rects[1].h)
+    L.leaderboard_grid(frame, grid, rect, true)
+    assert.are.equal(grid.body_y, grid.list_rect.y)
+    local src = read_text("client/arena_panels/leaderboard_panel.lua")
+    for _, raw in ipairs({ "grid.self_y - grid.gap", "m.podium_h - offset", "math.floor(height / 3)", "m.left + column" }) do
+      assert.is_nil(src:find(raw, 1, true), raw)
+    end
+    assert.is_truthy(src:find("place_rect(self, st.title, m.title_rect", 1, true))
+    assert.is_truthy(src:find("place_rect(self, st.mine, m.self_rect", 1, true))
   end)
 end)

@@ -22,7 +22,7 @@ Tokens.Z = {
   MODAL_MASK = 100, MODAL_PANEL = 110, MODAL_CARD = 114, MODAL_CONTENT = 118, MODAL_LABEL = 122,
   TOAST = 200,
 }
-Tokens.OPACITY = { SOLID = 1.0, HUD_SURFACE = 0.86, GM_SURFACE = 0.90, MODAL_MASK = 0.56 }
+Tokens.OPACITY = { SOLID = 1.0, HUD_SURFACE = 0.86, HUD_SKILL_WAVE = 0.42, GM_SURFACE = 0.90, MODAL_MASK = 0.56 }
 
 -- 语义九宫格边距（top/bottom/left/right），由宿主适配层按节点尺寸 floor(dim * 0.4) 钳制后下发。
 Tokens.STRETCH = {
@@ -35,6 +35,7 @@ Tokens.COLOR = {
   TINT_WHITE = rgb(255, 255, 255), -- 贴图原色（不叠加染色）
   -- 战斗态半透冷暗 HUD
   HUD_SURFACE = rgb(20, 30, 48),
+  HUD_SKILL_CLEAR = { 255, 255, 255, 0 },
   HUD_SKILL_RING = rgb(34, 48, 72), HUD_SKILL_RING_PRESS = rgb(64, 96, 144),
   HUD_TEXT = rgb(240, 245, 255), HUD_LABEL = rgb(168, 184, 212), HUD_ACCENT = rgb(255, 214, 86),
   -- 明亮浅白弹窗与奶白子卡
@@ -80,5 +81,53 @@ for key, uri in pairs(Tokens.ASSET) do
 end
 Tokens.ASSET_META[Tokens.ASSET.ICON_PARADISE_COIN] = { w = 156, h = 156, icon = true }
 Tokens.ASSET_META[Tokens.ASSET.ICON_GOLD_BEAN] = { w = 156, h = 156, icon = true }
+
+local ink, white = rgb(25, 30, 48), Tokens.COLOR.TINT_WHITE
+local colors = {
+  attack = rgb(255, 99, 54), trap = rgb(186, 116, 255),
+  defense = rgb(255, 214, 70), boost = rgb(42, 224, 183),
+}
+
+local function disc(left, top, diameter, color)
+  return { Tokens.ASSET.CIRCLE, color or ink, left, top, diameter, diameter }
+end
+
+local function bar(left, top, width, height)
+  return { Tokens.ASSET.BLOCK, ink, left, top, width, height }
+end
+
+Tokens.SKILLS, Tokens.SKILL_MARK_COUNT = {}, 0
+local function skill(id, label, icon, category, ...)
+  local color = colors[category]
+  local marks = { disc(0, 0, 16, color), ... }
+  local spec = { id = id, label = label, icon = icon, category = category, color = color, marks = marks }
+  Tokens.SKILLS[id] = spec
+  Tokens.SKILL_MARK_COUNT = math.max(Tokens.SKILL_MARK_COUNT, #marks)
+  return spec
+end
+
+local asset = Tokens.ASSET
+Tokens.SKILL_SPECS = {
+  skill("InkBomb", "墨汁炸弹", asset.ICON_INK_BOMB, "attack",
+    disc(3, 5, 9), bar(6, 3, 4, 3), disc(10, 2, 3), disc(5, 7, 2, white)),
+  skill("FireRing", "火环", asset.ICON_FIRE_RING, "attack",
+    disc(2, 3, 12), disc(5, 6, 6, colors.attack), bar(5, 2, 2, 3), bar(9, 1, 2, 4)),
+  skill("MudSwamp", "泥巴沼泽", asset.ICON_MUD_SWAMP, "trap",
+    bar(2, 9, 12, 2), bar(5, 11, 6, 2), disc(3, 4, 4), disc(9, 2, 3)),
+  skill("AutoTurret", "自动炮台", asset.ICON_AUTO_TURRET, "trap",
+    disc(2, 3, 9), bar(8, 5, 6, 3), bar(3, 11, 9, 2), disc(5, 6, 3, white)),
+  skill("Scalpel", "手术刀", asset.ICON_SCALPEL, "attack",
+    bar(7, 8, 2, 6), bar(5, 7, 6, 2), bar(6, 4, 4, 3), bar(8, 2, 2, 2)),
+  skill("GoldenBell", "金钟罩", asset.ICON_GOLDEN_BELL, "defense",
+    disc(4, 3, 8), bar(4, 7, 8, 4), bar(2, 10, 12, 2), disc(6, 11, 4)),
+  skill("Vacuum", "吸尘器", asset.ICON_VACUUM, "boost",
+    bar(3, 3, 7, 2), bar(8, 4, 2, 6), bar(6, 9, 6, 2), bar(4, 11, 10, 2)),
+  skill("SpeedBoots", "飞毛腿", asset.ICON_SPEED_BOOTS, "boost",
+    bar(6, 3, 4, 9), bar(9, 9, 5, 3), bar(2, 4, 4, 2), bar(3, 8, 3, 2)),
+  skill("Giantize", "巨大化", asset.ICON_GIANTIZE, "boost",
+    bar(7, 2, 2, 12), bar(3, 6, 10, 2), bar(5, 4, 6, 2)),
+  skill("DisguiseMine", "伪装地雷", asset.ICON_DISGUISE_MINE, "trap",
+    disc(4, 5, 8), bar(2, 9, 12, 3), bar(7, 2, 2, 4), disc(7, 7, 2, white)),
+}
 
 return Tokens

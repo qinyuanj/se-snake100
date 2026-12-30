@@ -90,6 +90,10 @@ end
 
 function Input:enter_room(rid) return self:_submit_command(Protocol.MESSAGE_TYPES.ENTER_ROOM, {}, "enter", rid) end
 
+function Input:request_leaderboards(coins)
+  return self:_submit_command(Protocol.MESSAGE_TYPES.LEADERBOARD_REQUEST, { coins = coins == true })
+end
+
 function Input:select_color(ci, request_id)
   if not is_finite(ci) or ci ~= math.floor(ci) or ci < MIN_COLOR or ci > MAX_COLOR then
     return false, Protocol.ERRORS.INVALID_FIELD

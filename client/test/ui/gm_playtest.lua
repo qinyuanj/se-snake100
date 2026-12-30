@@ -42,10 +42,14 @@ steps[#steps + 1] = { name = "check_gm_and_open_immortal", delay = 0.3, fn = fun
   local vis = 0
   for _, tab in ipairs(TABS) do
     r:assertVisible("gm_tab_" .. tab, TF.findNode("gm_tab_" .. tab))
+    PH.assert_text_fits(r, TF.findNode("gm_tab_" .. tab .. "_text"))
     local page = TF.findNodeOrFail(r, "gm_page_" .. tab, "gm_page_" .. tab)
     if page ~= nil and page.Visible == true then vis = vis + 1 end
   end
   r:assertEqual("gm_visible_page_count", vis, 1)
+  PH.assert_inside(r, TF.findNode("gm_drawer"), nil, "gm_drawer")
+  TF.safeClick(r, "gm_tab_quick")
+  r:assertVisible("gm_quick_selected", TF.findNode("gm_page_quick"))
   TF.safeClick(r, "gm_tab_immortal")
 end }
 steps[#steps + 1] = { name = "click_immortal", delay = 0.2, fn = function(r)

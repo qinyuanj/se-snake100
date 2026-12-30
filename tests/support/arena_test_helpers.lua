@@ -465,11 +465,11 @@ end
 function H.make_snake(overrides)
   local snake = {
     entity_id = 1, kind = Protocol.ENTITY_KINDS.PLAYER, account_id = "acc-1", color_index = 1,
-    x_m = 0, y_m = 0, heading_rad = 0, score = 10, segments = {}, leaving = false,
+    x_m = 0, y_m = 0, heading_rad = 0, score = 10, segments = {}, leaving = false, skill_cast_seq = 0,
     attributes = { speed_tier = 0, size_tier = 0, magnet_tier = 0 },
     buffs = {
       speed_boots_ticks = 0, giantize_ticks = 0, vacuum_ticks = 0,
-      golden_bell_ticks = 0, protection_ticks = 0, mud_slowed = false,
+      golden_bell_ticks = 0, protection_ticks = 0, mud_slowed = false, mud_slowed_ticks = 0,
     },
   }
   for k, v in pairs(overrides or {}) do
