@@ -814,7 +814,9 @@ describe("client.arena_panels HUD 面板", function()
     assert.is_true(clip.ClippingEnabled == true and clip.Inverted == false)
     assert.is_true(math.abs(clip.AlphaThreshold - 0.05) < 1e-9)
     for _, mark in ipairs({ n.skill_cast_icon_mark_1, n.skill_cast_icon_mark_2 }) do
-      assert.are.equal(icon, mark.parent)
+      assert.are.equal(btn, mark.parent)
+      assert.are_not.equal(clip, mark.parent)
+      assert.are_not.equal(icon, mark.parent)
     end
     assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
     assert.is_true(Tokens.ASSET_META[Tokens.ASSET.CIRCLE].icon == true)

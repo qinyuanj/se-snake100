@@ -1139,7 +1139,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(rect.y + rect.h + 4 <= frame.skill_button_caption.y, "浮层须在技能名签上方留空 " .. sw .. "x" .. sh)
       assert.is_true(rect.w <= sw * 0.36 and rect.h <= sh * 0.47)
       if sw == 1920 and sh == 1080 then
-        assert.is_true(rect.w >= 480 and rect.h >= 420 and rect.y + rect.h <= sh - 480)
+        assert.is_true(rect.w >= 560 and rect.h >= 420 and rect.y + rect.h <= sh - 480)
       end
       assert.is_true(n.leaderboard_list:world_rect().h >= n.leaderboard_row_1_rank:world_rect().h)
       assert_text_fits(n.leaderboard_tab_kills, "人屠榜", 8)

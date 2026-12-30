@@ -48,7 +48,7 @@
 
 ## 3. 渲染预算与几何契约
 
-- 战场`200 m × 200 m`，摄像机俯角`55°`；目标同屏`90~100`条蛇，自然刷新池上限`100`，爆出物池软上限`300`。
+- 战场`200 m × 200 m`，摄像机俯角`55°`；目标同屏`90~100`条蛇，自然刷新池上限`200`，爆出物池软上限`300`。
 - 蛇体基准直径`1.0 m`，最高基础直径`5.0 m`；临时`Giantize`可达`5.0 m`上限下的额外一档表现，碰撞半径始终按`直径 / 2`推导。
 - `official://mesh/59274`原型实测直径`3.0 m`。蛇头与`SnakeSegment`统一使用：
   - `Scale = 目标直径 / 3.0`
@@ -230,7 +230,7 @@ AutoTurret 实机测量：`Scale=(1,1,1)` 时，`Size=(2.5,4,4) m`（XYZ 完整�
 
 1. `DisguiseMine.DISGUISE_AS = "Food5"`：地表 Mesh、Skin、Scale、材质、接地偏移必须完全同源；地表不放额外地雷模型。
 2. `Food10`不参与自然刷新；只能来自阵亡、AutoTurret 命中与 Scalpel 斩断。
-3. 高频池（自然`100` + 爆出`300`）禁用`custom://0gwihxl0GX7x1kS6c`。
+3. 高频池（自然`200` + 爆出`300`）禁用`custom://0gwihxl0GX7x1kS6c`。
 4. 所有 `RenderUnit` Mesh 必须经`SetRenderMeshWithDefaultSkin`设置官方默认皮肤；禁止直接写`SkinId`导致白色渲染。
 5. `official://effect/2422`禁用；`official://effect/7188`用于`R=5 m`必须缩放；`official://effect/5219`用于`R=10 m`需校准。
 6. `Giantize`与体型道具改变渲染尺寸时，碰撞半径同步按`直径 / 2`更新。

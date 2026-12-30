@@ -105,11 +105,7 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
     }, evs[1])
     assert.are.same(evs, H.round_trip_events(evs, 1))
     step_to(sim, 12)
-    local stat
-    for _, p in ipairs(sim:snapshot().pickups) do
-      if p.pickup_kind == KINDS.SPEED_PICKUP then stat = p end
-    end
-    stat = assert(stat)
+    local stat = assert(H.find_pickup_by_kind(sim:snapshot(), KINDS.SPEED_PICKUP))
     step_to(sim, 13)
     local snap13 = sim:snapshot()
     assert.is_true(H.find_pickup(snap13, food.entity_id) == nil and H.find_pickup(snap13, stat.entity_id) == nil
@@ -136,12 +132,12 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
     step_to(sim, NAT_INT * 3)
     local front_id = sim:snapshot().pickups[3].entity_id
     step_to(sim, NAT_INT * 3 + 1)
-    local s19 = sim:snapshot()
-    assert.is_near(bx, H.find_pickup(s19, behind_id).x_m, EPSILON)
-    assert_fields(H.find_pickup(s19, outside_id), { x_m = near(ox), y_m = near(oy) })
-    local front = H.find_pickup(s19, front_id)
+    local after_front = sim:snapshot()
+    assert.is_near(bx, H.find_pickup(after_front, behind_id).x_m, EPSILON)
+    assert_fields(H.find_pickup(after_front, outside_id), { x_m = near(ox), y_m = near(oy) })
+    local front = H.find_pickup(after_front, front_id)
     assert.is_near(fx - absorb_step, front.x_m, EPSILON)
-    assert.is_true(math.abs(front.x_m - s19.snakes[1].x_m) < 1.99)
+    assert.is_true(math.abs(front.x_m - after_front.snakes[1].x_m) < 1.99)
     step_to(sim, NAT_INT * 4)
     local side_id = sim:snapshot().pickups[#sim:snapshot().pickups].entity_id
     step_to(sim, NAT_INT * 4 + 1)
@@ -295,17 +291,11 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
       assert.are.equal(Config.SCORE.INITIAL + 3, sim:snapshot().snakes[1].score)
       step_to(sim, 13)
       local snap13 = sim:snapshot()
-      local speed_kept = false
-      for _, p in ipairs(snap13.pickups) do
-        if p.pickup_kind == KINDS.SPEED_PICKUP then speed_kept = true end
-      end
-      assert.is_true(#snap13.pickups == 2 and speed_kept and snap13.snakes[1].score == Config.SCORE.INITIAL + 8)
+      assert.is_true(#snap13.pickups == 2 and H.find_pickup_by_kind(snap13, KINDS.SPEED_PICKUP) ~= nil
+        and snap13.snakes[1].score == Config.SCORE.INITIAL + 8)
       step_to(sim, 18)
       local snap = sim:snapshot()
-      local kept
-      for _, p in ipairs(snap.pickups) do
-        if p.pickup_kind == KINDS.SPEED_PICKUP then kept = p end
-      end
+      local kept = assert(H.find_pickup_by_kind(snap, KINDS.SPEED_PICKUP))
       assert_fields(kept, {
         pickup_kind = KINDS.SPEED_PICKUP, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = near(50), y_m = near(50),
       })

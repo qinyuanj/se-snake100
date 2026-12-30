@@ -101,6 +101,7 @@ H.unit_for_natural_y = make_unit(-HALF_H + NAT_M, HALF_H - NAT_M)
 H.find_snake = make_finder("snakes", "account_id")
 H.find_snake_by_id = make_finder("snakes", "entity_id")
 H.find_pickup = make_finder("pickups", "entity_id")
+H.find_pickup_by_kind = make_finder("pickups", "pickup_kind")
 H.find_placed = make_finder("placed", "entity_id")
 
 H.pickups_in_pool = make_filter("pickups", "pool")
@@ -205,7 +206,9 @@ function H.build_rng(spawns, natural_pickups, options)
       local p = natural_pickups and natural_pickups[idx]
       if p ~= nil then
         local x_m, y_m = p.x_m, p.y_m
-        if p.at_spawn ~= nil then x_m, y_m = H.snake_position_after_moves(p.at_spawn, idx * NAT_INTERVAL - 1) end
+        if p.at_spawn ~= nil then
+          x_m, y_m = H.snake_position_after_moves(p.at_spawn, idx * NAT_INTERVAL - (p.at_spawn.spawn_tick or SPAWN_TICK))
+        end
         unit_values[slot + 1] = H.unit_for_natural_x(x_m)
         unit_values[slot + 2] = H.unit_for_natural_y(y_m)
       end

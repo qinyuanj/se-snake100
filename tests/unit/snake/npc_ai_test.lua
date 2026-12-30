@@ -192,9 +192,12 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
     local npc_id = 3
     local natural_max_x_m = HALF_W - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
     local natural_max_y_m = HALF_H - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
-    -- 前两次刷新提供金钟罩、飞毛腿，之后在前方两拍处放速度道具。
+    local feed_interval = assert(math.tointeger(TICK_RATE // Config.NATURAL_SPAWN_POOL.RATE_PER_S)) * 2
+    local feed_index = 0
+    -- 隔次自然刷新喂入道具：前两次喂料给金钟罩与飞毛腿，之后在前方两拍处放速度道具。
     for tick = 2, 367 do
-      if tick % 6 == 0 then
+      if tick % feed_interval == 0 then
+        feed_index = feed_index + 1
         local npc = snk(sim, npc_id)
         local step_m = Kernel.Formulas.effectiveSpeedMps(
           0, npc.attributes.speed_tier, npc.buffs.speed_boots_ticks > 0, false, false
@@ -202,7 +205,7 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
         local x = npc.x_m + math.cos(npc.heading_rad) * step_m * 2
         local y = npc.y_m + math.sin(npc.heading_rad) * step_m * 2
         if math.abs(x) <= natural_max_x_m and math.abs(y) <= natural_max_y_m then
-          rng:push_int(tick == 6 and 901 or tick == 12 and 941 or 651)
+          rng:push_int(feed_index == 1 and 901 or feed_index == 2 and 941 or 651)
           rng:push_float(H.unit_for_natural_x(x))
           rng:push_float(H.unit_for_natural_y(y))
         end

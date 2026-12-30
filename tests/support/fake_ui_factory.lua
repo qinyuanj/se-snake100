@@ -125,7 +125,7 @@ function Node:FindFirstChild(name) error("HUD 热路径禁止 FindFirstChild: " 
 
 local function new_node(factory, kind, name, parent)
   local node = setmetatable({
-    _factory = factory, kind = kind, name = name, parent = parent, Parent = parent, children = {},
+    _factory = factory, kind = kind, name = name, parent = parent, children = {},
     Text = "", ButtonText = "", Image = "", Visible = false, Disabled = false, TouchEnabled = false,
     SwallowTouchEnabled = false, Opacity = 1.0, LocalZOrder = 0, FontSize = 0, ButtonTextFontSize = 0,
     TextHorizontalAlignment = "left", TextVerticalAlignment = "center", disposed = false,

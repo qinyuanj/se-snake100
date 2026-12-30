@@ -12,7 +12,8 @@ local Npc = require("server.arena.npc")
 
 local Config, KINDS = Kernel.Config, Protocol.PICKUP_KINDS
 local NATURAL_POOL = Protocol.PICKUP_POOLS.NATURAL
-local SNAKE_COUNT, DROP_COUNT, PLACED_PER_KIND = 100, 300, 20
+local SNAKE_COUNT, PLACED_PER_KIND = 100, 20
+local DROP_COUNT = assert(math.tointeger(Config.DROP_POOL.SOFT_CAP))
 local NATURAL_COUNT = assert(math.tointeger(Config.NATURAL_SPAWN_POOL.MAX_COUNT))
 local PICKUP_KINDS = {
   KINDS.FOOD1, KINDS.FOOD3, KINDS.FOOD5, KINDS.SPEED_PICKUP, KINDS.SIZE_PICKUP, KINDS.MAGNET_PICKUP,

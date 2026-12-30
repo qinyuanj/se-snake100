@@ -111,11 +111,11 @@ local function build_wall_victim()
     PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.FOOD5,
   }, { float_default = 0.5, npc_enabled = false })
   H.step_to(sim, NAT_TICK * 4 + 1)
-  local v25 = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
+  local after_stats = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
   H.step_to(sim, NAT_TICK * 5 + 2)
-  local v32 = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
-  assert.are.same({ 4, 4, v25.score + Config.FOOD.Food5.SCORE },
-    { v25.stat_pickup_counts.speed, v32.stat_pickup_counts.speed, v32.score })
+  local after_food5 = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
+  assert.are.same({ 4, 4, after_stats.score + Config.FOOD.Food5.SCORE },
+    { after_stats.stat_pickup_counts.speed, after_food5.stat_pickup_counts.speed, after_food5.score })
   sim:drain_events()
   H.step_to(sim, PROT_TICKS)
   local victim = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))

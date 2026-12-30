@@ -1601,34 +1601,40 @@ describe("真实引擎宿主接入与入口启动", function()
       SpeedBoots = boost, Giantize = boost, Vacuum = boost,
     }
     local scene, world, hud = req("skill_scene_1"), req("skill_scene_1_icon"), req("skill_cast_icon")
+    local hud_btn, hud_clip = req("skill_cast_button"), req("skill_cast_icon_clip")
     eq(0.5, scene.Anchor.x)
     eq(0, scene.Anchor.y)
     ok_t(scene.Size.x > 0 and scene.Size.x == scene.Size.y)
     local count, casts = #engine.nodes, collect_cmds(MSG.CAST_SKILL)
-    local function check_icon(node, skill)
+    local function check_icon(node, skill, mark_parent, origin)
+      local parent = mark_parent or node
+      local ox, oy = origin and origin.x or 0, origin and origin.y or 0
+      local prefix = node.Name .. "_mark_"
       eq(SKILL_UI[skill][2], node.Image, skill)
       eq(node.Size.x, node.Size.y)
       ok_t(node.Visible and node.Size.x > 0 and not node.TouchEnabled)
       same(rgba_t({ 255, 255, 255 }), node.Color)
-      local badge = req(node.Name .. "_mark_1")
+      local badge = req(prefix .. "1")
       eq("official://image/11018", badge.Image)
       same(rgba_t(colors[skill]), badge.Color, skill)
       local strokes = {}
       for _, layer in ipairs(engine.nodes) do
-        if layer.Parent == node and layer.Visible then
-          local size = node.Size.x
+        if layer.Parent == parent and layer.Visible and string.sub(layer.Name, 1, #prefix) == prefix then
+          local size, rx, ry = node.Size.x, layer.Position.x - ox, layer.Position.y - oy
           ok_t(not layer.TouchEnabled and layer.Size.x > 0 and layer.Size.y > 0)
-          ok_t(layer.Position.x >= 0 and layer.Position.x + layer.Size.x <= size)
-          ok_t(layer.Position.y >= 0 and layer.Position.y + layer.Size.y <= size)
+          ok_t(rx >= 0 and rx + layer.Size.x <= size)
+          ok_t(ry >= 0 and ry + layer.Size.y <= size)
           strokes[#strokes + 1] = string.format("%s:%.3f:%.3f:%.3f:%.3f", layer.Image,
-            layer.Position.x / size, layer.Position.y / size, layer.Size.x / size, layer.Size.y / size)
+            rx / size, ry / size, layer.Size.x / size, layer.Size.y / size)
         end
       end
-      ok_t(badge.Visible and badge.Parent == node and #strokes >= 3)
+      ok_t(badge.Visible and badge.Parent == parent and #strokes >= 3)
       return table.concat(strokes, ";")
     end
     eq("EUISceneNode", scene.unit_type)
     eq(scene, world.Parent)
+    eq(hud_btn, hud_clip.Parent)
+    eq(hud_clip, hud.Parent)
     local specs, seen = require("tests.support.skill_ui_expectations").list, {}
     for index, spec in ipairs(specs) do
       local seq, skill = index * 4, spec.id
@@ -1647,11 +1653,11 @@ describe("真实引擎宿主接入与入口启动", function()
       ok_t(scene.Position.y > 1)
       assert_skill_ui(skill)
       eq(shape, check_icon(world, skill))
-      eq(shape, check_icon(hud, skill))
+      eq(shape, check_icon(hud, skill, hud_btn, hud_clip.Position))
       local replacement = specs[index % #specs + 1].id
       snap(seq + 2, nil, replacement, nil, SNAP_DT)
       assert_skill_ui(replacement)
-      eq(check_icon(hud, replacement), check_icon(world, replacement))
+      eq(check_icon(hud, replacement, hud_btn, hud_clip.Position), check_icon(world, replacement))
       click_skill_btn()
       eq(replacement, casts[index].skill)
       ok_t(scene.Visible and hud.Visible)

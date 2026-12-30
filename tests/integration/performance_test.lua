@@ -1147,9 +1147,9 @@ describe("客户端尾部尖峰确定性回归", function()
       push_snap(1, 3, { hero }, {})
       local prev_total = assert(ClientApp.Bootstrap.telemetry()).total_create_unit_count
 
-      -- 连续 360 帧空闲健康帧：受 2.5ms 预算约束，每帧预热至多创建 1 个 RenderUnit。
+      -- 连续 405 帧空闲健康帧：受 2.5ms 预算约束，每帧预热至多创建 1 个 RenderUnit，覆盖全量 396 项预热。
       local max_per_frame_creates = 0
-      for _ = 1, 360 do
+      for _ = 1, 405 do
         fake:advance_frame(1 / 60)
         local now_total = assert(ClientApp.Bootstrap.telemetry()).total_create_unit_count
         local delta = now_total - prev_total
@@ -1158,14 +1158,20 @@ describe("客户端尾部尖峰确定性回归", function()
       end
       assert.are.equal(1, max_per_frame_creates, "单帧耗时超过预算时预热必须严格切片为每帧至多 1 个")
       local pre_burst = assert(ClientApp.Bootstrap.telemetry())
-      assert.is_true(pre_burst.pool_size >= 340, "预热完成后对象池应就绪高频与技能库存，实际 " .. tostring(pre_burst.pool_size))
+      assert.is_true(pre_burst.pool_size >= 380, "预热完成后对象池应就绪高频与技能库存，实际 " .. tostring(pre_burst.pool_size))
 
-      -- 模拟大蛇阵亡瞬间爆出 20 颗 Food10 + 15 节新敌蛇身同时入镜
+      -- 模拟大蛇阵亡瞬间爆出 20 颗 Food10 + 22 颗自然 Food1 + 15 节新敌蛇身同时入镜
       local burst_pickups = {}
       for i = 1, 20 do
         burst_pickups[i] = {
           entity_id = 500 + i, pickup_kind = Protocol.PICKUP_KINDS.FOOD10,
           x_m = 2 + i * 0.5, y_m = 2, pool = Protocol.PICKUP_POOLS.DROP,
+        }
+      end
+      for i = 1, 22 do
+        burst_pickups[20 + i] = {
+          entity_id = 600 + i, pickup_kind = Protocol.PICKUP_KINDS.FOOD1,
+          x_m = -2 - i * 0.5, y_m = -2, pool = Protocol.PICKUP_POOLS.NATURAL,
         }
       end
       local segs = {}
@@ -1179,11 +1185,11 @@ describe("客户端尾部尖峰确定性回归", function()
       local after_burst = assert(ClientApp.Bootstrap.telemetry())
       assert.are.equal(
         pre_burst.pool_misses, after_burst.pool_misses,
-        "预热后 20 颗 Food10 爆豆 + 15 节蛇身突发应 0 pool_miss"
+        "预热后 20 颗 Food10 爆豆 + 22 颗自然 Food1 + 15 节蛇身突发应 0 pool_miss"
       )
       assert.is_true(
-        (after_burst.pool_hits - pre_burst.pool_hits) >= 36,
-        "突发 36 个高频实体应全部命中对象池"
+        (after_burst.pool_hits - pre_burst.pool_hits) >= 58,
+        "突发 58 个高频实体应全部命中对象池"
       )
       assert.are.equal(0, after_burst.pool_evicts, "提升容量至 416 后预热与突发不得触发池驱逐")
 
