@@ -34,6 +34,16 @@ local EXTERNAL_MODS = {
   lfs = true, dkjson = true, luacheck = true, ["luacheck.config"] = true,
   luassert = true, ["luassert.util"] = true, system = true,
 }
+local EXPLICIT_DEPS = {
+  ["tests/support/dst_host.lua"] = {
+    "tests/support/host_test_helpers.lua",
+    "server/gate/api.lua",
+    "tests/support/server_gate_harness.lua",
+    "common/arena_rules/api.lua",
+    "common/arena_messages/api.lua",
+    "client/gate/api.lua",
+  },
+}
 
 
 local scan_lua, skip_space, read_str = lua_scan.scan, lua_scan.skip_space, lua_scan.read_string_literal
@@ -108,6 +118,7 @@ local function scan_direct_deps(root, rel_file, src, depth)
 
   local function classify_call(loader, word, last_pos)
     local p = skip_space(nc, last_pos + 1)
+    if nc:sub(p, p) == "=" and nc:sub(p + 1, p + 1) ~= "=" then return end
     local parens = code:sub(p, p) == "("
     local lit = parens and skip_space(nc, p + 1) or p
     if WORDS[loader] == "code" then
@@ -150,28 +161,19 @@ local function scan_direct_deps(root, rel_file, src, depth)
       elseif kind == "env" then
         local p = skip_space(nc, last + 1)
         local ch = nc:sub(p, p)
-        if ch == "." then
-          local member = code:match("^%.%s*([%a_][%w_]*)", p)
-          if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
-        elseif ch == "[" then
-          local key = read_str(src, skip_space(nc, p + 1))
-          if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
-        else mark("环境传递: " .. word) end
+        if not (ch == "=" and nc:sub(p + 1, p + 1) ~= "=") then
+          if ch == "." then
+            local member = code:match("^%.%s*([%a_][%w_]*)", p)
+            if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
+          elseif ch == "[" then
+            local key = read_str(src, skip_space(nc, p + 1))
+            if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
+          else mark("环境传递: " .. word) end
+        end
       end
     end
   end
   return { deps = deps, uncertain = uncertain, reason = reason }
-end
-
-local function host_dependencies(source)
-  source = source:gsub("\r\n", "\n")
-  local loader = source:match("local function isolated_environment%(%)%s.-\nend\n")
-  if not loader or require("tools.sha256").hex(loader) ~=
-    "fe377e5b941d80c84166a4500c9686dda1d462e79524f1f891156d3962336dea" then return source end
-  local body = source:gsub("local function isolated_environment%(%)%s.-\nend\n", "", 1)
-    :gsub("local env = isolated_environment%(%)", "", 1):gsub("%f[%w_]env%.require%(", "require(")
-  if body:find("%f[%w_]env%f[^%w_]") or body:find("isolated_environment") then return source end
-  return body
 end
 
 function M.new_graph(root)
@@ -184,8 +186,11 @@ function M.new_graph(root)
     if memo[rel] ~= nil then return memo[rel] end
     local src = read_text(base .. "/" .. rel)
     if not src then memo[rel] = uncertain_dep("无法读取 " .. rel)
+    elseif EXPLICIT_DEPS[rel] then
+      local deps = {}
+      for index, dep in ipairs(EXPLICIT_DEPS[rel]) do deps[index] = dep end
+      memo[rel] = { deps = deps, uncertain = false }
     else
-      if rel == "tests/support/dst_host.lua" then src = host_dependencies(src) end
       local ok, res = pcall(scan_direct_deps, base, rel, src)
       memo[rel] = (ok and type(res) == "table") and res or uncertain_dep("扫描异常: " .. tostring(res))
     end

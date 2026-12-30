@@ -1,5 +1,6 @@
 local dkjson, seam, pointer = require("dkjson"), require("tools.seam"), require("tools.playtest_pointer")
 local LuaScan = require("tools.lua_scan")
+local device_receipt = require("tools.device_receipt")
 local ton, fmt, max, str, enc = tonumber, string.format, math.max, tostring, dkjson.encode
 
 local M = {
@@ -581,9 +582,7 @@ local function read_trace(d, exe, sid)
   end
   local fresh = tbl(tr.freshness)
   local fresh_status = fresh ~= nil and str(fresh.status or "") or ""
-  local active_or_done = fresh_status == "FRESH_COMPLETE" or fresh_status == "FRESH_INCOMPLETE"
-  if tr.runWindowComplete == false or tr.windowComplete == false
-    or (fresh_status ~= "" and not active_or_done) or (fresh ~= nil and fresh.hasRunBegin == false) then
+  if device_receipt.window_incomplete(tr) then
     return nil, "log trace 窗口未完成：" .. (fresh_status ~= "" and fresh_status or "incomplete")
   end
   local sum, errs, warns = tbl(tr.summary) or {}, tbl(tr.errors), tbl(tr.warnings)

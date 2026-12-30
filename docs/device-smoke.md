@@ -41,7 +41,9 @@ lua tools/cli.lua smoke --tier pointer --expect-mode dev --editor-instance $inst
 
 ## 内容与来源的独立核验
 
-闭包从客户端、服务端和地图触发器的运行入口收集可静态确定的传递依赖，加入当前档位的探针及工具脚本、地图资产导出快照；按相对路径排序并使用 SHA-256。缺失或动态依赖直接拒绝。单独修改文档、无关单测或 `common/arena_rules/formulas.lua` 的纯公式正文不会冲掉已有回执；公式的加载依赖仍扫描，部署和热用版本仍核对公式字节。构建模式、地图、CLI/SDK、非矩阵实测画幅或矩阵计划、部署素材映射、探针和产物内容均影响适用证据。地图内未导出的场景、原始素材内容与发布平台环境需靠可信实机记录或独立复核确认，离线 verifier 不宣称能扫描地图包。
+闭包从客户端、服务端、地图触发器和实机工具入口（`tools/smoke.lua`、`tools/device_lane.lua`、`tools/playtest_pointer.lua`、`tools/device_receipt.lua`、`tools/deploy.lua`、`tools/editor.lua` 等）收集可静态确定的传递依赖，自动纳入 `tools/seam.lua` 等实际依赖，再加入当前档位的探针及工具脚本、地图资产导出快照；按相对路径排序并使用 SHA-256。缺失或动态依赖直接拒绝。单独修改文档、无关单测或 `common/arena_rules/formulas.lua` 的纯公式正文不会冲掉已有回执；公式的加载依赖仍扫描，部署和热用版本仍核对公式字节。构建模式、地图、CLI/SDK、非矩阵实测画幅或矩阵计划、部署素材映射、探针和产物内容均影响适用证据。地图内未导出的场景、原始素材内容与发布平台环境需靠可信实机记录或独立复核确认，离线 verifier 不宣称能扫描地图包。
+
+档位路由与回执闭包共用 `tools/device_receipt.lua` 的逐档位传递闭包作为单一真源：`tools/verification.lua` 直接按 `quick`/`core`/`matrix`/`pointer` 的闭包解析改动影响，而不再靠路径关键词猜测。修改 `tools/smoke.lua`、`tools/device_lane.lua` 或 `tools/seam.lua` 会触发全部四个实机档位；修改 `client/test/ui/core_live_playtest.lua` 只触发 `core`；修改 `tools/pointer_input.ps1` 只触发 `pointer`。
 
 #202 在**可信入口**调用，不从 PR 的脚本或制品中接受自带授权，也不从待审报告反推必跑计划：
 
@@ -51,7 +53,8 @@ local ok, reason = verifier.verify(candidate_root, smoke_args, environment, rece
 assert(ok, reason)
 ```
 
-- verifier 本身及其 `require` 依赖从受保护的检出加载，`candidate_root` 是仅包含常规文件和目录的隔离候选检出，不接受符号链接或特殊文件。`smoke_args` 是验证计划规定的参数数组（显式 `--expect-mode`）；`environment` 由可信计划提供 `map_id`、`editor_cli`、`sdk_version`、非矩阵的 `viewport`（例如 `4:3/1185x889`）。
+- verifier 本身及其 `require` 依赖从受保护的检出加载，`candidate_root` 是仅包含常规文件和目录的隔离候选检出，不接受符号链接或特殊文件。`smoke_args` 是验证计划规定的参数数组（显式 `--expect-mode`）；`environment` 由可信计划提供 `map_id`、`editor_cli`、非空白的 `sdk_version`、非矩阵的 `viewport`（例如 `4:3/1185x889`）。正式签发与独立核验都拒绝缺失或空白的 `sdk_version`。
+- 回执签发与核验和 `tools/smoke.lua` 共用同一窗口完成判定：`runWindowComplete == false` 或 `windowComplete == false`、以及未完成/无会话的日志窗口一律拒绝；运行期记录必须完整覆盖已通过会话，不能用缺少窗口完成标志的原始日志补签。
 - `authority` **只能**由可信 runner 或受保护的独立复核记录构造：`kind = "run" | "review"`、不可由 PR 伪造的 `id`、经过平台确认的 `actor` 与 PR `submitter`、`receipt_sha256`（原始回执字节）、按运行顺序的 `sessions`。`pointer` 只接受 `review`。核验器拒绝同账号、错误摘要或错配会话，但不替可信入口访问授权服务。#202 要核对授权范围、运行/复核身份、记录归属与撤销状态；不可用时传 `nil` 并阻断。
 - 报告与回执按原始字节读入，不能重新序列化。授权绑定回执，回执绑定报告；上传证据时一并保留适用截图和原日志。返回 `true` 或 `nil, reason`；无输入、空断言、不完整轮次、过期、错档、错环境或来源不明一律关闭。
 

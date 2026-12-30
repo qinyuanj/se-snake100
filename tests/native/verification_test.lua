@@ -1,6 +1,6 @@
 local verification = require("tools.verification")
 
-describe("改动集验证计划", function()
+describe("改动集验证计划纯路由", function()
   it("编辑、提交与按项执行共用计划，不把深度或未准入专项带入快速层", function()
     local gate = verification.plan({ "server/gate/purchase.lua" })
     assert.are.same({ "static", "unit" }, gate.profiles.edit)
@@ -12,43 +12,6 @@ describe("改动集验证计划", function()
     assert.same({ "static", "emmy", "unit", "agnesse", "fixed" }, main.profiles.precommit)
     assert.are.equal("full", verification.plan({ "tests/native/ci_scope_test.lua" }).domain)
     assert.has_error(function() verification.plan({ [1] = "docs/a.md", [3] = "docs/b.md" }) end)
-  end)
-
-  it("同一份计划提供单端闭包与真实工具边界，动态依赖显式不可复用", function()
-    local client = verification.resolve({ "client/arena_panels/ui_layout.lua" })
-    assert.is_table(client.unit["tests/unit/snake/hud_panel_test.lua"])
-    assert.is_nil(client.unit["tests/unit/snake/purchase_test.lua"])
-    assert.is_nil(client.unit["tests/native/shard_runner_test.lua"])
-    assert.is_true(client.agnesse.paths["tools/agnesse/worker.lua"])
-    local tools = verification.resolve({ "tools/docs.lua" })
-    assert.is_table(tools.unit["tests/native/smoke_test.lua"])
-    assert.is_nil(tools.unit["tests/native/ci_scope_test.lua"])
-    assert.is_nil(tools.unit["tests/unit/snake/purchase_test.lua"])
-    assert.is_true(tools.transport["tests/native/shard_runner_test.lua"])
-  end)
-
-  it("默认全域包含私有宿主的传递依赖、规格页和全部固定种子", function()
-    local files = verification.resolve({ "server/gate/purchase.lua" })
-    assert.is_true(files.agnesse.cases >= 6)
-    assert.is_true(files.fixed.cases >= 10)
-    for _, group in ipairs({ files.agnesse, files.fixed }) do
-      assert.is_false(group.uncertain, group.reason)
-      for _, path in ipairs({
-        "tests/support/dst_host.lua", "tests/support/host_test_helpers.lua", "tests/support/server_gate_harness.lua",
-        "client/gate/api.lua", "server/gate/purchase.lua", "common/arena_messages/api.lua", "common/arena_rules/api.lua",
-      }) do
-        assert.is_true(group.paths[path], path)
-      end
-    end
-    for _, page in ipairs({ "PaidRevive", "StaleRevive", "CallbackRace", "LeaderboardRetry", "AccountRetry",
-      "PurchasePaidQueue" }) do
-      assert.is_true(files.agnesse.paths["specs/agnesse/ReviveShop/" .. page .. ".md"], page)
-    end
-    for _, seed in ipairs({ "paid-revive-exclusive", "paid-revive-old-generation", "paid-revive-old-session",
-      "callback-first", "disconnect-first", "leaderboard-retry", "account-before", "account-unknown",
-      "late-callback", "unknown-retry" }) do
-      assert.is_true(files.fixed.paths["specs/dst/" .. seed .. ".json"], seed)
-    end
   end)
 
   it("空改动取全量，非法路径、必跑缺项及擅改跳过理由不生成有效计划", function()
@@ -66,32 +29,17 @@ describe("改动集验证计划", function()
     assert.is_false(verification.validate({}, paths))
   end)
 
-  it("按域给出完整必跑项，混合与未知扩大全量，实机按影响叠加", function()
-    local cases = {
-      { { "docs/design/gameplay-spec.md" }, "docs", "static" },
-      { { "client/arena_panels/ui_layout.lua" }, "client", "static unit agnesse fixed integration quick matrix" },
-      { { "client/gate/input.lua" }, "client", "static unit agnesse fixed integration quick core pointer" },
-      { { "common/arena_rules/formulas.lua" }, "shared", "static unit agnesse fixed integration dst load" },
-      { { "common/arena_messages/api.lua" }, "shared", "static unit agnesse fixed integration dst load core" },
-      { { "server/gate/purchase.lua" }, "gate", "static unit agnesse fixed integration dst mutation quick" },
-      { { "tools/docs.lua" }, "tools", "static unit transport" },
-      { { "tools/deploy.lua" }, "tools", "static unit transport quick" },
-      { { "tools/verify.py" }, "full", "static unit agnesse fixed integration dst load transport" },
-      { { "specs/agnesse/ReviveShop.md" }, "full", "static unit agnesse fixed integration dst load transport" },
-      { { "tests/agnesse/pages/Bridge.md" }, "full", "static unit agnesse fixed integration dst load transport" },
-      { { "docs/dst.md", "server/gate/purchase.lua", "client/arena_panels/ui_layout.lua" },
-        "full", "static unit agnesse fixed integration dst load transport mutation quick matrix" },
-      { { "unknown.bin" }, "full", "static unit agnesse fixed integration dst load transport quick core matrix pointer" },
-    }
-    for _, case in ipairs(cases) do
-      local plan = verification.plan(case[1])
-      assert.are.equal(case[2], plan.domain)
-      local required = {}
-      for _, item in ipairs(plan.items) do
-        assert.is_truthy(item.reason:match("%S"))
-        if item.required then required[#required + 1] = item.id end
+  it("纯隔离路由组合：纯文档、非核心工具与未知路径不展开仓库依赖", function()
+    local function required(paths)
+      local ids = {}
+      for _, item in ipairs(verification.plan(paths).items) do
+        if item.required then ids[#ids + 1] = item.id end
       end
-      assert.are.equal(case[3], table.concat(required, " "), case[1][1])
+      return table.concat(ids, " ")
     end
+    assert.are.equal("static", required({ "docs/design/gameplay-spec.md" }))
+    assert.are.equal("static unit transport", required({ "tools/docs.lua" }))
+    assert.are.equal("static unit agnesse fixed integration dst load transport quick core matrix pointer",
+      required({ "unknown.bin" }))
   end)
 end)

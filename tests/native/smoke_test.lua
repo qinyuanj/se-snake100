@@ -234,6 +234,12 @@ describe("实机试玩冒烟 smoke 快速门禁", function()
     assert.is_truthy(all_logs(calls):find("warningCount", 1, true))
   end)
 
+  it("log trace 的 runWindowComplete=false 拒绝，与实机回执共用同一失败判定", function()
+    local deps, calls = fake.make({ trace_sequence = { { run_window_complete = false } } })
+    assert.are.equal(1, smoke.run(deps, { timeout = 2 }))
+    assert.is_truthy(all_logs(calls):find("窗口未完成", 1, true), all_logs(calls))
+  end)
+
   it("双端 GM_ENABLED 不一致、非布尔返回或不符合 --expect-mode 时退出 1", function()
     for _, pair in ipairs({ { true, false }, { false, true } }) do
       local deps = fake.make({ server_gm = pair[1], client_gm = pair[2] })

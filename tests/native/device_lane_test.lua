@@ -20,12 +20,12 @@ describe("实机版本闸门", function()
       assert(seam.write_file(root .. "/" .. path, "return 1"))
       assert(seam.write_file(ctx.ws .. "/" .. path, "return 1"))
     end
-    for _, tool in ipairs({ "smoke", "device_lane", "deploy", "editor" }) do
+    for _, tool in ipairs({ "smoke", "device_lane", "device_receipt", "playtest_pointer", "deploy", "editor" }) do
       assert(seam.write_file(root .. "/tools/" .. tool .. ".lua", "return 1"))
     end
     assert(seam.write_file(root .. "/data/CustomAsset.lua", "return {}"))
     assert(seam.write_file(ctx.ws .. "/data/CustomAsset.lua", "return {}"))
-    initial = { map_id = "arena", is_se_mode = true, cli_build = { version = "0.24.1" },
+    initial = { map_id = "arena", is_se_mode = true, cli_build = { version = "0.24.1", sdk_version = "10.0.404" },
       in_game_runtime = false, editor_state = "idle", play_session = "last" }
     opts = { expect_mode = "prod", tier = "quick" }
   end)

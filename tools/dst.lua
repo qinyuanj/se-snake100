@@ -8,7 +8,7 @@ local function write_new(path, trace)
 end
 
 local function checked(trace)
-  assert(trace.assertions > 0, "未执行断言")
+  assert(trace.assertions > 0 or trace.error, "未执行断言")
   return trace
 end
 

@@ -20,6 +20,37 @@ JOB_FOR_LANE = {lane: "plan" if lane == "static" else lane for lane in LANES}
 RACE = "specs/exploration/payment-race.json"
 LOAD = "tests/integration/performance_test.lua"
 PYTHON_SUITES = {"tests/verification", "tests/agnesse"}
+TRUSTED_ENTRIES = (
+    ".github/workflows/test.yml",
+    ".github/actions/verify-lane/action.yml",
+    ".github/actions/setup-ci-toolchain/action.yml",
+    "tools/verification_gate.py",
+    "tools/verify_ci.py",
+    "tools/verification_runner.py",
+    "tools/verify.py",
+    "tools/verification.lua",
+    "tools/ci_scope.lua",
+    "tools/lua_scan.lua",
+    "tools/sha256.lua",
+    "tools/fast_runner.lua",
+    "tools/cli.lua",
+    "tools/emmylua.lua",
+    "tools/verification_device.py",
+    "tools/device_receipt.lua",
+    "tools/dst.lua",
+    "tools/agnesse/run.py",
+    "tools/agnesse/results.py",
+    "tools/agnesse/suite.py",
+    "tools/agnesse/scenarios.py",
+    "tools/agnesse/install.py",
+    "tools/agnesse/mutation.py",
+    "tools/agnesse/capabilities.py",
+    "tools/agnesse/worker.lua",
+    "tools/agnesse/bridge.py",
+    "tools/agnesse/fixtures.py",
+    "tools/agnesse/slim_entry.py",
+    "tests/support/dst.lua",
+)
 
 
 def require(condition, message):
@@ -29,6 +60,21 @@ def require(condition, message):
 
 def positive(number):
     return type(number) is int and number > 0
+
+
+def verify_trusted_entries(candidate_root, trusted_root=Path(".")):
+    for rel in TRUSTED_ENTRIES:
+        try:
+            expected = (trusted_root / rel).read_bytes()
+        except OSError as error:
+            raise ValueError(f"受信任检出缺少 {rel}：{error}") from error
+        try:
+            actual = (candidate_root / rel).read_bytes()
+        except OSError as error:
+            raise ValueError(
+                f"候选缺少受保护执行入口或校验器 {rel}，须通过受保护 ci-verifier 独立复核并配置 SE_TRUSTED_VERIFIER") from error
+        require(actual == expected,
+                f"{rel} 与受信任检出不一致，须通过受保护 ci-verifier 独立复核并配置 SE_TRUSTED_VERIFIER")
 
 
 def assertion_floors(item, root):
@@ -79,14 +125,35 @@ def check_results(document, item, results, root=Path(".")):
         if item in ("agnesse", "fixed"):
             require(positive(row.get("cases")) and row["cases"] == document["files"][item]["cases"],
                     f"{item} 未执行完整清单")
-            floors = assertion_floors(item, root)
-            require(len(floors) == row["cases"] and all(map(positive, floors.values()))
-                    and row["count"] >= sum(floors.values()), f"{item} 断言数低于清单或下限非法")
-            for name, minimum in assertion_floors(item, Path(".")).items():
-                require(floors.get(name, 0) >= minimum, f"{item}/{name} 缺失或断言下限低于可信版本")
+            trusted = assertion_floors(item, Path("."))
+            candidate = assertion_floors(item, root)
+            require(set(candidate) == set(trusted), f"{item} 逐项清单与受信任版本不一致")
+            for name, minimum in trusted.items():
+                require(positive(minimum) and positive(candidate[name]) and candidate[name] >= minimum,
+                        f"{item}/{name} 断言下限低于可信版本或清单非法")
+            floors = {name: max(trusted[name], candidate[name]) for name in trusted}
+            require(len(floors) == row["cases"] and row["count"] >= sum(floors.values()),
+                    f"{item} 断言数低于清单或下限非法")
+            items = row.get("items")
+            require(isinstance(items, list) and len(items) == len(floors), f"{item} 缺少逐项实测明细或项数不符")
+            seen, total = set(), 0
+            for detail in items:
+                require(isinstance(detail, dict), f"{item} 逐项实测明细格式非法")
+                name = detail.get("id")
+                require(isinstance(name, str) and name in floors and name not in seen,
+                        f"{item}/{name} 缺失、重复或多余")
+                seen.add(name)
+                require(detail.get("status") in ("passed", "pass") and detail.get("passed", True) is True,
+                        f"{item}/{name} 未通过")
+                assertions = detail.get("assertions")
+                require(positive(assertions) and assertions >= floors[name], f"{item}/{name} 断言数低于下限或非法")
+                total += assertions
+            require(seen == set(floors), f"{item} 逐项实测明细缺失")
+            require(row["count"] == total, f"{item} 汇总断言数与逐项实测不符")
 
 
 def audit(document, reports, jobs, sha, root=Path(".")):
+    verify_trusted_entries(root, Path("."))
     validate(document, document["plan"]["paths"], root)
     required = {item["id"] for item in document["plan"]["items"] if item["required"]}
     require(set(jobs) == set(JOB_FOR_LANE.values()), f"上游作业集合不完整：{jobs}")
@@ -152,6 +219,7 @@ def main():
 
     opts = parse_args()
     sanitize_candidate(opts.candidate_root)
+    verify_trusted_entries(opts.candidate_root, Path.cwd())
     paths = names(opts.files_nul.read_bytes().decode("utf-8"))
     document = resolve(opts.event, paths, opts.candidate_root)
     jobs = json.loads(opts.jobs_json.read_text(encoding="utf-8"))

@@ -1,29 +1,33 @@
 local scope = require("tools.ci_scope")
+local receipt = require("tools.device_receipt")
 local M = {}
 
 local function impact(path, flags)
-  if path:match("^client/") then
-    flags.quick = true
-    if path:match("^client/arena_panels/") or path:find("layout") or path:match("^client/test/ui/") then
-      flags.matrix = true
-    end
-    if path:find("input") or path:find("window") then flags.pointer, flags.core = true, true end
-    if path:find("arena_view") or path:find("core_live") then flags.core = true end
-  elseif path:match("^server/gate/") or path == "server/main.lua" then
-    flags.quick = true
-    if path:match("/purchase%.lua$") or path:match("/persistence%.lua$") then flags.mutation = true end
-  elseif path:match("^server/") or path:match("^common/") then
-    if path ~= "common/arena_rules/formulas.lua" then flags.core = true end
-  elseif path:match("^data/") then
-    flags.quick, flags.matrix = true, true
-  elseif path:match("^tools/") then
-    if path:find("pointer") then flags.pointer = true end
-    if path:find("deploy") or path:find("sync") or path:find("editor") or path:find("smoke")
-      or path:find("device") or path:find("playtest") then flags.quick = true end
-  elseif not (path:match("^docs/") or path:match("%.md$") or path:match("^tests/") or path:match("^specs/")
+  if (path:match("^server/gate/") or path == "server/main.lua")
+    and (path:match("/purchase%.lua$") or path:match("/persistence%.lua$")) then
+    flags.mutation = true
+  elseif not (path:match("^client/") or path:match("^server/") or path:match("^common/") or path:match("^data/")
+    or path:match("^tools/") or path:match("^docs/") or path:match("%.md$") or path:match("^tests/") or path:match("^specs/")
     or path:match("^%.github/") or path:match("^types/") or path:match("^evidence/") or path:match("^%.")) then
     flags.quick, flags.core, flags.matrix, flags.pointer = true, true, true, true
   end
+end
+
+local TIERS = { "quick", "core", "matrix", "pointer" }
+
+local function mark_device_tiers(paths, flags, root)
+  local closures = {}
+  for _, tier in ipairs(TIERS) do closures[tier] = receipt.tier_paths(root or ".", tier, nil) end
+  for _, path in ipairs(paths) do
+    for _, tier in ipairs(TIERS) do
+      if closures[tier][path] then flags[tier] = true end
+    end
+  end
+end
+
+local function device_candidate(path)
+  return path:match("^client/") or path:match("^server/") or path:match("^common/") or path:match("^data/")
+    or path:match("^tools/")
 end
 
 function M.plan(paths, event, root)
@@ -43,6 +47,11 @@ function M.plan(paths, event, root)
     shared = shared and path:match("^common/") ~= nil
     impact(path, flags)
   end
+  local any_device = false
+  for _, path in ipairs(paths) do
+    if device_candidate(path) then any_device = true end
+  end
+  if any_device then mark_device_tiers(paths, flags, root) end
   if shared and (not event or event == "pull_request") then domain = "shared" end
   local full = domain == "full"
   local business = domain ~= "docs" and domain ~= "tools"

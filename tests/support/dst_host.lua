@@ -1,6 +1,7 @@
 local World = {}
 World.__index = World
 
+-- 夹具在隔离环境中动态 require；静态依赖清单由 tools/ci_scope.lua 显式声明。
 local function isolated_environment()
   local modules, env = {}, setmetatable({}, { __index = _G })
   env._G = env

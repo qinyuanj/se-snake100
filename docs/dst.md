@@ -145,7 +145,7 @@ assert(not result.failure_id and result.executed == #entries)
 `Dst.run(spec[, on_step])` 返回新轨迹，不改输入；可通过 `on_step(step, assertions)` 在外层协程逐步交错场景。
 内存探索允许纯观察，调用者须检查 `assertions`。`failure_id` 为 `false` 或 `expect:<id>:<field>`，
 不依赖步号。缩减时保持断言及种子不变，删除事件后需同步调整选择；用 `run` 重算，不能拿旧观察冒充新轨迹。
-非法候选或运行器异常会抛错，不是业务反例。`replay` 用于完整证据核验，不能用作忽略漂移的执行器。
+非法候选或非法输入参数仍按契约直接拒绝，不生成轨迹；合法输入在场景驱动内抛出运行期异常时，保留异常发生前的调度选择、注入事件、观察结果、错误文本与稳定 `failure_id`（`error:<事件或操作>:<字段>`），并可由 `tools/dst.lua` 落盘后 `replay` 复核。`replay` 用于完整证据核验，不能用作忽略漂移的执行器。
 不声称覆盖真实支付、存储配额、引擎性能及跨平台浮点差异。
 
 ## 验证记录

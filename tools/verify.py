@@ -89,11 +89,22 @@ def validate(document, paths, root=Path(".")):
             raise ValueError(f"必跑文件缺失：{group}")
 
 
+def parse_plan(event, paths, *, root=None, timeout=60, deadline=None):
+    paths = sorted(set(paths))
+    request = {"event": event, "paths": paths}
+    if root is not None:
+        request["root"] = root.as_posix() if hasattr(root, "as_posix") else str(root)
+    limit = deadline - time.monotonic() if deadline is not None else timeout
+    document = json.loads(invoke(["lua", "tools/verification.lua"], limit, json.dumps(request).encode()))
+    validate(document, paths, root if root is not None else Path("."))
+    if document["plan"].get("cold") is not (event != "pull_request"):
+        raise ValueError("冷跑策略不一致")
+    return document
+
+
 def generate(opts, deadline):
     paths = sorted(set(changed(opts, deadline)))
-    data = json.dumps({"event": opts.event, "paths": paths}).encode()
-    document = json.loads(invoke(["lua", "tools/verification.lua"], deadline - time.monotonic(), data))
-    validate(document, paths)
+    document = parse_plan(opts.event, paths, deadline=deadline)
     if opts.check_plan:
         expected = json.loads(opts.check_plan.read_text(encoding="utf-8-sig"))
         if json.dumps(expected, sort_keys=True) != json.dumps(document, sort_keys=True):
