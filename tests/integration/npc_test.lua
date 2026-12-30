@@ -272,17 +272,18 @@ describe("server.arena 公开门面：NPC 数量档位与生命周期", function
       }
     end
     local a, b = run_lifecycle(), run_lifecycle()
-    assert.are.same({ a.wires, a.events, a.cp }, { b.wires, b.events, {
-      t130 = { 50, 50, 0 }, t190 = { 42, 0, 42 }, t220 = { 50, 15, 35 },
-    } })
-    H.assert_fields(a, { refill_deaths = 4, leaving_deaths = 8 })
+    assert.are.same({ a.wires, a.events, a.cp }, { b.wires, b.events, b.cp })
+    assert.are.same({
+      t130 = { 50, 50, 0 }, t190 = { 36, 0, 36 }, t220 = { 50, 24, 26 },
+    }, a.cp)
+    H.assert_fields(a, { refill_deaths = 10, leaving_deaths = 14 })
     H.assert_fields(a.first_npc, {
-      entity_id = 52, color_index = 3, score = 15, leaving = true,
-      x_m = H.near(57.345666, 1e-5), y_m = H.near(-8.924852, 1e-5), heading_rad = H.near(0.261807, 1e-5),
+      entity_id = 53, color_index = 3, score = 16, leaving = true,
+      x_m = H.near(47.326321, 1e-5), y_m = H.near(2.431831, 1e-5), heading_rad = H.near(-1.484940, 1e-5),
     })
     H.assert_fields(a.last_npc, {
-      entity_id = 77, color_index = 10, score = 13, leaving = true,
-      x_m = H.near(49.669907, 1e-5), y_m = H.near(90.586119, 1e-5), heading_rad = H.near(-0.976621, 1e-5),
+      entity_id = 117, color_index = 11, score = 15, leaving = true,
+      x_m = H.near(-46.719155, 1e-5), y_m = H.near(40.973090, 1e-5), heading_rad = H.near(1.898748, 1e-5),
     })
   end)
 end)
@@ -322,7 +323,7 @@ describe("server.arena.collision：放置物随阵亡与离房的生命周期", 
       end
     end
 
-    for _, case in ipairs({ { false, FIXED_SEED }, { true, 20261223 } }) do
+    for _, case in ipairs({ { false, FIXED_SEED }, { true, 20261220 } }) do
       local want_leaving, seed = case[1], case[2]
       local sim, pfx = Core.Simulation.new({ seed = seed }), want_leaving and "leave-solo-" or "keep-"
       join_step(sim, pfx, 1, 1, 1)

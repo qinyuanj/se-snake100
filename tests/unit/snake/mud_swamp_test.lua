@@ -152,8 +152,8 @@ describe("server.arena 公开门面：MudSwamp 控场与减速优先级", functi
 
   it("落点超出战场边界时钳制到边界内", function()
     for _, c in ipairs({
-      { x = SAFE_MAX_X, y = 0, hdg = 0, px = SAFE_MAX_X + 2.3, py = 0, ex = HALF_W, ey = 0 },
-      { x = 0, y = SAFE_MAX_Y, hdg = math.pi / 2, px = 0, py = SAFE_MAX_Y + 2.3, ex = 0, ey = HALF_H },
+      { x = SAFE_MAX_X, y = 0, hdg = 0, px = SAFE_MAX_X + NAT_INT * BASE_STEP_M, py = 0, ex = HALF_W, ey = 0 },
+      { x = 0, y = SAFE_MAX_Y, hdg = math.pi / 2, px = 0, py = SAFE_MAX_Y + NAT_INT * BASE_STEP_M, ex = 0, ey = HALF_H },
     }) do
       local _, ctx = H.stage_skill_cast(Core.Simulation.new, {
         spawns = { { account_id = "acc-1", color_index = 5, x_m = c.x, y_m = c.y, heading_rad = c.hdg } },
@@ -168,10 +168,10 @@ describe("server.arena 公开门面：MudSwamp 控场与减速优先级", functi
   end)
 
   it("敌方蛇头在有效泥坑内锁速 5 m/s：出生保护与释放者免疫，免疫解除后恢复，SpeedBoots 不能覆盖，离开后恢复", function()
-    local boots_tick = NAT_INT * 12
+    local boots_tick = NAT_INT * 24
     local sim = stage_pair({
       [1] = { roll = ROLLS.MUD_SWAMP, x_m = NAT_INT * BASE_STEP_M + COLLISION_OFFSET_M, y_m = 0 },
-      [12] = { roll = ROLLS.SPEED_BOOTS, x_m = 8.0 + boots_tick * BASE_STEP_M + COLLISION_OFFSET_M, y_m = 0 },
+      [24] = { roll = ROLLS.SPEED_BOOTS, x_m = 8.0 + boots_tick * BASE_STEP_M + COLLISION_OFFSET_M, y_m = 0 },
     })
     step_to(sim, 57)
     local caster_pre = H.find_snake(sim:snapshot(), "acc-a")

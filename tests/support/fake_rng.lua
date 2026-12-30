@@ -13,6 +13,7 @@ function FakeRng.new(opts)
   return setmetatable({
     _int_values = opts.int_values or {}, _int_default = opts.int_default, _int_index = 0,
     _unit_values = opts.unit_values or {}, _unit_default = ud, _unit_index = 0, int_calls = {}, float_calls = {},
+    _record_calls = opts.record_calls ~= false,
   }, FakeRng)
 end
 
@@ -22,7 +23,7 @@ function FakeRng:range_int(min_value, max_value)
   if value == nil then value = self._int_default end
   if value == nil then error("FakeRng 缺少第 " .. tostring(self._int_index) .. " 个整数随机值", 2) end
   check_range(value, min_value, max_value, "FakeRng 整数随机值越界: ")
-  self.int_calls[self._int_index] = { min_value = min_value, max_value = max_value }
+  if self._record_calls then self.int_calls[self._int_index] = { min_value = min_value, max_value = max_value } end
   return value
 end
 
@@ -30,7 +31,9 @@ function FakeRng:range_float(min_value, max_value)
   self._unit_index = self._unit_index + 1
   local unit = self._unit_values[self._unit_index]
   if unit == nil then unit = self._unit_default end
-  self.float_calls[self._unit_index] = { min_value = min_value, max_value = max_value, unit = unit }
+  if self._record_calls then
+    self.float_calls[self._unit_index] = { min_value = min_value, max_value = max_value, unit = unit }
+  end
   return min_value + (max_value - min_value) * unit
 end
 

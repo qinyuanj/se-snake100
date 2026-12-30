@@ -472,17 +472,19 @@ describe("client.arena_panels HUD 面板", function()
     for _, vc in ipairs({
       { 1920, 1080, true, {
         { nil, nil, { { "hud_card_bg", 144, 204, 348, 100 }, { "hud_status_bg", 144, 316, 348, 200 },
-          { "skill_cast_button", 1584, 764, 224, 224 } } },
-        { 1584, 764, { { "skill_cast_icon", 40, 40, 144, 144 } } },
-        { 1600, 700, { { "skill_cast_caption", 0, 0, 192, 56, 32 } } },
+          { "skill_cast_button", 1540, 652, 264, 264 } } },
+        { 1540, 652, { { "skill_cast_icon_clip", 22, 22, 220, 220 } } },
+        { 1562, 674, { { "skill_cast_icon", 0, 0, 220, 220 } } },
+        { 1576, 588, { { "skill_cast_caption", 0, 0, 192, 56, 32 } } },
       }, true },
       { 1920, 886, true, {
         { nil, nil, { { "hud_card_bg", 144, 168, 284, 88 }, { "hud_status_bg", 144, 264, 284, 176 },
-          { "skill_cast_button", 1644, 626, 184, 184 } } },
+          { "skill_cast_button", 1608, 534, 216, 216 } } },
         { 144, 168, { { "stat_score_caption", 8, 8, 40, 36, 20 }, { "stat_score_value", 48, 8, 88, 36, 30 },
           { "stat_magnet_caption", 192, 52, 40, 28 }, { "stat_magnet_value", 232, 52, 44, 28 } } },
-        { 1644, 626, { { "skill_cast_icon", 32, 32, 120, 120 } } },
-        { 1656, 574, { { "skill_cast_caption", 0, 0, 160, 44, 26 } } },
+        { 1608, 534, { { "skill_cast_icon_clip", 18, 18, 180, 180 } } },
+        { 1626, 552, { { "skill_cast_icon", 0, 0, 180, 180 } } },
+        { 1636, 482, { { "skill_cast_caption", 0, 0, 160, 44, 26 } } },
         { 144, 264, { { "status_speed_boots_icon", 30, 4, 28, 28 }, { "status_speed_boots_name", 0, 32, 88, 24, 20 },
           { "status_speed_boots_time", 0, 56, 88, 24 } } },
         { 336, 356, { { "status_protection_time", 0, 56, 88, 24 } } },
@@ -768,17 +770,17 @@ describe("client.arena_panels HUD 面板", function()
     panel:Update(vsnake({ held_skill = "DisguiseMine" }))
     local hit, caption = button:world_rect(), nodes.skill_cast_caption:world_rect()
     local start = disc:world_rect().w
-    assert.is_true(start < 208 and button.Color.a > 0 and button.TouchEnabled)
+    assert.is_true(start < 244 and button.Color.a > 0 and button.TouchEnabled)
     panel:advance_pulse(0.08)
     assert.is_true(disc:world_rect().w > start)
     panel:Update(vsnake({ held_skill = "DisguiseMine", score = 12 }))
     panel:advance_pulse(0.16)
-    assert.are.equal(208, disc:world_rect().w)
+    assert.are.equal(244, disc:world_rect().w)
     assert.are.equal(0, button.Color.a)
     local ready, image = disc:world_rect(), icon:world_rect()
     button.OnTouchBegan:Fire()
-    assert.are.equal(ready.y + 8, disc:world_rect().y)
-    assert.are.equal(image.y + 8, icon:world_rect().y)
+    assert.are.equal(ready.y + 10, disc:world_rect().y)
+    assert.are.equal(image.y + 10, icon:world_rect().y)
     assert.are.same(hit, button:world_rect())
     assert.are.same(caption, nodes.skill_cast_caption:world_rect())
     button.OnTouchEnded:Fire()
@@ -797,8 +799,9 @@ describe("client.arena_panels HUD 面板", function()
     local f = FakeUiFactory.new()
     local p = UiKit.HudPanel.new(f, { on_cast_skill = function() calls = calls + 1 end }):Init()
     local n = f.nodes
-    local btn, icon, cap = n.skill_cast_button, n.skill_cast_icon, n.skill_cast_caption
+    local btn, clip, icon, cap = n.skill_cast_button, n.skill_cast_icon_clip, n.skill_cast_icon, n.skill_cast_caption
     assert.is_not_nil(btn)
+    assert.is_not_nil(clip)
     assert.is_not_nil(icon)
     assert.is_not_nil(cap)
     for _, legacy in ipairs({ "hud_skill_bg", "skill_caption", "skill_slot_bg", "skill_icon", "skill_name" }) do
@@ -806,10 +809,17 @@ describe("client.arena_panels HUD 面板", function()
     end
     assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     assert.is_true(btn.kind == "EUIImage" and icon.kind == "EUIImage" and cap.kind == "EUITextLabel")
+    assert.is_true(clip.kind == "EUIClippingNode" and clip.parent == btn and icon.parent == clip)
+    assert.are.equal(Tokens.ASSET.CIRCLE, clip.ClippingImage)
+    assert.is_true(clip.ClippingEnabled == true and clip.Inverted == false)
+    assert.is_true(math.abs(clip.AlphaThreshold - 0.05) < 1e-9)
+    for _, mark in ipairs({ n.skill_cast_icon_mark_1, n.skill_cast_icon_mark_2 }) do
+      assert.are.equal(icon, mark.parent)
+    end
     assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
     assert.is_true(Tokens.ASSET_META[Tokens.ASSET.CIRCLE].icon == true)
     assert.is_true(same_rgba(icon.Color, Tokens.COLOR.TINT_WHITE))
-    assert.is_true(btn.Visible == false and icon.Visible == false and cap.Visible == false)
+    assert.is_true(btn.Visible == false and clip.Visible == false and icon.Visible == false and cap.Visible == false)
     assert.is_true(btn.TouchEnabled == false)
 
     assert.is_true(p:Relayout(1920, 1080))
@@ -871,11 +881,13 @@ describe("client.arena_panels HUD 面板", function()
       assert.is_true(p:Relayout(vp[1], vp[2]))
       assert.is_true(Layout.compute_into(vp[1], vp[2], frame))
       local spec = assert(VP_SPECS[vp[1] .. "x" .. vp[2]])
-      local br, ir, cr = btn:world_rect(), icon:world_rect(), cap:world_rect()
+      local br, kr, ir, cr = btn:world_rect(), clip:world_rect(), icon:world_rect(), cap:world_rect()
       assert.are.same(frame.skill_button, br)
       assert.is_true(br.w == br.h and br.w > 0, vp[1] .. "x" .. vp[2])
       local fi, fc = frame.skill_button_icon, frame.skill_button_caption
-      assert.are.same({ x = br.x + fi.x, y = br.y + fi.y, w = fi.w, h = fi.h }, ir, "icon 子矩形由布局真源提供")
+      local expected = { x = br.x + fi.x, y = br.y + fi.y, w = fi.w, h = fi.h }
+      assert.are.same(expected, kr, "icon 裁切层子矩形由布局真源提供")
+      assert.are.same(expected, ir, "icon 与裁切层同心同尺寸")
       assert.are.same(fc, cr, "独立名签由布局真源提供")
       assert.is_true(ir.w == ir.h, "icon 1:1")
       assert_in(ir, br, "icon inside")
@@ -887,6 +899,7 @@ describe("client.arena_panels HUD 面板", function()
 
     p:dispose()
     assert.is_false(btn.Visible)
+    assert.is_false(clip.Visible)
     assert.is_false(icon.Visible)
     assert.is_false(cap.Visible)
     assert.is_false(btn.TouchEnabled)

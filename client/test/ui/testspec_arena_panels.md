@@ -18,7 +18,7 @@
 ## 常驻信息与施放（`hud`）
 
 - `hud_card_bg` 主读积分、节数，速度、体型、吸收档位共一行。`hud_status_bg` 仅在有增减益时出现；用 `Bootstrap.create_hud` 和手动快照覆盖六徽章两行满载，检查 `status_<id>_badge` 内名称、时间与边界，跨尺寸重排不得增删节点。以 `GetDescendants` 的 `UnitId` 差集隔离手动实例。
-- 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。开发版通过 GM 发放伪装地雷，检查 `skill_cast_disc`、`skill_cast_icon`、圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
+- 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。开发版通过 GM 发放伪装地雷，检查 `skill_cast_disc`、挂在原生 `EUIClippingNode` 裁切层 `skill_cast_icon_clip` 下的圆形 `skill_cast_icon`，以及圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
 - 通过 `btn_settings` 切换 `pref_caption`，纯图标不移动热区；切换 `pref_hand`、`pref_size`、`pref_density`、`pref_x_plus` 后左侧大键配右侧 `right_joystick`，原生摇杆关闭。恢复标准手位与独立名签再截图。默认会话内生效，不推断持久化。
 - 视觉核对地面拾取物、头顶 `SceneGui` 下 `skill_scene_<序号>_icon` 和技能键的原色主图、角标颜色及轮廓。攻击红橙、陷阱紫、防御金、强化青绿。已布设地雷伪装成 `Food5`，不应带图标。十种技能逐一核对与单次抽样分开记录。
 

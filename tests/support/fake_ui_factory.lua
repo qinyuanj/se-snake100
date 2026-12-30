@@ -125,7 +125,7 @@ function Node:FindFirstChild(name) error("HUD 热路径禁止 FindFirstChild: " 
 
 local function new_node(factory, kind, name, parent)
   local node = setmetatable({
-    _factory = factory, kind = kind, name = name, parent = parent, children = {},
+    _factory = factory, kind = kind, name = name, parent = parent, Parent = parent, children = {},
     Text = "", ButtonText = "", Image = "", Visible = false, Disabled = false, TouchEnabled = false,
     SwallowTouchEnabled = false, Opacity = 1.0, LocalZOrder = 0, FontSize = 0, ButtonTextFontSize = 0,
     TextHorizontalAlignment = "left", TextVerticalAlignment = "center", disposed = false,
@@ -187,6 +187,15 @@ function Factory:create_image(name, options)
   if opts.color ~= nil then node:set_rgba(opts.color) end
   if type(opts.opacity) == "number" then node.Opacity = opts.opacity end
   if opts.touch_enabled == true then node.TouchEnabled, node.SwallowTouchEnabled = true, opts.swallow_touch ~= false end
+  return node
+end
+
+function Factory:create_clipping(name, options)
+  local node, opts = self:_create("EUIClippingNode", name, options)
+  node.ClippingImage = opts.image or "official://image/11018"
+  node.AlphaThreshold = type(opts.alpha_threshold) == "number" and opts.alpha_threshold or 0.05
+  node.Inverted, node.ClippingEnabled = opts.inverted == true, opts.enabled ~= false
+  node.TouchEnabled, node.SwallowTouchEnabled = false, false
   return node
 end
 

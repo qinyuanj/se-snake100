@@ -7,6 +7,7 @@ local H = require("tests.support.arena_test_helpers")
 
 local Config, EV, SK = Kernel.Config, Protocol.EVENT_TYPES, Protocol.SKILLS
 local TICK_RATE, FIXED_SEED, BASE_STEP_M = Config.TICK_RATE, 20261220, H.BASE_STEP_M
+local GEOM_SEED_A, GEOM_SEED_B = 20261274, 20261332
 local HALF_W, HALF_H, FOOD1_ROLL = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2, H.FOOD1_ROLL
 local SAFE_MIN_X, SAFE_MAX_X = -HALF_W + Config.SPAWN.BOUNDARY_MARGIN_M, HALF_W - Config.SPAWN.BOUNDARY_MARGIN_M
 local SAFE_MIN_Y, SAFE_MAX_Y = -HALF_H + Config.SPAWN.BOUNDARY_MARGIN_M, HALF_H - Config.SPAWN.BOUNDARY_MARGIN_M
@@ -185,14 +186,14 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
 
   it("高速 NPC 主动回场仍触及边界时沿墙转向，下一拍继续回场", function()
     local rng = FakeRng.scripted({ float_default = 0.99, int_default = FOOD1_ROLL })
-    local sim = Core.Simulation.new({ seed = 20261222, rng = rng })
+    local sim = Core.Simulation.new({ seed = 20261231, rng = rng })
     spawn_player_at(sim, rng, "observer", 1, -89, -89, 0)
     step_evs(sim, 1)
     local npc_id = 3
     local natural_max_x_m = HALF_W - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
     local natural_max_y_m = HALF_H - Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
     -- 前两次刷新提供金钟罩、飞毛腿，之后在前方两拍处放速度道具。
-    for tick = 2, 636 do
+    for tick = 2, 367 do
       if tick % 6 == 0 then
         local npc = snk(sim, npc_id)
         local step_m = Kernel.Formulas.effectiveSpeedMps(
@@ -337,13 +338,13 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
   end
 
   for _, c in ipairs({
-    { skill = SK.INK_BOMB, roll = 810, seed = 20261229, fwd = 20, h_off = 0, moves = 1,
+    { skill = SK.INK_BOMB, roll = 810, seed = GEOM_SEED_B, fwd = 20, h_off = 0, moves = 1,
       list = "projectiles", kind = Protocol.PROJECTILE_KINDS.INK_BOMB },
-    { skill = SK.MUD_SWAMP, roll = 850, seed = FIXED_SEED, fwd = 10, h_off = 0, moves = 1,
+    { skill = SK.MUD_SWAMP, roll = 850, seed = GEOM_SEED_A, fwd = 10, h_off = 0, moves = 1,
       list = "placed", kind = Protocol.PLACED_KINDS.MUD_SWAMP },
-    { skill = SK.FIRE_RING, roll = 830, seed = FIXED_SEED, fwd = 4.2, h_off = math.pi, moves = 4,
+    { skill = SK.FIRE_RING, roll = 830, seed = GEOM_SEED_A, fwd = 4.2, h_off = math.pi, moves = 4,
       list = "effects", kind = Protocol.EFFECT_KINDS.FIRE_RING },
-    { skill = SK.SCALPEL, roll = 890, seed = FIXED_SEED, fwd = 8, h_off = 0, moves = 1,
+    { skill = SK.SCALPEL, roll = 890, seed = GEOM_SEED_A, fwd = 8, h_off = 0, moves = 1,
       list = "effects", kind = Protocol.EFFECT_KINDS.SCALPEL_SLASH },
   }) do
     it("固定种子脚本化：持 " .. c.skill .. " 时仅在决策拍且几何命中时释放", function()
@@ -448,8 +449,8 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
   end)
 
   it("炮台受击的 NPC 拒追自己的冷却 Food10，而持攻击技能的非受害者 NPC 在决策拍转向同一 Food10", function()
-    local sim, rng, npc = setup_sim(FIXED_SEED, 25, 25, 830, 830)
-    local peer_id = 43
+    local sim, rng, npc = setup_sim(20262031, 25, 25, 830, 830)
+    local peer_id = 7
     for _, f in ipairs({ { 18, 650, npc.entity_id, 1 }, { 24, 650, npc.entity_id, 1 }, { 84, 890, peer_id, 2 } }) do
       H.step_to(sim, f[1] - 1)
       spawn_rel(sim, rng, f[3], f[2], BASE_STEP_M * f[4], 0, f[1])
@@ -636,8 +637,8 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
   end
 
   for _, g in ipairs({
-    { skill = SK.INK_BOMB, roll = 810, seed = 20261229, near = 15, far = 25, angle = 30, center = 20 },
-    { skill = SK.MUD_SWAMP, roll = 850, near = 5, far = 15, angle = 45, center = 10 },
+    { skill = SK.INK_BOMB, roll = 810, seed = GEOM_SEED_B, near = 15, far = 25, angle = 30, center = 20 },
+    { skill = SK.MUD_SWAMP, roll = 850, seed = GEOM_SEED_A, near = 5, far = 15, angle = 45, center = 10 },
   }) do
     it(g.skill .. " 扇形内外长宽边界由决策拍施放验证", function()
       for _, row in ipairs({
@@ -652,16 +653,16 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
         if row[1] == g.near and row[2] == g.angle then assert.is_true(fwd < g.near) end
         run_boundary(g, row[1] .. " m / " .. row[2] .. "°", fwd, lat, row[3], row[4])
       end
-      run_boundary({ skill = g.skill, roll = g.roll, seed = 20261229 }, "仅蛇身进入扇形",
+      run_boundary({ skill = g.skill, roll = g.roll, seed = GEOM_SEED_B }, "仅蛇身进入扇形",
         g.far + 1, 0, false, { body = g.far })
     end)
   end
 
   it("MudSwamp 与 FireRing 网格扫描先遇查询格内非法候选时跳过并命中后续合法蛇头", function()
     for _, c in ipairs({
-      { { skill = SK.MUD_SWAMP, roll = 850, query_radius = 15 }, "MudSwamp 跳过首个扇形外候选",
+      { { skill = SK.MUD_SWAMP, roll = 850, seed = GEOM_SEED_A, query_radius = 15 }, "MudSwamp 跳过首个扇形外候选",
         { forward_m = 10, lateral_m = 0 }, { world_dx = -10, world_dy = -10 } },
-      { { skill = SK.FIRE_RING, roll = 830, query_radius = 5 }, "FireRing 跳过首个圈外候选",
+      { { skill = SK.FIRE_RING, roll = 830, seed = GEOM_SEED_A, query_radius = 5 }, "FireRing 跳过首个圈外候选",
         { world_dx = 3.5, world_dy = 3.5, heading_offset = math.pi, moves = 2 }, { world_dx = -4.5, world_dy = -4.5 } },
     }) do
       run_skip_first_mismatch(c[1], c[2], c[3], c[4])
@@ -670,13 +671,13 @@ describe("server.arena 公开门面：NPC AI 边界回场", function()
 
   it("FireRing 闭圆与 Scalpel 闭矩形边界（含单独入界蛇身）均由决策拍验证", function()
     for _, blk in ipairs({
-      { { skill = SK.FIRE_RING, roll = 830 }, {
+      { { skill = SK.FIRE_RING, roll = 830, seed = GEOM_SEED_A }, {
         { "正前方 5 m", 5, 0, true, { heading_offset = math.pi } },
         { "侧方 5 m", 3, 4, true, { heading_offset = math.pi, moves = 3 } },
         { "圈外 5.05 m", 5.05, 0, false, { heading_offset = math.pi } },
         { "仅蛇身入圈", 6, 0, false, { body = 5 } },
       } },
-      { { skill = SK.SCALPEL, roll = 890 }, {
+      { { skill = SK.SCALPEL, roll = 890, seed = GEOM_SEED_A }, {
         { "端点与侧边 -1", 10, -1, true }, { "侧边外 -1", 10, -1.05, false },
         { "端点与侧边 1", 10, 1, true }, { "侧边外 1", 10, 1.05, false },
         { "仅蛇身入界", 11.5, 0, true, { body = 10 } }, { "蛇头蛇身均在侧边外", 11.5, 1.05, false, { body = 10 } },

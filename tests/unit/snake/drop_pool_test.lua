@@ -110,9 +110,9 @@ local function build_wall_victim()
   local sim, dead, rng = spawn_fed_sim(85, 50, "acc-wall-drop", 5, {
     PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.SPEED_PICKUP, PK.FOOD5,
   }, { float_default = 0.5, npc_enabled = false })
-  H.step_to(sim, 25)
+  H.step_to(sim, NAT_TICK * 4 + 1)
   local v25 = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
-  H.step_to(sim, 32)
+  H.step_to(sim, NAT_TICK * 5 + 2)
   local v32 = assert(H.find_snake(sim:snapshot(), "acc-wall-drop"))
   assert.are.same({ 4, 4, v25.score + Config.FOOD.Food5.SCORE },
     { v25.stat_pickup_counts.speed, v32.stat_pickup_counts.speed, v32.score })

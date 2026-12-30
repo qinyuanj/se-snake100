@@ -74,6 +74,13 @@ local function hud_ok()
 end
 
 -- 遍历世界渲染单位并安全提取字段，避免单属性异常导致整单位丢失。
+-- 池化单位会在不同实体间复用同一 UnitId：可见性变化须比较网格、颜色、透明度与平面坐标，
+-- 不能只看点击前是否出现过，否则自然刷新更密集时复用池单位会被误判为旧单位。
+local function same_visible_state(prev, cur)
+  return prev ~= nil and prev.mesh == cur.mesh and prev.r == cur.r and prev.g == cur.g and prev.b == cur.b
+    and prev.alpha == cur.alpha and prev.x == cur.x and prev.z == cur.z
+end
+
 local function scan_units(visible_before, fn)
   local children, count, skin_zero = prop(world_service, "GetChildren") and world_service:GetChildren() or nil, 0, 0
   for _, u in ipairs(type(children) == "table" and children or {}) do
@@ -85,9 +92,11 @@ local function scan_units(visible_before, fn)
       if fn ~= nil and prop(u, "ModelVisible") ~= false then
         local p, s, c, uid = prop(u, "Position"), prop(u, "Scale"), prop(u, "ModelColor1"), prop(u, "UnitId")
         local key = uid ~= nil and tostring(uid) or tostring(u)
-        fn({ key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
+        local item = { key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
           r = prop(c, "r"), g = prop(c, "g"), b = prop(c, "b"), x = prop(p, "x") or 0, z = prop(p, "z") or 0,
-          sx = prop(s, "x") or 0, newly_visible = visible_before == nil or not visible_before[key] })
+          sx = prop(s, "x") or 0 }
+        item.newly_visible = not same_visible_state(visible_before ~= nil and visible_before[key] or nil, item)
+        fn(item)
       end
     end
   end
@@ -162,6 +171,9 @@ local listener = Bootstrap.on_message(function(msg)
         if ev.event_type == Protocol.EVENT_TYPES.SKILL_CAST and ev.entity_id == watch.local_entity_id
           and ev.skill == watch.skill then
           watch.cast_seen = true
+          -- 以权威施放事件的原点与朝向校正观察坐标系，避免客户端点击帧滞后使远端轨迹越出判定锥。
+          if type(ev.x_m) == "number" and type(ev.y_m) == "number" then watch.origin_x, watch.origin_y = ev.x_m, ev.y_m end
+          if type(ev.heading_rad) == "number" then watch.heading_rad = ev.heading_rad end
           take(sn, ev, { "radius_m", "length_m", "width_m" }, true)
         end
       end
@@ -311,21 +323,32 @@ for _, skill in ipairs(SKILL_ORDER) do
     watch = { active = true, skill = skill, local_entity_id = s and s.entity_id or nil,
       origin_x = s and s.x_m or 0, origin_y = s and s.y_m or 0, heading_rad = tonumber(s and s.heading_rad) or 0,
       visible_before = {}, cast_seen = false, snap = { owner_ok = false }, obs = { scan_count = 0, max_skin_zero = 0 } }
-    scan_units(nil, function(i) watch.visible_before[i.key] = true end)
+    scan_units(nil, function(i) watch.visible_before[i.key] = i end)
     if skill == "Giantize" and s ~= nil then
       local hb = find_unit_near(s.x_m, s.y_m, 25, HEAD_MESH_ID, false)
       c.g_sx, c.g_cam = hb and hb.sx, cam_dist(Bootstrap.view())
     end
     local view = Bootstrap.view()
     c["tick_" .. skill] = view and view.latest_tick or 0
+    c["seq_" .. skill] = s and s.skill_cast_seq or 0
     PH.log_node_geom("skill_cast_button", TF.findNode("skill_cast_button"))
     local clicked = TF.safeClick(r, "skill_cast_button")
     r:assert(skill .. "_cast_clicked", clicked == true)
   end, 0.25)
   add_wait("cleared_" .. skill, function(s)
-    return s.held_skill == nil and core_gui_enabled("JumpButton") == false
-      and not node_visible("skill_cast_button") and not node_visible("skill_cast_icon")
-      and not node_visible("skill_cast_caption")
+    -- 自然刷新池更密集时，施放清空后可能立刻自动吸附新技能；以权威施放序号递增确认消耗，
+    -- 再核对 HUD 与当前手持态一致（空手隐藏，持新技能显示对应图标与名签）。
+    if s == nil or (s.skill_cast_seq or 0) <= (ctx["seq_" .. skill] or 0) or core_gui_enabled("JumpButton") ~= false then
+      return false
+    end
+    if s.held_skill == nil then
+      return not node_visible("skill_cast_button") and not node_visible("skill_cast_icon")
+        and not node_visible("skill_cast_caption")
+    end
+    local ui = SKILL_UI[s.held_skill]
+    return ui ~= nil and node_visible("skill_cast_button") and node_visible("skill_cast_icon")
+      and prop(TF.findNode("skill_cast_icon"), "Image") == ui[2]
+      and text_has("skill_cast_caption", ui[1]) and node_visible("skill_cast_caption")
   end, 3, 0.15, true)
   add_run("verify_" .. skill, function(r, c)
     local view, key = Bootstrap.view(), BUFF_KEYS[skill]

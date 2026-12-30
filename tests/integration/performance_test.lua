@@ -18,6 +18,7 @@ local NATURAL_SPAWN_INTERVAL_TICKS = assert(math.tointeger(
   Config.TICK_RATE / Config.NATURAL_SPAWN_POOL.RATE_PER_S
 ))
 local KB = 1024
+local FULL_PICKUP_COUNT = Config.NATURAL_SPAWN_POOL.MAX_COUNT + Config.DROP_POOL.SOFT_CAP
 local CLIENT_WARMUP_FRAMES = 8
 local CLIENT_MEASURED_FRAMES = 120
 
@@ -89,7 +90,7 @@ end
 local function assert_full_room_load(snapshot, context)
   assert.are.equal(100, #snapshot.snakes, context .. " 存活蛇数必须为 100")
   assert.are.equal(0, count_protected_snakes(snapshot), context .. " 不应残留出生保护")
-  assert.are.equal(400, #snapshot.pickups, context .. " 拾取物数必须为 400")
+  assert.are.equal(FULL_PICKUP_COUNT, #snapshot.pickups, context .. " 拾取物数必须为 " .. tostring(FULL_PICKUP_COUNT))
   assert.are.equal(60, #snapshot.placed, context .. " 放置物数必须为 60")
 end
 
@@ -110,6 +111,7 @@ local function new_player_kill_sim()
     },
     unit_default = 0.37,
     int_default = 1,
+    record_calls = false,
   })
   local sim = Core.Simulation.new({ seed = 20261221, rng = rng, npc_enabled = false })
   assert(sim:set_account_context("atk-player", { permanent_levels = { SNAKE_BODY = 10 } }))
@@ -180,7 +182,7 @@ local function prepare_kill_boundary_tick(sim, kill_tick)
 end
 
 describe("满员性能与热路径契约", function()
-  it("30 Hz 主循环在 100 蛇 + 400 拾取物 + 60 放置物下稳态零新增堆分配", function()
+  it("30 Hz 主循环在 100 蛇 + 500 拾取物 + 60 放置物下稳态零新增堆分配", function()
     local room = FullRoom.new()
     -- 预热越过 90 tick 出生保护期，确保计量窗内 100 蛇处于无保护实战稳态且每拍事件队列清空。
     for _ = 1, SPAWN_PROTECTION_TICKS + 5 do

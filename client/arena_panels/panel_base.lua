@@ -29,6 +29,7 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 ---@field create_container (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_label (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_image (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
+---@field create_clipping (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_button (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field set_layout_size (fun(self: ClientPanelFactory, screen_width: number, screen_height: number))?
 ---@field dispose (fun(self: ClientPanelFactory))?
@@ -261,6 +262,8 @@ local function mk(panel, creator, name, options, text, vis_mode, disabled_slot, 
 end
 
 function PanelBase.create_image(p, n, o, v, tr) return mk(p, "create_image", n, o, nil, v, false, tr) end
+
+function PanelBase.create_clipping(p, n, o, v, tr) return mk(p, "create_clipping", n, o, nil, v, false, tr) end
 
 function PanelBase.create_container(p, n, o, v, tr) return mk(p, "create_container", n, o, nil, v, false, tr) end
 

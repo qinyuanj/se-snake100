@@ -15,7 +15,7 @@ local PULSE_DURATION_S = 0.22
 local CAST_TIMEOUT_S, PICKUP_POP_S, CAST_WAVE_S = 1, 0.20, 0.36
 local PRESS_END_REMAINING_S = CAST_TIMEOUT_S - 0.08
 local PULSE_INDEX = { score = 1, segments = 2, speed = 3, size = 4, magnet = 5, skill = 6 }
-local REQUIRED_METHODS = { "create_label", "create_image", "create_container" }
+local REQUIRED_METHODS = { "create_label", "create_image", "create_container", "create_clipping" }
 local STAT_ROWS = {
   { id = "score", label = "积分" }, { id = "segments", label = "蛇身节" },
   { id = "speed", label = "速度", accent = true }, { id = "size", label = "体型", accent = true },
@@ -234,8 +234,12 @@ function HudPanel:Init()
   local disc = PanelBase.create_image(self, "skill_cast_disc", {
     parent = sk_btn, image = Tokens.ASSET.CIRCLE, color = C.HUD_SKILL_RING, z_order = ZC,
   }, "direct")
+  local sk_clip = PanelBase.create_clipping(self, "skill_cast_icon_clip", {
+    parent = sk_btn, image = Tokens.ASSET.CIRCLE, alpha_threshold = 0.05, inverted = false, enabled = true,
+    z_order = Z.HUD_ACCENT,
+  }, "direct")
   local sk_icon = PanelBase.create_image(self, "skill_cast_icon", {
-    parent = sk_btn, image = EMPTY_TEXT, color = C.TINT_WHITE, z_order = Z.HUD_ACCENT,
+    parent = sk_clip, image = EMPTY_TEXT, color = C.TINT_WHITE, z_order = Z.HUD_ACCENT,
   }, "direct")
   if sk_icon.set_image ~= nil then sk_icon:set_image(EMPTY_TEXT) end
   self._skill_marks = {}
@@ -251,7 +255,7 @@ function HudPanel:Init()
   local wave = PanelBase.create_image(self, "skill_cast_wave", {
     image = Tokens.ASSET.CIRCLE, color = C.HUD_ACCENT, opacity = Tokens.OPACITY.HUD_SKILL_WAVE, z_order = ZC,
   }, "direct")
-  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, skill_badge, wave }
+  self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, skill_badge, wave, sk_clip }
   if sk_btn.on_click == nil or not sk_btn:on_click(function() self:cast_skill() end) then
     error("UI 工厂绑定技能释放按钮失败: skill_cast_button", 2)
   end
@@ -307,18 +311,21 @@ local function layout_nodes(self, _, sh)
   end
   local sn = self._skill_cast_nodes
   PanelBase.place_rect(self, sn[1], f.skill_button, nil, sh)
+  PanelBase.place_rect(self, sn[7], f.skill_button_icon)
+  place(self, sn[2], 0, 0, f.skill_button_icon.w, f.skill_button_icon.h)
   PanelBase.place_rect(self, sn[5], f.skill_button_caption, nil, sh)
   place(self, sn[3], 0, 0, f.skill_button_caption.w, f.skill_button_caption.h, f.skill_caption_font)
 end
 
 local function project_cast(self, visible)
   local view, frame, cast = self._view, self._frame, self._cast
-  local button, image, caption, disc, badge, wave = table.unpack(self._skill_cast_nodes)
+  local button, image, caption, disc, badge, wave, clip = table.unpack(self._skill_cast_nodes)
   local phase, remaining = cast.phase, cast.remaining
   local shown = visible and phase ~= "hidden" and view.held_skill ~= nil
   local success = visible and phase == "success"
   expect(self, button, "set_visible", shown)
   expect(self, image, "set_visible", shown)
+  expect(self, clip, "set_visible", shown)
   expect(self, disc, "set_visible", shown)
   local caption_visible = (shown or success) and frame.preferences.skill_caption_mode == "caption"
   expect(self, badge, "set_visible", caption_visible)
@@ -333,7 +340,8 @@ local function project_cast(self, visible)
   local icon = frame.skill_button_icon
   local left, top, size, icon_top = Layout.skill_face(frame, pop, down)
   place(self, disc, left, top, size, size)
-  place(self, image, icon.x, icon_top, icon.w, icon.h)
+  place(self, clip, icon.x, icon_top, icon.w, icon.h)
+  place(self, image, 0, 0, icon.w, icon.h)
   local ring = phase == "pending" and Tokens.COLOR.HUD_ACCENT
     or phase == "pickup" and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_CLEAR
   expect(self, button, "set_rgba", ring)

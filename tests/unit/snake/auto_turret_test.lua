@@ -229,13 +229,13 @@ describe("server.arena 公开门面：AutoTurret 自动炮台", function()
   end)
 
   it("出生保护期间免疫扣分与掉落，保护结束后恢复命中", function()
-    local cast_tick, unprot_tick = NAT_INT + 2, SPAWN_TICK + PROTECTION
+    local cast_tick, unprot_tick = NAT_INT * 2 + 2, SPAWN_TICK + PROTECTION
     local sim = stage_turret({
       cast_tick = cast_tick,
       others = { H.spawn_for_position_at("acc-victim", 0, 3.0, -math.pi / 2, cast_tick) },
       permanent_levels = { ["acc-victim"] = { SNAKE_BODY = 1 } }, cast = false,
     })
-    step_to(sim, NAT_INT + 1)
+    step_to(sim, cast_tick - 1)
     H.steer_to(sim, "acc-victim", 0, 0, cast_tick, cast_tick * 10)
     local _, cast_evs = cast_at(sim, "acc-caster", 3, SKILLS.AUTO_TURRET, cast_tick)
     assert.are.equal(EVENTS.SKILL_CAST, cast_evs[1].event_type)

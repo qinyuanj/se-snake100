@@ -12,7 +12,7 @@ local NAT_INT, BASE_RADIUS_M = H.NATURAL_SPAWN_INTERVAL_TICKS, Config.SNAKE.BASE
 local HALF_W, HALF_H = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2
 local PLACE_BEHIND_M = Config.SKILLS.DisguiseMine.PLACE_BEHIND_M
 local DURATION_TICKS = assert(math.tointeger(Config.SKILLS.DisguiseMine.DURATION_S * H.TICK_RATE))
-local CASTER = { account_id = "acc-caster", x_m = 0, y_m = 0, heading_rad = 0 }
+local CASTER = { account_id = "acc-caster", x_m = 1.0, y_m = 0, heading_rad = 0 }
 
 local function step_to(sim, tick)
   assert.are.equal(tick, H.step_to(sim, tick))
@@ -198,8 +198,8 @@ describe("server.arena 公开门面：DisguiseMine 伪装地雷", function()
 
   it("已放置地雷不受最大吸收与 Vacuum 牵引，同位置真 Food5 正常被吸走", function()
     local enemy = { account_id = "acc-enemy", x_m = -40, y_m = 0, heading_rad = 0 }
-    local pickups = { [2] = { roll = ROLLS.VACUUM, at_spawn = enemy }, [8] = { roll = ROLLS.FOOD5, x_m = 0, y_m = 0 } }
-    for idx = 3, 7 do pickups[idx] = { roll = ROLLS.FOOD1, x_m = -80, y_m = 80 } end
+    local pickups = { [2] = { roll = ROLLS.VACUUM, at_spawn = enemy }, [16] = { roll = ROLLS.FOOD5, x_m = 0, y_m = 0 } }
+    for idx = 3, 15 do pickups[idx] = { roll = ROLLS.FOOD1, x_m = -80, y_m = 80 } end
     local sim = stage_mine({ CASTER, enemy }, {
       pickups = pickups, permanent_levels = { ["acc-enemy"] = { MAGNET = Config.ATTRIBUTES.MAGNET.MAX_BASE_TIERS } },
     })
@@ -219,13 +219,14 @@ describe("server.arena 公开门面：DisguiseMine 伪装地雷", function()
     assert_fields(sim:snapshot().placed[1], { x_m = near(0), y_m = near(0) })
   end)
 
-  local function deploy_caster_mines(sim, from_idx, to_idx, seq_off)
+  local function deploy_caster_mines(sim, from_idx, to_idx, seq_off, stride)
     local ids, pos = {}, {}
-    for idx = from_idx, to_idx do
+    local base_count = #sim:snapshot().placed
+    for idx = from_idx, to_idx, stride or 1 do
       step_to(sim, idx * NAT_INT + 1)
       cast_at(sim, "acc-caster", idx + seq_off, SKILLS.DISGUISE_MINE, idx * NAT_INT + 2)
       local p = sim:snapshot().placed
-      assert.are.equal(idx, #p)
+      assert.are.equal(base_count + #ids + 1, #p)
       ids[#ids + 1], pos[#pos + 1] = p[#p].entity_id, { x_m = p[#p].x_m, y_m = p[#p].y_m }
     end
     return ids, pos
@@ -233,13 +234,13 @@ describe("server.arena 公开门面：DisguiseMine 伪装地雷", function()
 
   it("单人同时上限 5 颗，第 6 颗替换最早一颗且不影响其他玩家地雷", function()
     local other, pickups = { account_id = "acc-other", x_m = 0, y_m = 40, heading_rad = 0 }, {}
-    for i = 2, 7 do pickups[i] = { roll = ROLLS.DISGUISE_MINE, at_spawn = CASTER } end
+    for i = 2, 12, 2 do pickups[i] = { roll = ROLLS.DISGUISE_MINE, at_spawn = CASTER } end
     local sim, ctx = stage_mine({ other, CASTER }, { caster_account = "acc-other", pickups = pickups })
-    local other_id, ids, pos = ctx.snapshot.placed[1].entity_id, deploy_caster_mines(sim, 2, 6, 2)
-    local sixth_ct = 7 * NAT_INT + 2
+    local other_id, ids, pos = ctx.snapshot.placed[1].entity_id, deploy_caster_mines(sim, 2, 10, 2, 2)
+    local sixth_ct = 12 * NAT_INT + 2
     step_to(sim, sixth_ct - 1)
     sim:drain_events()
-    cast_at(sim, "acc-caster", 9, SKILLS.DISGUISE_MINE, sixth_ct)
+    cast_at(sim, "acc-caster", 13, SKILLS.DISGUISE_MINE, sixth_ct)
     local p, evs = sim:snapshot().placed, sim:drain_events()
     assert.are.same({ other_id, ids[2], ids[3], ids[4], ids[5] }, {
       p[1].entity_id, p[2].entity_id, p[3].entity_id, p[4].entity_id, p[5].entity_id,
