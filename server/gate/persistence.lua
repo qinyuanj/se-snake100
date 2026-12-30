@@ -512,7 +512,16 @@ function Persistence:retry_pending_leaderboards(account_guard)
   return true, nil, changed
 end
 
-function Persistence:read_leaderboard(board, limit, is_current)
+function Persistence:leaderboard_self(board, aid, index)
+  local record = self._records[aid]
+  if not record or self:get_status(aid) ~= STATUS.LOADED then return nil end
+  local entry, value = index.by_account[aid], record[BOARD_FIELDS[board]]
+  if not entry and not index.complete then return nil end
+  if entry and entry.value ~= value then return nil end
+  return { ranked = entry ~= nil, rank = entry and entry.rank, value = value }
+end
+
+function Persistence:read_leaderboard(board, limit, is_current, include_personal)
   if BOARD_FIELDS[board] == nil then return false, nil, "unknown_leaderboard" end
   local max_e = LIMITS.MAX_LEADERBOARD_ENTRIES
   limit = limit == nil and max_e or limit
@@ -537,7 +546,7 @@ function Persistence:read_leaderboard(board, limit, is_current)
     local boundary
     return store.list_async(ORDERED_PAGE_SIZE, ORDERED_MAX_PAGES, function(aid, value)
       if math.type(value) ~= "integer" then return false end
-      if boundary and value < boundary then return true end
+      if not include_personal and boundary and value < boundary then return true end
       if valid_aid(aid) and value >= 0 and value <= MAX_SCORE then
         entries[#entries + 1] = { account_id = aid, value = value }
         if #entries == limit then boundary = value end
@@ -546,14 +555,21 @@ function Persistence:read_leaderboard(board, limit, is_current)
     end, is_current)
   end, is_current)
   if not read_ok then return false, nil, read_err end
-  if not complete then return self:_fail_once("ordered_get_sorted", nil, board, "ordered_page_limit_exceeded") end
+  local tail_value = entries[#entries] and entries[#entries].value
+  if not complete and (not entries[limit] or tail_value == entries[limit].value) then
+    return self:_fail_once("ordered_get_sorted", nil, board, "ordered_page_limit_exceeded")
+  end
   -- 真实 OrderedDataStore 不保证同分稳定顺序，必须在应用层按数值降序、账号 ID 升序重排。
   table.sort(entries, function(l, r)
     return l.value > r.value or (l.value == r.value and l.account_id < r.account_id)
   end)
-  for i = #entries, limit + 1, -1 do entries[i] = nil end
-  for i = 1, #entries do entries[i].rank = i end
-  return true, { board = board, data_version = meta.boards[board].data_version, entries = entries }, nil
+  local index = { by_account = {}, complete = complete and include_personal }
+  for rank, entry in ipairs(entries) do
+    if complete or entry.value ~= tail_value then entry.rank = rank end
+    if include_personal then index.by_account[entry.account_id] = entry end
+  end
+  for idx = #entries, limit + 1, -1 do entries[idx] = nil end
+  return true, { board = board, data_version = meta.boards[board].data_version, entries = entries }, nil, index
 end
 
 ---@param builder SpokeEffectBuilder

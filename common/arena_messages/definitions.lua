@@ -47,6 +47,7 @@ local MESSAGE_TYPES = {
   GM_COMMAND = "gm_command", SNAPSHOT = "snapshot", EVENT = "event",
   REVIVE_COUNTDOWN = "revive_countdown", REVIVE_RESULT = "revive_result",
   PURCHASE_RESULT = "purchase_result", LEADERBOARD = "leaderboard",
+  LEADERBOARD_REQUEST = "leaderboard_request", COIN_LEADERBOARD = "coin_leaderboard",
 }
 local SKILLS = {
   INK_BOMB = "InkBomb", FIRE_RING = "FireRing", MUD_SWAMP = "MudSwamp",
@@ -253,6 +254,12 @@ local EVENT_SCHEMA = t_var("event_type", {
 })
 
 local MESSAGE_DEFINITIONS = {
+  [MESSAGE_TYPES.LEADERBOARD_REQUEST] = def_msg(CHANNELS.COMMAND, { { "coins", T_BOOL } }),
+  [MESSAGE_TYPES.COIN_LEADERBOARD] = def_msg(CHANNELS.LEADERBOARD, {
+    { "available", T_BOOL }, { "entries", t_arr(t_obj({
+      { "rank", t_int(1, LIMITS.MAX_RANK) }, { "display_name", DISPLAY_NAME }, { "value", t_num() },
+    }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
+  }),
   [MESSAGE_TYPES.ENTER_ROOM] = def_msg(CHANNELS.COMMAND, { { "request_id", REQ_ID } }, true),
   [MESSAGE_TYPES.SELECT_COLOR] = def_msg(CHANNELS.COMMAND, { { "request_id", REQ_ID }, { "color_index", COLOR } }, true),
   [MESSAGE_TYPES.DIRECTION_INPUT] = def_msg(CHANNELS.COMMAND, { { "direction_x", DIR }, { "direction_y", DIR } }),
@@ -292,11 +299,16 @@ local MESSAGE_DEFINITIONS = {
       { "rank", t_int(1, LIMITS.MAX_RANK) }, { "account_id", ACC_ID },
       { "value", COUNT }, { "display_name", DISPLAY_NAME, true },
     }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
+    { "self_entry", t_obj({
+      { "ranked", T_BOOL }, { "value", COUNT }, { "rank", t_int(1, LIMITS.MAX_RANK), true },
+      { "display_name", DISPLAY_NAME, true },
+    }), true },
   }),
 }
 
 -- 30Hz 下的指令节流真源：capacity 为瞬时突发额度，refill_ticks 为每恢复 1 次指令所需的 tick 数。
 local RATE_LIMITS = {
+  [MESSAGE_TYPES.LEADERBOARD_REQUEST] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.ENTER_ROOM] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.SELECT_COLOR] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.DIRECTION_INPUT] = { capacity = 2, refill_ticks = 1 },

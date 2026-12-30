@@ -233,6 +233,7 @@ UiNode.__index = UiNode
 
 -- 统一逻辑左上原点换算为引擎左下原点：顶层节点相对屏高，容器子节点相对父容器高。
 local function apply_position(ad)
+  if ad._parent_adapter and ad._parent_adapter._list then return true end
   local parent, layout = ad._parent_adapter, ad._factory._layout
   local ch = parent ~= nil and parent._height or (layout ~= nil and layout.height or 0)
   local x, y = ad._logical_x, ad._logical_y
@@ -361,7 +362,7 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   local node = fac:_create_unit(unit_type, values)
   if node == nil then return nil end
   local ad = setmetatable({
-    _factory = fac, _node = node, _parent_adapter = p_ad,
+    _factory = fac, _node = node, _parent_adapter = p_ad, _list = unit_type == "EUIListView",
     _logical_x = 0, _logical_y = 0, _width = 0, _height = 0, _fields = {}, _stretch = stretch,
   }, UiNode)
   if p_ad ~= nil then
@@ -371,7 +372,19 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   return ad
 end
 
-function EuiUiFactory:create_container(n, o) return create_unit_node(self, "EUILayout", n, o, T.Z.HUD_BG, {}) end
+function EuiUiFactory:create_container(name, opts)
+  if not (opts and opts.scroll) then return create_unit_node(self, "EUILayout", name, opts, T.Z.HUD_BG, {}) end
+  local direction = Enums and Enums.EUIScrollDirection
+  return create_unit_node(self, "EUIListView", name, opts, T.Z.MODAL_CONTENT, {
+    ScrollDirection = direction and direction.Vertical, ScrollEnabled = true, ClippingEnabled = true,
+    TouchEnabled = true, BounceEnabled = false, ItemsMargin = 0, BackgroundOpacity = 0,
+  })
+end
+
+function UiNode:reset_scroll()
+  if self._node.ScrollToPercent then return pcall(self._node.ScrollToPercent, self._node, 0, 0, false) end
+  return true
+end
 
 function EuiUiFactory:create_label(name, opts)
   local o, E = type(opts) == "table" and opts or {}, Enums
@@ -1412,7 +1425,7 @@ local function resolve_wasd_field(input_obj)
 end
 
 ---@return boolean
-local function is_space_key_input(input_obj)
+local function is_keyboard_input(input_obj, key)
   if input_obj == nil then return false end
   ---@type boolean, unknown, unknown
   local ok, input_type, key_code = pcall(read_input_key, input_obj)
@@ -1422,7 +1435,7 @@ local function is_space_key_input(input_obj)
   local kb = uit and uit.Keyboard
   if kb == nil or input_type ~= kb then return false end
   local kc = enums and enums.KeyCode
-  return kc ~= nil and kc.Space ~= nil and key_code == kc.Space
+  return kc ~= nil and key_code == kc[key]
 end
 
 local function sync_move_direction(s)
@@ -1718,6 +1731,7 @@ local function write_panel_states(s, view)
     hide_combat_banner(s)
   end
   if waiting or not in_arena then intent = nil end
+  if waiting or in_arena ~= s.in_arena then s.board_open = false end
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
@@ -1740,6 +1754,7 @@ local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel",
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
   local prev_mode = s.active_ui_mode
+  local overlay = mode == M_HUD and s.board_open
   if full then
     if s.release_capture then
       clear_move_input(s)
@@ -1751,7 +1766,7 @@ local function sync_panel_mode(s, mode, full)
     local hud = s.active_ui_mode == M_HUD
     for i = 1, #PANEL_SPECS do
       local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-      if mode ~= sp[2] and p ~= nil then
+      if mode ~= sp[2] and p ~= nil and not (overlay and sp[2] == M_LB) then
         if sp[2] == M_GM then
           p:set_mode(hud, false)
         else
@@ -1768,7 +1783,8 @@ local function sync_panel_mode(s, mode, full)
   local hud_active = mode == M_HUD and s.active_ui_mode == M_HUD
   for i = 1, #PANEL_SPECS do
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
+    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and not (overlay and sp[2] == M_LB)
+      and p ~= nil and not p:_projection_hidden() then return end
   end
   if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then
     return
@@ -1776,26 +1792,37 @@ local function sync_panel_mode(s, mode, full)
   s.project_modal = false
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
-    if s.gm_panel ~= nil then s.gm_panel:set_mode(true, false) end
+    if s.gm_panel ~= nil then s.gm_panel:set_mode(not overlay, false) end
+    if overlay and s.leaderboard_panel then
+      s.leaderboard_panel:set_battle(true)
+      s.leaderboard_panel:set_visible(true)
+    end
     project_joystick(s, true)
   elseif mode == M_GM then
     if s.gm_panel ~= nil then s.gm_panel:set_mode(false, true) end
   else
     local ep = mode and ENTER_PANEL[mode] and s[ENTER_PANEL[mode]] or nil
+    if mode == M_LB and ep then ep:set_battle(false) end
     if ep ~= nil then ep:set_visible(true) end
   end
   local tog = s.leaderboard_toggle
   if tog ~= nil then
-    local show = mode == M_HUD or mode == M_LB or mode == M_GM
+    local show = not overlay and (mode == M_HUD or mode == M_COLOR or mode == M_GM)
     tog:set_visible(show)
     tog:set_disabled(not show)
-    tog:set_text(mode == M_LB and "关闭榜单" or "榜单")
   end
   s.active_ui_mode = mode
   if mode == M_HUD and prev_mode ~= M_HUD then
     sync_joystick_and_buffer_on_hud_enter(s)
     sync_keyboard_keys_on_hud_enter(s)
   end
+end
+
+local function close_leaderboard(s)
+  if active_session ~= s or not s.board_open then return end
+  s.board_open = false
+  mark_sync(s)
+  flush_control(s)
 end
 
 local function refresh_resolution(s)
@@ -1897,8 +1924,12 @@ local function mount_skill_input(s, scope)
   end
 
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
-    if game_processed == true or not is_space_key_input(input_obj) then return end
-    trigger_skill_cast(s, si)
+    if game_processed == true then return end
+    if s.board_open and is_keyboard_input(input_obj, "Escape") then
+      close_leaderboard(s)
+    elseif is_keyboard_input(input_obj, "Space") then
+      trigger_skill_cast(s, si)
+    end
   end)
   scope:on_cleanup(function()
     if s.skill_input == si then s.skill_input = nil end
@@ -1920,8 +1951,12 @@ local function create_leaderboard_toggle(s, fac)
   if btn == nil then return nil end
   local cb = function()
     local m = s.active_ui_mode
-    if active_session == s and s.leaderboard_panel ~= nil and (m == M_HUD or m == M_LB or m == M_GM) then
-      set_panel_intent(s, m ~= M_LB and M_LB or nil)
+    if active_session == s and s.leaderboard_panel and not s.board_open and not s.death_hold_active
+      and (m == M_HUD or m == M_COLOR or m == M_GM) then
+      s.board_open, s.panel_intent = true, nil
+      mark_sync(s)
+      flush_control(s)
+      if active_session == s and s.input then s.input:request_leaderboards() end
     end
   end
   return btn:on_click(cb) and btn or nil
@@ -1938,7 +1973,9 @@ local function create_gm_panel(s, fac)
   p = UiKit.GmPanel.new(fac, {
     on_open = function(open)
       local m = s.active_ui_mode
-      if active_session == s and (m == M_HUD or m == M_GM) then set_panel_intent(s, open and M_GM or nil) end
+      if active_session == s and not s.board_open and (m == M_HUD or m == M_GM) then
+        set_panel_intent(s, open and M_GM or nil)
+      end
     end,
     on_command = function(fields)
       if active_session ~= s or s.active_ui_mode ~= M_GM then return end
@@ -2247,7 +2284,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       if s.reconcile_dirty or s.modal_recheck then
         local holding_death = s.death_hold_active == true and s.clock_s < (s.death_hold_until_s or 0)
         local mode = (s.revive_waiting and not holding_death) and M_REVIVE
-          or (not s.color_confirmed and M_COLOR)
+          or (not s.color_confirmed and (s.board_open and M_LB or M_COLOR))
           or ((s.in_arena or holding_death) and (s.panel_intent or M_HUD)) or nil
         local full = s.reconcile_dirty
         s.reconcile_dirty, s.modal_recheck = false, false
@@ -2533,8 +2570,13 @@ local PANEL_CREATORS = {
     })
     return p
   end,
-  create_leaderboard_panel = function(s, fac)
-    local p = UiKit.LeaderboardPanel.new(fac)
+  create_leaderboard_panel = function(s, fac, scope)
+    local p = UiKit.LeaderboardPanel.new(fac, {
+      on_close = scope and function() close_leaderboard(s) end,
+      on_coins = function()
+        if s and active_session == s and s.input then s.input:request_leaderboards(true) end
+      end,
+    })
     if s ~= nil then subscribe_channel(s, fac, CH.LEADERBOARD, function(msg) p:apply_message(msg) end) end
     return p
   end,
