@@ -1,6 +1,6 @@
 # AgNesse 业务规格
 
-本页记录 #196 的独立入口及 #201 的扩域。它实现[目标测试金字塔](testing-pyramid.md)的可执行业务规格，**不改变现行 CI、`tools/cli.lua` 或 Lua 用例计数**。Lua 验证仍遵循 `AGENTS.md`；旧守卫暂时保留，等价断言和退出条件见[覆盖对照](transaction-spec-coverage.md)。
+本页记录 #196 的独立入口及 #201 的扩域。它实现[目标测试金字塔](testing-pyramid.md)的可执行业务规格，#202 通过[分阶段 CI](verification-plan.md)接入，**不改变 `tools/cli.lua` 或 Lua 用例计数**。Lua 验证仍遵循 `AGENTS.md`；旧守卫暂时保留，等价断言和退出条件见[覆盖对照](transaction-spec-coverage.md)。
 
 ## 安装与运行
 
@@ -23,7 +23,7 @@ python tools/agnesse/run.py mutate --out evidence/agnesse
 python -m unittest discover -s tests/agnesse
 ```
 
-CI 若将多条 `python` 命令放在同一个 PowerShell 步骤，需启用 `$PSNativeCommandUseErrorActionPreference = $true` 和 `$ErrorActionPreference = 'Stop'`，或检查每条命令的 `$LASTEXITCODE`；后续命令的成功不得覆盖先前失败。以上供未来接线，不是已上线的 CI 步骤。
+CI 若将多条 `python` 命令放在同一个 PowerShell 步骤，需启用 `$PSNativeCommandUseErrorActionPreference = $true` 和 `$ErrorActionPreference = 'Stop'`，或检查每条命令的 `$LASTEXITCODE`；后续命令的成功不得覆盖先前失败。
 
 Linux 使用同一入口，把 `python` 换成 `python3`，并令 `JAVA_HOME` 或 `PATH` 指向 JDK 21；Lua 名为 `lua5.4` 时可以 `export SE_AGNESSE_LUA=lua5.4`。运行入口会把启动它的 Python 解释器传给 AgNesse，所以无需另装 `python` 别名。
 
