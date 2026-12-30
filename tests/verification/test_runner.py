@@ -69,6 +69,10 @@ class Reuse(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.hit(replace(self.check, layer="L1"))
 
+    def test_cold_normal_normal_sequence_is_not_cached_then_cached(self):
+        outcomes = [self.hit(no_cache=True), self.hit(), self.hit()]
+        self.assertEqual(outcomes, [False, False, True])
+
     def test_receipt_requires_all_planned_cases_even_on_success_exit(self):
         for check in (self.check, replace(self.check, id="agnesse", command=(
                 sys.executable, "-X", "utf8", "-c", "print('AgNesse 业务规格：1 页通过，3 个断言（不计入 Lua 用例）')"))):

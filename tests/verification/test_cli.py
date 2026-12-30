@@ -15,6 +15,46 @@ def cli(*args):
 
 
 class Plan(unittest.TestCase):
+    def test_staged_profile_rejects_unstaged_tracked_and_untracked_changes(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            root = Path(folder).resolve()
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_AUTHOR_NAME="se-test", GIT_AUTHOR_EMAIL="se-test@example.com",
+                       GIT_COMMITTER_NAME="se-test", GIT_COMMITTER_EMAIL="se-test@example.com",
+                       GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false")
+            subprocess.run(["git", "init", "-q", root], env=env, check=True)
+            for name in ("tools", "tests/native", "specs", "common", "client", "server", "data"):
+                shutil.copytree(name, root / name)
+            docs = root / "docs"
+            docs.mkdir()
+            target = docs / "dst.md"
+            target.write_text("# DST\n", encoding="utf-8")
+            subprocess.run(["git", "add", "-A"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=root, env=env, check=True)
+
+            def plan_staged():
+                return subprocess.run([sys.executable, str(root / "tools/verify.py"), "plan", "--staged"],
+                                      cwd=root, env=env, capture_output=True, encoding="utf-8", timeout=45)
+
+            target.write_text("# DST changed\n", encoding="utf-8")
+            unstaged = plan_staged()
+            self.assertNotEqual(unstaged.returncode, 0)
+            self.assertIn("工作树与暂存区不一致", unstaged.stderr)
+
+            target.write_text("# DST\n", encoding="utf-8")
+            (docs / "new.md").write_text("# new\n", encoding="utf-8")
+            untracked = plan_staged()
+            self.assertNotEqual(untracked.returncode, 0)
+            self.assertIn("工作树与暂存区不一致", untracked.stderr)
+
+            (docs / "new.md").unlink()
+            target.write_text("# DST staged\n", encoding="utf-8")
+            subprocess.run(["git", "add", "docs/dst.md"], cwd=root, env=env, check=True)
+            clean = plan_staged()
+            self.assertEqual(clean.returncode, 0, clean.stderr)
+            self.assertEqual(json.loads(clean.stdout)["plan"]["paths"], ["docs/dst.md"])
+
     def test_truncated_nul_list_cannot_narrow_the_plan(self):
         Path("tmp").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir="tmp") as folder:

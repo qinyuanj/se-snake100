@@ -80,6 +80,32 @@ class MutationGuardTest(unittest.TestCase):
         verify_baseline(run, self.scenario)
 
 
+class ExecutionVerifyGuardTest(unittest.TestCase):
+    def report(self):
+        counts = {"right": 10, "wrong": 0, "ignored": 0, "exceptions": 0, "tableFailures": 0}
+        page = {"path": "ReviveShop.PaidRevive", "status": "pass", "counts": counts, "blocks": []}
+        server = {"exceptions": [], "launchFailure": None, "exitCode": 0}
+        return Execution(0, {"servers": [server], "pages": [page], "counts": {"right": 10}})
+
+    def test_transport_and_assertion_failures_are_independent_signals(self):
+        expected = {"ReviveShop.PaidRevive": 10}
+        self.assertEqual(self.report().verify(expected), 10)
+        cases = {
+            "exceptions only": ("SPEC_TRANSPORT",
+                                lambda run: run.run["servers"][0].update(exceptions=["boom"])),
+            "launch failure only": ("SPEC_TRANSPORT",
+                                    lambda run: run.run["servers"][0].update(launchFailure="launch failed")),
+            "ignored assertion": ("SPEC_ASSERTION",
+                                  lambda run: run.run["pages"][0]["counts"].update(ignored=1)),
+        }
+        for label, (code, alter) in cases.items():
+            with self.subTest(label=label):
+                run = self.report()
+                alter(run)
+                with self.assertRaisesRegex(SpecFailure, f"^{code}:"):
+                    run.verify(expected)
+
+
 class SuiteGuardTest(unittest.TestCase):
     def test_assertion_floor_requires_a_positive_integer_and_allows_one(self):
         path = page_file(REPO / PAGES, "ReviveShop.StaleRevive")
