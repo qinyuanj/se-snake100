@@ -108,6 +108,32 @@ local function discover(directory, visit)
   assert(count > 0, "没有找到测试：" .. directory)
 end
 
+local function manifest(group, path)
+  group.paths[path] = true
+  local file = assert(io.open(path, "rb"))
+  local text = file:read("a")
+  file:close()
+  return assert(require("dkjson").decode(text))
+end
+
+local function specifications(files, graph)
+  files.agnesse = graph.closure("tools/agnesse/worker.lua")
+  local pages = manifest(files.agnesse, "specs/agnesse/manifest.json")
+  assert(next(pages.pages), "规格清单为空")
+  files.agnesse.paths["specs/agnesse/" .. pages.suite .. ".md"] = true
+  for page in pairs(pages.pages) do
+    assert(page:match("^[%w_]+[.][%w_.]+$"), "非法规格页：" .. page)
+    files.agnesse.paths["specs/agnesse/" .. page:gsub("%.", "/") .. ".md"] = true
+  end
+  files.fixed = graph.closure("tools/dst.lua")
+  local seeds = manifest(files.fixed, "specs/dst/manifest.json")
+  assert(next(seeds), "固定回归清单为空")
+  for _, seed in pairs(seeds) do
+    assert(seed.path:match("^specs/dst/[%w_/-]+%.json$"), "非法固定回归路径")
+    files.fixed.paths[seed.path] = true
+  end
+end
+
 function M.resolve(paths, event)
   local plan = M.plan(paths, event)
   local graph, required = scope.new_graph("."), {}
@@ -132,8 +158,7 @@ function M.resolve(paths, event)
       local closure = graph.closure(path)
       if scope.matches_scope(closure, target) then files.unit[path] = closure end
     end)
-    files.agnesse = graph.closure("tools/agnesse/worker.lua")
-    files.fixed = graph.closure("tools/dst.lua")
+    specifications(files, graph)
   end
   for id, entries in pairs(files) do
     if required[id] then assert(next(entries), "必跑项为空：" .. id) end

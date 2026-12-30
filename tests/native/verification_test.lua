@@ -19,13 +19,34 @@ describe("改动集验证计划", function()
     assert.is_table(client.unit["tests/unit/snake/hud_panel_test.lua"])
     assert.is_nil(client.unit["tests/unit/snake/purchase_test.lua"])
     assert.is_nil(client.unit["tests/native/shard_runner_test.lua"])
-    assert.is_true(client.fixed.uncertain)
     assert.is_true(client.agnesse.paths["tools/agnesse/worker.lua"])
     local tools = verification.resolve({ "tools/docs.lua" })
     assert.is_table(tools.unit["tests/native/smoke_test.lua"])
     assert.is_nil(tools.unit["tests/native/ci_scope_test.lua"])
     assert.is_nil(tools.unit["tests/unit/snake/purchase_test.lua"])
     assert.is_true(tools.transport["tests/native/shard_runner_test.lua"])
+  end)
+
+  it("默认全域包含私有宿主的传递依赖、规格页和全部固定种子", function()
+    local files = verification.resolve({ "server/gate/purchase.lua" })
+    for _, group in ipairs({ files.agnesse, files.fixed }) do
+      assert.is_false(group.uncertain, group.reason)
+      for _, path in ipairs({
+        "tests/support/dst_host.lua", "tests/support/host_test_helpers.lua", "tests/support/server_gate_harness.lua",
+        "client/gate/api.lua", "server/gate/purchase.lua", "common/arena_messages/api.lua", "common/arena_rules/api.lua",
+      }) do
+        assert.is_true(group.paths[path], path)
+      end
+    end
+    for _, page in ipairs({ "PaidRevive", "StaleRevive", "CallbackRace", "LeaderboardRetry", "AccountRetry",
+      "PurchasePaidQueue" }) do
+      assert.is_true(files.agnesse.paths["specs/agnesse/ReviveShop/" .. page .. ".md"], page)
+    end
+    for _, seed in ipairs({ "paid-revive-exclusive", "paid-revive-old-generation", "paid-revive-old-session",
+      "callback-first", "disconnect-first", "leaderboard-retry", "account-before", "account-unknown",
+      "late-callback", "unknown-retry" }) do
+      assert.is_true(files.fixed.paths["specs/dst/" .. seed .. ".json"], seed)
+    end
   end)
 
   it("空改动取全量，非法路径、必跑缺项及擅改跳过理由不生成有效计划", function()

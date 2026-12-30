@@ -118,7 +118,8 @@ def selection(document, opts, files):
         active = profiles[opts.profile]
     groups = document["files"]
     base = (executable("lua"), Path(sys.executable), Path("tools/verify.py"), Path("tools/verification_runner.py"),
-            Path("tools/verification.lua"), Path("tools/ci_scope.lua"), Path("tools/lua_scan.lua"))
+            Path("tools/verification.lua"), Path("tools/ci_scope.lua"), Path("tools/lua_scan.lua"),
+            Path("tools/sha256.lua"))
     runner = (*base, Path(".busted"), Path("tests/native/helper.lua"), Path("tools/fast_runner.lua"))
     for group in active:
         if group == "emmy":
@@ -136,14 +137,11 @@ def selection(document, opts, files):
                     dependencies = tuple(map(Path, closure["paths"]))
                     yield Check(name, "L1", command, (*runner, *dependencies), closure["uncertain"])
         else:
-            spec = "dst" if group == "fixed" else "agnesse"
-            inputs = (*base, Path(f"specs/{spec}/manifest.json"),
-                      *(path for path in files if path.as_posix().startswith(
-                          ("client/", "server/", "common/", "tests/support/", "tests/agnesse/",
-                           f"specs/{spec}/", "tools/agnesse/", "tools/dst.lua"))))
+            inputs = (*base, *map(Path, groups[group]["paths"]))
             if group == "agnesse":
                 command = (sys.executable, "tools/agnesse/run.py", "run")
-                inputs += runtime_inputs()
+                inputs += (*runtime_inputs(), *(path for path in files if path.as_posix().startswith(
+                    ("tools/agnesse/", "specs/agnesse/", "tests/agnesse/"))))
             else:
                 command = ("lua", "tools/dst.lua", "fixed")
             yield Check(group, "L2", command, inputs, groups[group]["uncertain"])

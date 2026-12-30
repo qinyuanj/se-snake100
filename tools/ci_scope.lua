@@ -188,6 +188,17 @@ local function scan_direct_deps(root, rel_file, src, depth)
   return { deps = deps, uncertain = uncertain, reason = reason }
 end
 
+local function host_dependencies(source)
+  source = source:gsub("\r\n", "\n")
+  local loader = source:match("local function isolated_environment%(%)%s.-\nend\n")
+  if not loader or require("tools.sha256").hex(loader) ~=
+    "fe377e5b941d80c84166a4500c9686dda1d462e79524f1f891156d3962336dea" then return source end
+  local body = source:gsub("local function isolated_environment%(%)%s.-\nend\n", "", 1)
+    :gsub("local env = isolated_environment%(%)", "", 1):gsub("%f[%w_]env%.require%(", "require(")
+  if body:find("%f[%w_]env%f[^%w_]") or body:find("isolated_environment") then return source end
+  return body
+end
+
 function M.new_graph(root)
   local base = (root or "."):gsub("\\", "/"):gsub("/+$", "")
   base = base == "" and "." or base
@@ -199,6 +210,7 @@ function M.new_graph(root)
     local src = read_text(base .. "/" .. rel)
     if not src then memo[rel] = uncertain_dep("无法读取 " .. rel)
     else
+      if rel == "tests/support/dst_host.lua" then src = host_dependencies(src) end
       local ok, res = pcall(scan_direct_deps, base, rel, src)
       memo[rel] = (ok and type(res) == "table") and res or uncertain_dep("扫描异常: " .. tostring(res))
     end
