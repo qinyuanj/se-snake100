@@ -25,7 +25,7 @@
 
 测试按四级阶梯选用：
 
-1. **日常极速与本地 `pre-commit`**：`lua tools/cli.lua test quick --compact`（`pre-commit` 同时执行 `lua tools/cli.lua emmylua`）。仅运行受改动影响的 L1–L3 轻量测试；工具链（`tools/`、`.github/`、`tests/native/`、`tests/support/` 与根配置）零改动时跳过已通过的 L5 子进程测试，有改动则自动 Fail-Closed 补跑；重型 L4 `tests/integration/` 下放至本地按需与 PR CI。
+1. **日常极速与本地 `pre-commit`**：编辑用 `python tools/verify.py edit`；新安装的钩子用 `python tools/verify.py precommit --staged`，在轻量静态与单测之外增加 EmmyLua、命中的 AgNesse 规格与固定回归。先按[验证计划与基准](docs/verification-plan.md)准备运行时。`lua tools/cli.lua test quick --compact` 仅为旧车道兼容入口，不代替新钩子。
 2. **重集成 / 工具全检**：`lua tools/cli.lua test integration --compact`（专跑跨模块宿主与整房集成）；改动 `tools/` 或需含 L5 时跑 `lua tools/cli.lua test fast --compact` 加 `lua tools/cli.lua emmylua`。
 3. **全量双运行器**：PR 合并前或大改后分别运行 `lua tools/cli.lua test full --no-cache --compact` 和 `busted --run=full`。两边的 failure、error、pending 必须为零，successes 总数必须一致。CI 范围路由（`tools/ci_scope.lua`）由静态依赖闭包自动推导单端归属，不再手工维护白名单。
 4. **实机试玩冒烟（按改动面分层触发）**：纯逻辑改动免跑；涉及 `client/gate`、`server/gate`、资产或 UI 布局的 PR 合并前跑 `smoke --tier quick`，按需加跑 `core`（玩法/特效）或 `matrix`（UI 多画幅）；`pointer` 仅在改动输入/窗口交互或发版验收时人工前台触发。
