@@ -15,6 +15,17 @@ def cli(*args):
 
 
 class Plan(unittest.TestCase):
+    def test_truncated_nul_list_cannot_narrow_the_plan(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            path = Path(folder) / "changes"
+            path.write_bytes(b"docs/dst.md")
+            self.assertNotEqual(cli("plan", "--files-nul", str(path)).returncode, 0)
+            path.write_bytes(b"docs/dst.md\0server/gate/purchase.lua\0")
+            result = cli("plan", "--files-nul", str(path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["plan"]["domain"], "full")
+
     def test_generator_exit_zero_with_empty_plan_is_not_success(self):
         Path("tmp").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir="tmp") as folder:

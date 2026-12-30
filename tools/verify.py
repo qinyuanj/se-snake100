@@ -32,6 +32,8 @@ def arguments():
 
 
 def names(text):
+    if text and not text.endswith("\0"):
+        raise ValueError("改动清单缺少末尾 NUL")
     return text.removesuffix("\0").split("\0") if text else []
 
 
