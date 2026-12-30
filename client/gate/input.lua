@@ -26,14 +26,16 @@ local next_id = 0
 local function is_finite(v) return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge end
 
 ---@param options table?
+---@param random_int? fun(lower: integer, upper: integer): integer
 ---@return ClientInput
-function Input.new(options)
+function Input.new(options, random_int)
   local send = (options or {}).send
   if send ~= nil and type(send) ~= "function" then error("Input.new 的 send 必须是函数", 2) end
   next_id = next_id + 1
   -- 持久化 processed_requests 跨会话去重，默认请求前缀须跨 Input 实例与客户端重进均不同。
-  local prefix = "c" .. tostring(math.random(100000000, 999999999))
-    .. tostring(math.random(100000000, 999999999)) .. "-" .. tostring(next_id)
+  local draw = random_int or math.random
+  local prefix = "c" .. tostring(draw(100000000, 999999999))
+    .. tostring(draw(100000000, 999999999)) .. "-" .. tostring(next_id)
   return setmetatable({
     _send = send, _gate = Protocol.CommandGate.new(), _tick = 0, _elapsed_ticks = 0, _seq = 0,
     _request_prefix = prefix, _pending_direction = false, _pending_x = 0, _pending_y = 0,

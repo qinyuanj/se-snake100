@@ -165,6 +165,26 @@ local function make_harness(opts)
 end
 
 describe("server.gate Purchase 纯用例状态机 L3 单测", function()
+  it("同拍超时和下一拍到期的重试均按账号内请求标识排序，不依赖商品哈希顺序", function()
+    for _, ids in ipairs({ { "b", "a" }, { "a", "b" } }) do
+      local sent = {}
+      local harness = make_harness({ on_send_receipt = function(receipt)
+        sent[#sent + 1] = receipt.request_id
+        return #sent > 2
+      end })
+      for index, product in ipairs({ UP.SIZE, UP.SPEED }) do
+        assert.is_true(harness.purchase:request_purchase(harness.player, "acc-1", {
+          request_id = ids[index], product = product,
+        }))
+      end
+      harness.purchase:advance(15)
+      assert.are.same({ "a", "b" }, sent)
+      harness.purchase:advance(1)
+      assert.are.same({ "a", "b", "a", "b" }, sent)
+      harness.purchase:dispose()
+    end
+  end)
+
   it("同商品槽位互斥、跨商品与付费复活可并行发起，超时释放后迟到付款仍幂等补入账且重复回调去重", function()
     local h = make_harness()
     local ok, st = h.purchase:request_purchase(h.player, "acc-1", { request_id = "r-size-1", product = UP.SIZE })

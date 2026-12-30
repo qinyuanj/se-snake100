@@ -42,6 +42,19 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
 
   after_each(cleanup)
 
+  it("榜单增量 ID 使用挂载时宿主随机流给出的运行期 nonce", function()
+    HH.with_gm_enabled(function()
+      assert(Host.mount(function(lower, upper)
+        assert.are.same({ 1, 2147483647 }, { lower, upper })
+        return 197
+      end))
+    end)
+    local store, player = HH.spawn_waiting_player(fake, 0, COIN_P)
+    HH.complete_paid_revive(fake, player, MD.PARADISE_COIN)
+    fake:advance_time(STEP_S)
+    assert.matches("^ld:197:revives:%d+:acc%-1:1$", store.data["acc-1"].processed_leaderboard_delta_order[1])
+  end)
+
   local function y_tasks()
     local resume
     resume, close_tasks = HH.install_yielding_task(fake)
