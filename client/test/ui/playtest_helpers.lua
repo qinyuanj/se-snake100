@@ -57,6 +57,48 @@ function Helpers.assert_font_min(r, name, node, min_size)
   r:assert(name .. "_font_ok", node ~= nil and type(node.FontSize) == "number" and node.FontSize >= (min_size or 12))
 end
 
+function Helpers.assert_text_fits(r, node)
+  local widest = 0
+  local service = assert(game:GetService("TextService"))
+  local measure = assert(Helpers.prop(service, "GetTextSize"))
+  assert(type(measure) == "function")
+  for line in node.Text:gmatch("[^\n]+") do
+    local size = assert(measure(service, line, node.FontSize, node.Font))
+    r:assert(node.Name .. "_measured", size.x > 0 and size.y > 0)
+    widest = math.max(widest, size.x)
+  end
+  local detail = string.format("node=%s text_width=%s box=%s font=%s", node.Name, widest, node.Size.x, node.FontSize)
+  print("[TEST:GEOM] " .. detail)
+  r:assert(node.Name .. "_width", widest > 0 and widest <= node.Size.x, detail)
+end
+
+function Helpers.assert_combat_safe(r, node, mirrored)
+  local size = assert(TF.rootNode).Size
+  local frame = UiKit.Layout.new_frame()
+  if mirrored then frame.preferences.handedness = "left" end
+  assert(UiKit.Layout.compute_into(size.x, size.y, frame))
+  Helpers.assert_inside(r, node, nil, node.Name)
+  local left, top = node.Position.x, size.y - node.Position.y - node.Size.y
+  for _, key in ipairs({ "core_top_left", "core_top_right", "scene_core", "joystick" }) do
+    local area = frame[key]
+    r:assert(node.Name .. "_avoids_" .. key, left >= area.x + area.w or top >= area.y + area.h
+      or left + node.Size.x <= area.x or top + node.Size.y <= area.y)
+  end
+end
+
+function Helpers.node_ids()
+  local ids = {}
+  for _, item in ipairs(assert(TF.rootNode):GetDescendants()) do ids[assert(item.UnitId)] = true end
+  return ids
+end
+
+function Helpers.assert_stable(r, before)
+  local after = Helpers.node_ids()
+  for id in pairs(after) do assert(before[id], "新增 UI 节点 " .. tostring(id)) end
+  for id in pairs(before) do assert(after[id], "丢失 UI 节点 " .. tostring(id)) end
+  r:assert("stable_node_ids", next(after) ~= nil)
+end
+
 local function rgb_near(cr, cg, cb, exp, tol)
   if exp == nil or type(cr) ~= "number" or type(cg) ~= "number" or type(cb) ~= "number" then return false end
   local er, eg, eb = exp.r or exp[1], exp.g or exp[2], exp.b or exp[3]
@@ -187,7 +229,7 @@ function Helpers.enter_arena_steps(click_delay, wait_delay, opts, tail_steps)
   opts = opts or {}
   local steps = {
     TF.scene(opts.scene or "选色入场"),
-    Helpers.click_step("select_color", "color_" .. tostring(opts.color_index or 3) .. "_button", click_delay),
+    Helpers.click_step("select_color", "color_" .. tostring(opts.color_index or 3) .. "_card", click_delay),
     { name = "wait_enter", delay = wait_delay, fn = function(r)
       if opts.immortal then Helpers.ensure_dev_immortal(opts.immortal) end
       if opts.require_gm then r:assert("gm_enabled_in_dev_build", Kernel.DevConfig.GM_ENABLED == true) end

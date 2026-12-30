@@ -181,10 +181,9 @@ local VisualConfig = {
     ShieldBreak = "5078", DangerWarning = "5132", SkillTrigger = "14838",
   }),
   ICONS = uri_map("official://image/", {
-    InkBomb = "16577", InkBombWarning = "16577", InkBombProjectile = "16577", InkBombExplosion = "16577",
-    FireRing = "14008", MudSwamp = "21675", MudSwampLanding = "21675", MudSwampPool = "21675",
-    Scalpel = "15803", ScalpelSlash = "15803",
-    GoldenBell = "14095", GoldenBellShield = "14095", DisguiseMine = "14107",
+    InkBombWarning = "16577", InkBombProjectile = "16577", InkBombExplosion = "16577",
+    FireRing = "14008", MudSwampLanding = "21675", MudSwampPool = "21675",
+    ScalpelSlash = "15803", GoldenBellShield = "14095",
   }),
   APPEARANCE = {
     SnakeHead = app("sphere", 1.0, nil, 1, true, "solid", nil, 0),

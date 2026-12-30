@@ -1022,7 +1022,7 @@ describe("客户端尾部尖峰确定性回归", function()
       })
     ))))
     assert.are.equal('line1\n"quoted"\\slash', escaped_msg.text)
-    local bad, bad_err = Protocol.decode('{"version":3,"channel":"snake:command","type":"enter_room","seq":1,"request_id":"bad\nctrl"}')
+    local bad, bad_err = Protocol.decode('{"version":4,"channel":"snake:command","type":"enter_room","seq":1,"request_id":"bad\nctrl"}')
     assert.is_nil(bad)
     assert.are.equal(Protocol.ERRORS.MALFORMED_WIRE, bad_err)
 

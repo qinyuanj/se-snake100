@@ -8,6 +8,7 @@ local ArenaViewApi = require("client.arena_view.api")
 local Spoke = require("common.packages.spoke.api")
 
 local Bootstrap, T, CH = {}, UiKit.Tokens, Protocol.CHANNELS
+local last_color_by_account = {}
 ---@type ClientBootstrapSession?
 local active_session = nil
 ---@type fun(s: ClientBootstrapSession)
@@ -18,6 +19,8 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 416
 local PREWARM_BUDGET_S, PREWARM_MAX_PER_FRAME, PREWARM_MAX_FRAME_DT_S = 0.0025, 6, 0.025
+-- 自然刷新池 100 件中技能类权重占 20%，满额约 20 件；为阵亡爆出等场景留出余量后作为启动预建上限。
+local SCENE_SKILL_POOL_LIMIT = 24
 -- 实机高频及技能拾取物 RenderUnit 错峰预热目标（总计 352 <= RENDER_POOL_CAPACITY 416，避免爆豆、技能入镜与切视野触发 CreateUnit 尖峰）。
 ---@type string[]
 local PREWARM_MESHES = {
@@ -64,7 +67,11 @@ end
 
 local function safe_release(obj)
   local fn = obj ~= nil and (obj.Disconnect or obj.RemoveFromParent or obj.Destroy or obj.dispose) or nil
-  if fn ~= nil then fn(obj) end
+  if fn == nil then return true end
+  local ok, res, err = pcall(fn, obj)
+  if not ok then return false, tostring(res) end
+  if res == false then return false, err or "release_failed" end
+  return true
 end
 
 local function retain(list, rel, res)
@@ -73,10 +80,28 @@ local function retain(list, rel, res)
 end
 
 local function release_all(list)
-  while #list > 0 do
-    local res, rel = table.remove(list), table.remove(list)
-    pcall(rel, res)
+  local all_ok, first_err, keep, n = true, nil, {}, #list
+  for i = n, 2, -2 do
+    local rel, res = list[i - 1], list[i]
+    local ok, done, err = pcall(rel, res)
+    if not (ok and done ~= false) then
+      all_ok = false
+      keep[i - 1], keep[i] = rel, res
+      if first_err == nil then
+        if not ok then first_err = tostring(done)
+        elseif type(err) == "string" and #err > 0 then first_err = err
+        elseif type(done) == "string" and #done > 0 then first_err = done
+        else first_err = "release_failed" end
+      end
+    end
   end
+  for i = n, 2, -2 do list[i - 1], list[i] = nil, nil end
+  if not all_ok then
+    for i = 1, n, 2 do
+      if keep[i] ~= nil then list[#list + 1], list[#list + 2] = keep[i], keep[i + 1] end
+    end
+  end
+  return all_ok, first_err
 end
 
 local function resolve_world(need_cam)
@@ -233,6 +258,7 @@ UiNode.__index = UiNode
 
 -- 统一逻辑左上原点换算为引擎左下原点：顶层节点相对屏高，容器子节点相对父容器高。
 local function apply_position(ad)
+  if ad._parent_adapter and ad._parent_adapter._list then return true end
   local parent, layout = ad._parent_adapter, ad._factory._layout
   local ch = parent ~= nil and parent._height or (layout ~= nil and layout.height or 0)
   local x, y = ad._logical_x, ad._logical_y
@@ -288,6 +314,10 @@ function UiNode:set_visible(v)
   return (self._label == nil or self._label:set_visible(v)) and ok
 end
 
+function UiNode:set_enabled(v)
+  return write_ui(self, "Enabled", nil, v)
+end
+
 function UiNode:set_disabled(dis)
   if not self._is_button then return write_ui(self, "TouchEnabled", nil, dis ~= true) end
   self._disabled = dis == true
@@ -318,6 +348,10 @@ function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTou
 ---@field _parent unknown
 ---@field _world table
 ---@field _layout { width: number, height: number }
+---@field layout_frame ClientUiLayoutFrame?
+---@field layout_preferences SpokeState?
+---@field right_joystick ClientEuiNode?
+---@field change_preferences fun(value: table)?
 ---@field _cleanups unknown[]
 ---@field _session ClientBootstrapSession?
 ---@field _slot_key string?
@@ -360,7 +394,7 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   local node = fac:_create_unit(unit_type, values)
   if node == nil then return nil end
   local ad = setmetatable({
-    _factory = fac, _node = node, _parent_adapter = p_ad,
+    _factory = fac, _node = node, _parent_adapter = p_ad, _list = unit_type == "EUIListView",
     _logical_x = 0, _logical_y = 0, _width = 0, _height = 0, _fields = {}, _stretch = stretch,
   }, UiNode)
   if p_ad ~= nil then
@@ -370,7 +404,19 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   return ad
 end
 
-function EuiUiFactory:create_container(n, o) return create_unit_node(self, "EUILayout", n, o, T.Z.HUD_BG, {}) end
+function EuiUiFactory:create_container(name, opts)
+  if not (opts and opts.scroll) then return create_unit_node(self, "EUILayout", name, opts, T.Z.HUD_BG, {}) end
+  local direction = Enums and Enums.EUIScrollDirection
+  return create_unit_node(self, "EUIListView", name, opts, T.Z.MODAL_CONTENT, {
+    ScrollDirection = direction and direction.Vertical, ScrollEnabled = true, ClippingEnabled = true,
+    TouchEnabled = true, BounceEnabled = false, ItemsMargin = 0, BackgroundOpacity = 0,
+  })
+end
+
+function UiNode:reset_scroll()
+  if self._node.ScrollToPercent then return pcall(self._node.ScrollToPercent, self._node, 0, 0, false) end
+  return true
+end
 
 function EuiUiFactory:create_label(name, opts)
   local o, E = type(opts) == "table" and opts or {}, Enums
@@ -429,8 +475,7 @@ function EuiUiFactory:_stop_panel_writes() self._writes_stopped = true end
 
 function EuiUiFactory:dispose()
   self._disposed, self._writes_stopped = true, true
-  release_all(self._cleanups)
-  return true
+  return release_all(self._cleanups)
 end
 
 function EuiUiFactory:_flush_panel() if self._session and self._slot_key then flush_control(self._session) end end
@@ -584,9 +629,12 @@ local function sync_pickup_halo(self, desc, us, defer_show)
       fresh = true
     end
   end
-  if fresh or self._halo_r ~= color.r or self._halo_g ~= color.g or self._halo_b ~= color.b then
-    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(color.r, color.g, color.b))
-    self._halo_r, self._halo_g, self._halo_b = color.r, color.g, color.b
+  local skill = T.SKILLS[desc.pickup_kind]
+  local red, green, blue = color.r, color.g, color.b
+  if skill then red, green, blue = skill.color[1], skill.color[2], skill.color[3] end
+  if fresh or self._halo_r ~= red or self._halo_g ~= green or self._halo_b ~= blue then
+    pcall(write_raw, hu, "ModelColor1", nil, Color3.FromRGB(red, green, blue))
+    self._halo_r, self._halo_g, self._halo_b = red, green, blue
   end
   if fresh or self._halo_alpha ~= alpha then
     pcall(write_raw, hu, "ModelAlpha", nil, alpha)
@@ -708,6 +756,99 @@ function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
   end
 end
 
+local SceneSkills = {}
+
+function SceneSkills.build(factory, manager, slot_id)
+  local name, size = "skill_scene_" .. slot_id, UiKit.Layout.SCENE_SKILL_SIZE
+  local pos = new_vec3(0, 0, 0)
+  local root = assert(manager:CreateSceneNodeAtPosition(pos, {
+    Name = name, Visible = false, TouchEnabled = false, SwallowTouchEnabled = false,
+    AutoScaleEnabled = false,
+  }), name)
+  retain(factory._cleanups, safe_release, root)
+  root.Anchor = Vector2.New(0.5, 0)
+  root.Size = Vector2.New(size, size)
+  local icon = assert(factory:create_image(name .. "_icon", {
+    parent = root, image = T.ASSET.CIRCLE, color = T.COLOR.TINT_WHITE, z_order = T.Z.HUD_ACCENT,
+  }), name .. "_icon")
+  assert(icon:set_size(size, size) and icon:set_visible(true), name .. "_icon")
+  local marks = {}
+  for index = 1, T.SKILL_MARK_COUNT do
+    local mark_name = name .. "_icon_mark_" .. index
+    marks[index] = assert(factory:create_image(mark_name, {
+      parent = icon, image = T.ASSET.BLOCK, z_order = T.Z.HUD_ACCENT + index,
+    }), mark_name)
+  end
+  return { root = root, pos = pos, icon = icon, marks = marks }
+end
+
+function SceneSkills.create(pool)
+  local slot_id = (pool.next_id or 0) + 1
+  pool.next_id = slot_id
+  local factory = new_ui_factory(nil, pool.world, 0, 0)
+  local ok, slot = pcall(SceneSkills.build, factory, pool.manager, slot_id)
+  if not ok then
+    local disposed, derr = factory:dispose()
+    if not disposed then retain(pool.cleanups, EuiUiFactory.dispose, factory) end
+    print("场景技能图标创建失败，保留模型: " .. tostring(slot) .. (disposed and "" or ("（释放待重试：" .. tostring(derr) .. "）")))
+    return nil
+  end
+  pool.count = pool.count + 1
+  retain(pool.cleanups, EuiUiFactory.dispose, factory)
+  return slot
+end
+
+function SceneSkills.release(handle)
+  local slot = handle._skill_scene
+  if not slot then return end
+  slot.root.Visible = false
+  local free = handle._factory._scene_skills.free
+  free[#free + 1], handle._skill_scene = slot, nil
+end
+
+function SceneSkills.paint(slot, spec)
+  if not slot.icon:set_image(spec.icon) then return false end
+  for index, node in ipairs(slot.marks) do
+    local layer = spec.marks[index]
+    if layer then
+      local left, top, width, height = UiKit.Layout.skill_mark_rect(layer, UiKit.Layout.SCENE_SKILL_SIZE)
+      if not (node:set_image(layer[1]) and node:set_rgba(layer[2])
+        and node:set_size(width, height) and node:set_position(left, top)) then return false end
+    end
+    if not node:set_visible(layer ~= nil) then return false end
+  end
+  return true
+end
+
+function SceneSkills.sync(handle, desc, units)
+  local pool = handle._factory._scene_skills
+  if not pool then return end
+  local skill = desc.pickup_kind or desc.skill
+  local spec = T.SKILLS[skill]
+  if not spec then return SceneSkills.release(handle) end
+  local slot = handle._skill_scene
+  local show = not slot
+  if not slot then
+    slot = #pool.free > 0 and table.remove(pool.free) or nil
+    if not slot then return end
+    handle._skill_scene = slot
+  end
+  if slot.skill ~= skill then
+    if not SceneSkills.paint(slot, spec) then
+      slot.skill, slot.root.Visible = nil, false
+      return
+    end
+    slot.skill, show = skill, true
+  end
+  local px, py, pz = desc.x_m * units, desc.height_m * units, desc.y_m * units
+  if slot.x ~= px or slot.y ~= py or slot.z ~= pz then
+    slot.pos = write_vec3(slot.pos, px, py, pz)
+    slot.root.Position = slot.pos
+    slot.x, slot.y, slot.z = px, py, pz
+  end
+  if show then slot.root.Visible = true end
+end
+
 function WorldRenderHandle:update(desc, defer_show)
   local mesh_ch, units, p, fb = false, self._units, desc.mesh_id, desc.fallback_mesh_id
   local unit_meshes = self._unit_meshes
@@ -746,6 +887,7 @@ function WorldRenderHandle:update(desc, defer_show)
     end
   end
   local us, count = self._factory._meters_to_units, #units
+  if desc.kind == "HeldSkill" or desc.kind == "Pickup" then SceneSkills.sync(self, desc, us) end
   local cal = PickupPose.resolve_calibration(desc.kind, desc.appearance_key)
   if cal ~= nil and count == 1 and (app == nil or app == cal.mesh_id) then
     local sc = cal.scale * us
@@ -897,7 +1039,11 @@ end
 
 local function dispose_visual_pool(fac)
   fac._disposing = true
-  local all_ok = true
+  local all_ok, first_err = true, nil
+  if fac._scene_skills then
+    local ok, err = release_all(fac._scene_skills.cleanups)
+    if not ok then all_ok, first_err = false, err end
+  end
   local buckets = fac._pool_buckets
   if buckets ~= nil then
     for key, list in pairs(buckets) do
@@ -907,6 +1053,7 @@ local function dispose_visual_pool(fac)
         if not destroy_raw_unit(entry.unit) then
           rem[#rem + 1] = entry
           all_ok = false
+          first_err = first_err or "destroy_failed"
         else
           fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
         end
@@ -921,14 +1068,16 @@ local function dispose_visual_pool(fac)
       if not destroy_raw_unit(failed[i]) then
         rem[#rem + 1] = failed[i]
         all_ok = false
+        first_err = first_err or "destroy_failed"
       end
     end
     fac._pool_failed_destroy = rem
   end
-  return all_ok
+  return all_ok, first_err
 end
 
 local function destroy_handle_raw(self)
+  SceneSkills.release(self)
   unregister_animated(self)
   local halo_ok = clear_pickup_halo(self, true)
   self._anim_cal, self._last_anim_time = nil, nil
@@ -945,6 +1094,7 @@ local function destroy_handle_raw(self)
 end
 
 function WorldRenderHandle:destroy()
+  SceneSkills.release(self)
   unregister_animated(self)
   local halo_ok = clear_pickup_halo(self, false)
   self._anim_cal, self._last_anim_time = nil, nil
@@ -1209,6 +1359,8 @@ end
 ---@field key_d boolean
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
+---@field right_active boolean? -- 镜像右摇杆是否已完整激活并接管
+---@field native_off boolean? -- 镜像激活成功后原生摇杆是否已确认关闭
 ---@field buf_active boolean  -- UI 切态窗口内是否缓冲了未送出的摇杆方向
 ---@field buf_x number        -- 切态缓冲世界方向 X
 ---@field buf_z number        -- 切态缓冲世界方向 Z
@@ -1313,7 +1465,7 @@ local function resolve_wasd_field(input_obj)
 end
 
 ---@return boolean
-local function is_space_key_input(input_obj)
+local function is_keyboard_input(input_obj, key)
   if input_obj == nil then return false end
   ---@type boolean, unknown, unknown
   local ok, input_type, key_code = pcall(read_input_key, input_obj)
@@ -1323,7 +1475,7 @@ local function is_space_key_input(input_obj)
   local kb = uit and uit.Keyboard
   if kb == nil or input_type ~= kb then return false end
   local kc = enums and enums.KeyCode
-  return kc ~= nil and kc.Space ~= nil and key_code == kc.Space
+  return kc ~= nil and key_code == kc[key]
 end
 
 local function sync_move_direction(s)
@@ -1402,7 +1554,7 @@ end
 
 local function sync_joystick_and_buffer_on_hud_enter(s)
   local mi = s.move_input
-  if mi == nil or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
+  if mi == nil or s.mirrored or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
   local vx, vy, len = read_joystick_snapshot(mi.uis)
   if vx ~= nil and vy ~= nil then
     local wx, wz = map_screen_direction(vx, vy, len, resolve_world(true))
@@ -1441,8 +1593,71 @@ local function project_joystick(s, vis)
   if not vis then clear_move_input(s) end
   local mi = s.move_input
   if mi == nil then return end
-  if mi.visible ~= vis then mi.visible, mi.synced = vis, false end
-  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", vis) end
+  local function fallback_right_hand()
+    local rj = s.right_joystick
+    if rj ~= nil then
+      pcall(rj.set_disabled, rj, true)
+      pcall(rj.set_enabled, rj, false)
+      pcall(rj.set_visible, rj, false)
+    end
+    if type(s.set_right_hand_preference) == "function" then
+      s.set_right_hand_preference()
+    else
+      if s.mirrored then
+        mi.buf_active = false
+        mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
+        sync_move_direction(s)
+      end
+      s.mirrored = false
+    end
+    mi.right_active, mi.native_off = false, false
+    mi.visible, mi.synced = nil, false
+  end
+  local mirrored = vis and s.mirrored == true
+  if mirrored and s.right_joystick == nil then
+    fallback_right_hand()
+    mirrored = false
+  end
+  if mirrored then
+    local rj = s.right_joystick
+    local activated = mi.right_active == true
+    if not activated then
+      -- 先完整激活右摇杆（Enabled/TouchEnabled/Visible 全部写成功），再允许关闭原生摇杆。
+      local enabled = rj:set_enabled(true) == true
+      local touch = rj:set_disabled(false) == true
+      local shown = rj:set_visible(true) == true
+      activated = enabled and touch and shown
+      if not activated then
+        fallback_right_hand()
+        mirrored = false
+      end
+    end
+    if mirrored then
+      local native_off = mi.native_off == true
+      if not native_off then
+        native_off = set_core_gui_enabled("Joystick", false) == true
+        mi.native_off = native_off
+      end
+      if not native_off then
+        fallback_right_hand()
+        mirrored = false
+      end
+    end
+    if mirrored then
+      mi.visible, mi.synced, mi.right_active = false, true, true
+      return
+    end
+  end
+  local rj = s.right_joystick
+  if rj ~= nil and (mi.right_active or not vis) then
+    pcall(rj.set_disabled, rj, true)
+    pcall(rj.set_enabled, rj, false)
+    pcall(rj.set_visible, rj, false)
+  end
+  mi.right_active, mi.native_off = false, false
+  local native = vis and not s.mirrored
+  if mi.visible ~= native then mi.visible, mi.synced = native, false end
+  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", native) end
 end
 
 local function hide_combat_banner(s)
@@ -1483,6 +1698,8 @@ local function apply_ui_feedback_cue(s, cue)
   elseif ct == "death_hold" then
     if s.auto_mount_enabled and not s.revive_waiting then
       s.death_hold_active = true
+      if s.skill_input ~= nil then s.skill_input.buf_active = false end
+      if s.hud_panel ~= nil then s.hud_panel:cancel_cast() end
       s.death_hold_started_s = s.clock_s
       s.death_hold_until_s = s.clock_s + (cue.hold_s or ArenaView.DEATH_HOLD_NORMAL_S)
       local cause_txt = cue.cause ~= nil and DEATH_CAUSE_TEXT[cue.cause] or nil
@@ -1536,6 +1753,8 @@ local function has_nearby_skill_pickup(view)
 end
 
 local function try_cast_held_skill(s, si)
+  if si == nil or si.last_cast_frame == s.update_frame or s.active_ui_mode ~= M_HUD
+    or s.release_capture or s.death_hold_active or not s.in_arena or s.revive_waiting then return false end
   local skill = s.held_skill
   if skill == nil or s.input == nil then return false end
   local ok, err = s.input:cast_skill(skill)
@@ -1548,7 +1767,7 @@ local function try_cast_held_skill(s, si)
     end
     return true
   end
-  if err == Protocol.VERDICTS.RATE_LIMITED then
+  if err == Protocol.VERDICTS.RATE_LIMITED and not si.buf_active then
     si.buf_active = true
     si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
   end
@@ -1565,7 +1784,7 @@ local function flush_skill_buffer(s)
   if active_session ~= s or s.input == nil or s.active_ui_mode ~= M_HUD or s.release_capture then return end
   if s.held_skill == nil then return end
   if si.last_cast_frame == s.update_frame then return end
-  try_cast_held_skill(s, si)
+  if s.hud_panel ~= nil then s.hud_panel:cast_skill() end
 end
 
 local function trigger_skill_cast(s, si)
@@ -1576,12 +1795,12 @@ local function trigger_skill_cast(s, si)
   end
   if si.last_cast_frame == s.update_frame then return end
   if s.active_ui_mode == M_HUD and not s.release_capture and s.held_skill ~= nil then
-    try_cast_held_skill(s, si)
+    if s.hud_panel ~= nil then s.hud_panel:cast_skill() end
     return
   end
   -- 150ms 条件技能预缓冲：仅在 HUD 切态过渡或 4m 内有地面技能拾取物时激活，杜绝空手误触误发。
-  if s.panel_intent == nil and not s.revive_waiting and not s.release_capture then
-    local transitioning = s.in_arena and s.active_ui_mode ~= M_HUD
+  if s.in_arena and s.panel_intent == nil and not s.revive_waiting and not s.release_capture then
+    local transitioning = s.active_ui_mode ~= M_HUD
     if transitioning or (s.arena_view ~= nil and has_nearby_skill_pickup(s.arena_view:view())) then
       si.buf_active = true
       si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
@@ -1593,7 +1812,13 @@ local function write_panel_states(s, view)
   if s.color_panel ~= nil then s.color_panel:Update(view) end
   local prev_waiting = s.revive_waiting
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
-  if s.revive_panel ~= nil then waiting = s.revive_panel:Update(view).visible end
+  local shop_closed = false
+  if s.revive_panel ~= nil then
+    local shopping = s.revive_panel:view().shop_source == "color"
+    local revive = s.revive_panel:Update(view)
+    shop_closed = shopping and revive.shop_source ~= "color"
+    waiting = revive.visible and revive.shop_source ~= "color"
+  end
   if waiting and not prev_waiting and s.death_hold_active and view.local_player ~= nil and view.local_player.revive ~= nil then
     local hold_s = ArenaView.resolve_death_hold_s(view.local_player.revive.total_ticks)
     local cap_until = (s.death_hold_started_s or s.clock_s) + hold_s
@@ -1610,18 +1835,23 @@ local function write_panel_states(s, view)
     end
   end
   local in_arena, confirmed, intent = snake ~= nil, s.color_confirmed or (snake ~= nil), s.panel_intent
+  if snake and not s.color_confirmed and s.local_account_id then
+    last_color_by_account[s.local_account_id] = snake.color_index
+  end
   if in_arena and s.death_hold_active then
     s.death_hold_active = false
     hide_combat_banner(s)
   end
   if waiting or not in_arena then intent = nil end
+  if waiting or in_arena ~= s.in_arena then s.board_open = false end
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
-  local changed = in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
-    or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
+  local cast_seq = snake and snake.skill_cast_seq or 0
+  local changed = shop_closed or in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
+    or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill or cast_seq ~= s.skill_cast_seq
   s.in_arena, s.color_confirmed, s.revive_waiting = in_arena, confirmed, waiting
-  s.panel_intent, s.release_capture, s.held_skill = intent, release, skill
+  s.panel_intent, s.release_capture, s.held_skill, s.skill_cast_seq = intent, release, skill, cast_seq
   if s.hud_panel ~= nil then s.hud_panel:Update(view) end
   if s.gm_panel ~= nil then s.gm_panel:Update(view) end
   if changed then mark_sync(s) end
@@ -1637,6 +1867,7 @@ local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel",
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
   local prev_mode = s.active_ui_mode
+  local overlay = mode == M_HUD and s.board_open
   if full then
     if s.release_capture then
       clear_move_input(s)
@@ -1648,7 +1879,7 @@ local function sync_panel_mode(s, mode, full)
     local hud = s.active_ui_mode == M_HUD
     for i = 1, #PANEL_SPECS do
       local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-      if mode ~= sp[2] and p ~= nil then
+      if mode ~= sp[2] and p ~= nil and not (overlay and sp[2] == M_LB) then
         if sp[2] == M_GM then
           p:set_mode(hud, false)
         else
@@ -1657,6 +1888,7 @@ local function sync_panel_mode(s, mode, full)
       end
     end
     if mode ~= M_HUD then
+      if s.skill_input ~= nil then s.skill_input.buf_active = false end
       project_joystick(s, false)
     end
   end
@@ -1664,7 +1896,8 @@ local function sync_panel_mode(s, mode, full)
   local hud_active = mode == M_HUD and s.active_ui_mode == M_HUD
   for i = 1, #PANEL_SPECS do
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and p ~= nil and not p:_projection_hidden() then return end
+    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and not (overlay and sp[2] == M_LB)
+      and p ~= nil and not p:_projection_hidden() then return end
   end
   if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then
     return
@@ -1672,20 +1905,24 @@ local function sync_panel_mode(s, mode, full)
   s.project_modal = false
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
-    if s.gm_panel ~= nil then s.gm_panel:set_mode(true, false) end
+    if s.gm_panel ~= nil then s.gm_panel:set_mode(not overlay, false) end
+    if overlay and s.leaderboard_panel then
+      s.leaderboard_panel:set_battle(true)
+      s.leaderboard_panel:set_visible(true)
+    end
     project_joystick(s, true)
   elseif mode == M_GM then
     if s.gm_panel ~= nil then s.gm_panel:set_mode(false, true) end
   else
     local ep = mode and ENTER_PANEL[mode] and s[ENTER_PANEL[mode]] or nil
+    if mode == M_LB and ep then ep:set_battle(false) end
     if ep ~= nil then ep:set_visible(true) end
   end
   local tog = s.leaderboard_toggle
   if tog ~= nil then
-    local show = mode == M_HUD or mode == M_LB or mode == M_GM
+    local show = not overlay and (mode == M_HUD or mode == M_COLOR or mode == M_GM)
     tog:set_visible(show)
     tog:set_disabled(not show)
-    tog:set_text(mode == M_LB and "关闭榜单" or "榜单")
   end
   s.active_ui_mode = mode
   if mode == M_HUD and prev_mode ~= M_HUD then
@@ -1694,12 +1931,42 @@ local function sync_panel_mode(s, mode, full)
   end
 end
 
+local function close_leaderboard(s)
+  if active_session ~= s or not s.board_open then return end
+  s.board_open = false
+  mark_sync(s)
+  flush_control(s)
+end
+
 local function refresh_resolution(s)
   local w, h = read_device_resolution()
   if w ~= nil and h ~= nil and (w ~= s.screen_w or h ~= s.screen_h) then
     s.screen_w, s.screen_h, s.relayout_dirty = w, h, true
     s.sync_rev:set(s.sync_rev:now() + 1)
   end
+end
+
+local function steer(s, mi, wx, wz)
+  mi.buf_active = false
+  mi.joy_active, mi.joy_x, mi.joy_z = wx ~= 0 or wz ~= 0, wx, wz
+  sync_move_direction(s)
+end
+
+local function mount_right_joystick(s, fac)
+  local node = create_unit_node(fac, "EUIJoystick", "right_joystick", nil, T.Z.HUD_ACCENT, {
+    Enabled = true, TouchEnabled = false, SwallowTouchEnabled = true,
+  })
+  if not node then return nil end
+  local connection = fac:connect(node._node.OnValueChanged, function(angle, distance)
+    local mi = s.move_input
+    if active_session ~= s or not s.mirrored or not mi or not mi.synced or s.active_ui_mode ~= M_HUD
+      or s.release_capture or not is_finite(angle) or not is_finite(distance) then return end
+    local radians = math.rad(angle)
+    local wx, wz = map_screen_direction(distance * math.sin(radians), distance * math.cos(radians),
+      distance, resolve_world(true))
+    if wx ~= nil then steer(s, mi, wx, wz) end
+  end)
+  if connection then fac.right_joystick = node end
 end
 
 local function mount_move_input(s, scope)
@@ -1720,7 +1987,7 @@ local function mount_move_input(s, scope)
   -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
   connect_sig(uis.JoystickStart, function() end)
   connect_sig(uis.JoystickMove, function(x, y, length)
-    if active_session ~= s or s.input == nil or s.move_input ~= mi then return end
+    if active_session ~= s or s.mirrored or s.input == nil or s.move_input ~= mi then return end
     local wx, wz = map_screen_direction(x, y, length, resolve_world(true))
     if wx == nil then return end
     if s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
@@ -1735,19 +2002,11 @@ local function mount_move_input(s, scope)
       end
       return
     end
-    mi.buf_active = false
-    if wx == 0 and wz == 0 then
-      mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
-    else
-      mi.joy_active, mi.joy_x, mi.joy_z = true, wx, wz
-    end
-    sync_move_direction(s)
+    steer(s, mi, wx, wz)
   end)
   connect_sig(uis.JoystickEnd, function()
-    if active_session ~= s or s.move_input ~= mi then return end
-    mi.buf_active, mi.buf_x, mi.buf_z = false, 0, 0
-    mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
-    sync_move_direction(s)
+    if active_session ~= s or s.mirrored or s.move_input ~= mi then return end
+    steer(s, mi, 0, 0)
   end)
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
     if s.death_hold_active and active_session == s then
@@ -1793,8 +2052,12 @@ local function mount_skill_input(s, scope)
   end
 
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
-    if game_processed == true or not is_space_key_input(input_obj) then return end
-    trigger_skill_cast(s, si)
+    if game_processed == true then return end
+    if s.board_open and is_keyboard_input(input_obj, "Escape") then
+      close_leaderboard(s)
+    elseif is_keyboard_input(input_obj, "Space") then
+      trigger_skill_cast(s, si)
+    end
   end)
   scope:on_cleanup(function()
     if s.skill_input == si then s.skill_input = nil end
@@ -1816,8 +2079,12 @@ local function create_leaderboard_toggle(s, fac)
   if btn == nil then return nil end
   local cb = function()
     local m = s.active_ui_mode
-    if active_session == s and s.leaderboard_panel ~= nil and (m == M_HUD or m == M_LB or m == M_GM) then
-      set_panel_intent(s, m ~= M_LB and M_LB or nil)
+    if active_session == s and s.leaderboard_panel and not s.board_open and not s.death_hold_active
+      and (m == M_HUD or m == M_COLOR or m == M_GM) then
+      s.board_open, s.panel_intent = true, nil
+      mark_sync(s)
+      flush_control(s)
+      if active_session == s and s.input then s.input:request_leaderboards() end
     end
   end
   return btn:on_click(cb) and btn or nil
@@ -1834,7 +2101,9 @@ local function create_gm_panel(s, fac)
   p = UiKit.GmPanel.new(fac, {
     on_open = function(open)
       local m = s.active_ui_mode
-      if active_session == s and (m == M_HUD or m == M_GM) then set_panel_intent(s, open and M_GM or nil) end
+      if active_session == s and not s.board_open and (m == M_HUD or m == M_GM) then
+        set_panel_intent(s, open and M_GM or nil)
+      end
     end,
     on_command = function(fields)
       if active_session ~= s or s.active_ui_mode ~= M_GM then return end
@@ -1899,22 +2168,27 @@ end
 ---@field spawn_prev_x number
 ---@field spawn_prev_y number
 ---@field feedback_runtime ClientFeedbackRuntime?
+---@field set_right_hand_preference fun()?
 
 local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPSHOT }
 local channel = Channel.new()
 ---@type ClientArenaView?
 local pending_render_dispose = nil
----@type fun(builder: ClientPanelScope, s: ClientBootstrapSession)
+local pending_render_dispose_error = nil
+---@type fun(builder: ClientPanelScope, s: ClientBootstrapSession, store: table?)
 local install_auto_mount
 
 local function dispose_arena_view(av)
   local ok, done, err = pcall(av.dispose, av)
   if ok and done then
-    pending_render_dispose = nil
+    pending_render_dispose, pending_render_dispose_error = nil, nil
     return true
   end
   pending_render_dispose = av
-  return false, err or "render_dispose_failed"
+  local why = ok and ((type(err) == "string" and #err > 0) and err
+    or (type(done) == "string" and #done > 0) and done or "render_dispose_failed") or tostring(done)
+  pending_render_dispose_error = why
+  return false, why
 end
 
 local function flush_ui(session)
@@ -1972,7 +2246,8 @@ end
 
 local function apply_receipt(s, msg)
   local panel = s.revive_panel
-  if panel ~= nil and panel:apply_receipt(msg) and panel:view().visible ~= s.revive_waiting then
+  if panel ~= nil and panel:apply_receipt(msg) and panel:view().shop_source ~= "color"
+    and panel:view().visible ~= s.revive_waiting then
     s.revive_waiting = panel:view().visible
     mark_sync(s)
   end
@@ -2100,7 +2375,9 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     else
       aid = Kernel.AccountToken.encode(aid)
     end
-    local av = assert(ArenaView.new({ local_account_id = aid, config = root.options.visual_config }))
+    local av = assert(ArenaView.new({
+      local_account_id = aid, config = root.options.visual_config, skill_specs = T.SKILLS,
+    }))
     s.local_account_id, s.arena_view = aid, av
     s.input = Input.new({ send = function(msg)
       if active_session ~= s then return false, "not_initialized" end
@@ -2140,8 +2417,9 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
       end
       if s.reconcile_dirty or s.modal_recheck then
         local holding_death = s.death_hold_active == true and s.clock_s < (s.death_hold_until_s or 0)
-        local mode = (s.revive_waiting and not holding_death) and M_REVIVE
-          or (not s.color_confirmed and M_COLOR)
+        local shopping = s.revive_panel and s.revive_panel:view().shop_source == "color"
+        local mode = (shopping or (s.revive_waiting and not holding_death)) and M_REVIVE
+          or (not s.color_confirmed and (s.board_open and M_LB or M_COLOR))
           or ((s.in_arena or holding_death) and (s.panel_intent or M_HUD)) or nil
         local full = s.reconcile_dirty
         s.reconcile_dirty, s.modal_recheck = false, false
@@ -2188,7 +2466,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end
     pcall(refresh_resolution, s)
     if root.options.auto_mount == true then
-      install_auto_mount(builder, s)
+      install_auto_mount(builder, s, root.options.preference_store)
       s.waiting_for_room = true
     end
 
@@ -2205,11 +2483,11 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
           drain_and_apply_feedback(s)
           local v = av:view()
           local ls = find_local_snake_in_view(v)
-          if ls ~= nil and ls.held_skill ~= s.held_skill then
+          if not s.death_hold_active and ls ~= nil and ls.held_skill ~= nil and ls.held_skill ~= s.held_skill then
             s.held_skill = ls.held_skill
             -- 30Hz 拾取事件即时投影到 HUD 右下技能按钮，避免苦等 10Hz 快照才显示图标。
             if s.hud_panel ~= nil then s.hud_panel:Update(v) end
-            if s.held_skill ~= nil then flush_skill_buffer(s) end
+            flush_skill_buffer(s)
           end
         end
         if ch == CH.SNAPSHOT then
@@ -2298,7 +2576,9 @@ function Bootstrap.dispose()
     channel:dispose()
   end
   channel = Channel.new()
-  if pending_render_dispose ~= nil then return false, err or "render_dispose_failed" end
+  if pending_render_dispose ~= nil then
+    return false, pending_render_dispose_error or err or "render_dispose_failed"
+  end
   return cleaned, err
 end
 
@@ -2407,8 +2687,7 @@ local PANEL_CREATORS = {
     return UiKit.HudPanel.new(fac, {
       on_cast_skill = function()
         if s == nil or active_session ~= s then return end
-        local si = s.skill_input
-        if si ~= nil then trigger_skill_cast(s, si) end
+        return try_cast_held_skill(s, s.skill_input)
       end,
     })
   end,
@@ -2417,6 +2696,14 @@ local PANEL_CREATORS = {
     local p
     p = UiKit.ColorPanel.new(fac, {
       palette = ArenaViewApi.Config.PALETTE,
+      preferred_color = s and last_color_by_account[s.local_account_id],
+      on_shop = function()
+        if s ~= nil and active_session == s and s.active_ui_mode == M_COLOR
+          and s.revive_panel and s.revive_panel:open_color_shop() then
+          mark_sync(s)
+          flush_control(s)
+        end
+      end,
       on_select = function(ci)
         if s == nil or active_session ~= s or s.input == nil then return end
         local ok, _, msg = s.input:select_color(ci)
@@ -2428,8 +2715,13 @@ local PANEL_CREATORS = {
     })
     return p
   end,
-  create_leaderboard_panel = function(s, fac)
-    local p = UiKit.LeaderboardPanel.new(fac)
+  create_leaderboard_panel = function(s, fac, scope)
+    local p = UiKit.LeaderboardPanel.new(fac, {
+      on_close = scope and function() close_leaderboard(s) end,
+      on_coins = function()
+        if s and active_session == s and s.input then s.input:request_leaderboards(true) end
+      end,
+    })
     if s ~= nil then subscribe_channel(s, fac, CH.LEADERBOARD, function(msg) p:apply_message(msg) end) end
     return p
   end,
@@ -2437,6 +2729,12 @@ local PANEL_CREATORS = {
     ---@type ClientRevivePanel
     local p
     p = UiKit.RevivePanel.new(fac, {
+      on_color_back = function()
+        if s ~= nil and active_session == s then
+          mark_sync(s)
+          flush_control(s)
+        end
+      end,
       on_revive = function(m) submit_revive(s, p, Input.choose_revive, p.begin_revive, m) end,
       on_purchase = function(pr) submit_revive(s, p, Input.purchase_request, p.begin_purchase, pr) end,
     })
@@ -2485,7 +2783,22 @@ function Bootstrap.create_visual_factory(options)
   local m2u = (type(o.meters_to_units) == "number" and o.meters_to_units > 0) and o.meters_to_units or M2U
   -- 启动一次性自验证：确认 12 参 CFrame.New 等价后启用零表分配快路径，否则平滑回退到 Position 写入。
   local cf12_new = PickupPose.verify_cframe12_fastpath(CFrame) and CFrame.New or nil
+  local scene = get_service("SceneGui")
+  local skills = scene and scene.EuiManager and {
+    manager = scene.EuiManager, world = world, cleanups = {}, free = {}, count = 0, next_id = 0,
+  }
+  if skills then
+    for _ = 1, SCENE_SKILL_POOL_LIMIT do
+      local slot = SceneSkills.create(skills)
+      if slot ~= nil then skills.free[#skills.free + 1] = slot end
+    end
+    local count = #skills.free
+    for i = 1, math.floor(count / 2) do
+      skills.free[i], skills.free[count - i + 1] = skills.free[count - i + 1], skills.free[i]
+    end
+  end
   return {
+    _scene_skills = skills,
     _parent = o.parent, _world = world, _meters_to_units = m2u,
     _anim_time_s = 0, _animated_handles = {}, _cframe12_new = cf12_new,
     _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0, _frame = 0,
@@ -2539,42 +2852,51 @@ end
 
 local function relayout_slot(slot, frame, w, h)
   if not valid_resolution(w) or not valid_resolution(h) or (slot.lw == w and slot.lh == h) then return end
-  if slot.banner then
-    if w ~= frame._w or h ~= frame._h then
-      if not UiKit.Layout.compute_into(w, h, frame) then return end
-      frame._w, frame._h = w, h
-    end
-    local bw = math.min(LayoutUtil.round4(420 * frame.scale), math.max(160, frame.modal_avail_width))
-    local bh = math.max(36, LayoutUtil.round4(48 * frame.scale))
-    local bx = LayoutUtil.round4((w - bw) * 0.5)
-    local by = frame.modal_top
-    slot.fac:set_layout_size(w, h)
-    slot.res.bg:set_position(bx, by)
-    slot.res.bg:set_size(bw, bh)
-    slot.res.label:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
-    slot.lw, slot.lh = w, h
-    return
-  end
   if not slot.control then
     slot.res:Relayout(w, h)
-    slot.lw, slot.lh = w, h
-    return
+  else
+    UiKit.Layout.compute_into(w, h, frame)
+    local rect = frame[slot.key]
+    local box = slot.banner and slot.res.bg or slot.res
+    local label = slot.banner and slot.res.label or slot.res
+    local size = slot.banner and T.FONT_SIZE.SUBTITLE or T.FONT_SIZE.BUTTON
+    slot.fac:set_layout_size(w, h)
+    box:set_position(rect.x, rect.y)
+    box:set_size(rect.w, rect.h)
+    label:set_font_size(LayoutUtil.scaled_font(size, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
   end
-  if w ~= frame._w or h ~= frame._h then
-    if not UiKit.Layout.compute_into(w, h, frame) then return end
-    frame._w, frame._h = w, h
-  end
-  local r = frame[slot.key]
-  slot.fac:set_layout_size(w, h)
-  slot.res:set_position(r.x, r.y)
-  slot.res:set_size(r.w, r.h)
-  slot.res:set_font_size(LayoutUtil.scaled_font(T.FONT_SIZE.BUTTON, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
   slot.lw, slot.lh = w, h
 end
 
-install_auto_mount = function(builder, s)
+install_auto_mount = function(builder, s, store)
   -- 保留极简 Dock 托管动态槽位：冷启动延迟补挂发生在 Init 之后，必须经 Dock 创建未封存子 scope。
-  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(), PANEL_CREATORS
+  local loaded, saved = pcall(function() return store and store:read() end)
+  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(loaded and saved), PANEL_CREATORS
+  local preferences = Spoke.State.new(frame.preferences)
+  local function change_preferences(value)
+    if active_session ~= s then return end
+    if not s.right_joystick then value.handedness = "right" end
+    local mirrored = value.handedness == "left"
+    if s.mirrored ~= mirrored then
+      s.mirrored = mirrored
+      if s.move_input then steer(s, s.move_input, 0, 0) end
+      mark_sync(s)
+    end
+    frame.preferences = value
+    preferences:set(value)
+    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
+  end
+  local function set_right_hand_preference()
+    local value = UiKit.Layout.preferences(frame.preferences)
+    value.handedness = "right"
+    if s.mirrored then
+      s.mirrored = false
+      if s.move_input ~= nil then steer(s, s.move_input, 0, 0) end
+    end
+    frame.preferences = value
+    preferences:set(value)
+    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
+  end
   ---@type table[]
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
@@ -2604,6 +2926,22 @@ install_auto_mount = function(builder, s)
     end
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
+    fac.layout_frame = frame
+    fac.layout_preferences = preferences
+    if slot.key == "hud_panel" then
+      fac.change_preferences = change_preferences
+      s.set_right_hand_preference = set_right_hand_preference
+      local mounted, failure = pcall(mount_right_joystick, s, fac)
+      if not mounted then print("右侧摇杆不可用：" .. tostring(failure)) end
+      s.right_joystick = fac.right_joystick
+      if not s.right_joystick and frame.preferences.handedness == "left" then
+        set_right_hand_preference()
+      end
+      s.mirrored = frame.preferences.handedness == "left"
+    elseif slot.key == "color_panel" then
+      fac.change_preferences = change_preferences
+      fac.right_joystick = s.right_joystick
+    end
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
     assert(res, err or "ui_slot_unavailable")

@@ -1,7 +1,7 @@
 -- 协议层单一真源：版本、通道、边界、枚举与纯声明式消息模式定义（零反向依赖）。
 local RulesConfig = require("common.arena_rules.api").Config
 
-local VERSION = 3
+local VERSION = 4
 -- 满员性能定标协议配置（ADR-0002）：模拟保持 30 Hz，快照按 10 Hz 广播并按本地蛇头裁剪（含边界迟滞）。
 local SNAPSHOT = {
   BROADCAST_HZ = 10, CLIP_ENABLED = true, CLIP_RADIUS_M = 50, CLIP_HYSTERESIS_M = 4, POSITION_DECIMALS = 3,
@@ -47,6 +47,7 @@ local MESSAGE_TYPES = {
   GM_COMMAND = "gm_command", SNAPSHOT = "snapshot", EVENT = "event",
   REVIVE_COUNTDOWN = "revive_countdown", REVIVE_RESULT = "revive_result",
   PURCHASE_RESULT = "purchase_result", LEADERBOARD = "leaderboard",
+  LEADERBOARD_REQUEST = "leaderboard_request", COIN_LEADERBOARD = "coin_leaderboard",
 }
 local SKILLS = {
   INK_BOMB = "InkBomb", FIRE_RING = "FireRing", MUD_SWAMP = "MudSwamp",
@@ -145,8 +146,9 @@ local SNAKE_SCHEMA = t_obj({
   { "buffs", t_obj({
     { "speed_boots_ticks", TICKS }, { "giantize_ticks", TICKS }, { "vacuum_ticks", TICKS },
     { "golden_bell_ticks", TICKS }, { "protection_ticks", TICKS }, { "mud_slowed", T_BOOL },
+    { "mud_slowed_ticks", TICKS },
   }) },
-  { "held_skill", SKILL_ENUM, true }, { "leaving", T_BOOL },
+  { "held_skill", SKILL_ENUM, true }, { "leaving", T_BOOL }, { "skill_cast_seq", TICKS },
 })
 
 local PICKUP_SCHEMA = t_obj({
@@ -187,7 +189,7 @@ local SHOP_ITEM_SCHEMA = t_obj({
   { "at_max_level", T_BOOL }, { "unavailable", T_BOOL, true },
 })
 local LOCAL_PLAYER_SCHEMA = t_obj({
-  { "entity_id", EID }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
+  { "entity_id", EID, true }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
   { "lifetime_revive_count", COUNT }, { "session_revive_count", COUNT },
   { "upgrades", t_obj({
     { "SNAKE_BODY", LEVEL }, { "SPEED", LEVEL }, { "SIZE", LEVEL }, { "MAGNET", LEVEL }, { "REVIVE_TIME_CARD", LEVEL },
@@ -199,6 +201,8 @@ local LOCAL_PLAYER_SCHEMA = t_obj({
   { "revive", t_obj({
     { "remaining_ticks", TICKS }, { "total_ticks", TICKS },
     { "death_x_m", COORD }, { "death_y_m", COORD }, { "available_modes", t_arr(REVIVE_MODE_ENUM, 3) },
+    { "death_cause", DEATH_CAUSE_ENUM }, { "pre_death_score", COUNT },
+    { "pre_death_segments", t_int(0, LIMITS.MAX_SEGMENTS) }, { "pre_death_held_skill", SKILL_ENUM, true },
   }), true },
   { "last_input_seq", t_int(0, LIMITS.MAX_SEQ), true },
 })
@@ -251,6 +255,12 @@ local EVENT_SCHEMA = t_var("event_type", {
 })
 
 local MESSAGE_DEFINITIONS = {
+  [MESSAGE_TYPES.LEADERBOARD_REQUEST] = def_msg(CHANNELS.COMMAND, { { "coins", T_BOOL } }),
+  [MESSAGE_TYPES.COIN_LEADERBOARD] = def_msg(CHANNELS.LEADERBOARD, {
+    { "available", T_BOOL }, { "entries", t_arr(t_obj({
+      { "rank", t_int(1, LIMITS.MAX_RANK) }, { "display_name", DISPLAY_NAME }, { "value", t_num() },
+    }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
+  }),
   [MESSAGE_TYPES.ENTER_ROOM] = def_msg(CHANNELS.COMMAND, { { "request_id", REQ_ID } }, true),
   [MESSAGE_TYPES.SELECT_COLOR] = def_msg(CHANNELS.COMMAND, { { "request_id", REQ_ID }, { "color_index", COLOR } }, true),
   [MESSAGE_TYPES.DIRECTION_INPUT] = def_msg(CHANNELS.COMMAND, { { "direction_x", DIR }, { "direction_y", DIR } }),
@@ -279,7 +289,7 @@ local MESSAGE_DEFINITIONS = {
     { "mode", REVIVE_MODE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
   }),
   [MESSAGE_TYPES.PURCHASE_RESULT] = def_msg(CHANNELS.SHOP, {
-    { "request_id", REQ_ID }, { "entity_id", EID }, { "account_id", ACC_ID, true },
+    { "request_id", REQ_ID }, { "entity_id", EID, true }, { "account_id", ACC_ID, true },
     { "product", UPGRADE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
     { "level", LEVEL }, { "max_level", MAX_LEVEL }, { "cost", COUNT },
     { "currency", CURRENCY_ENUM }, { "balance", COUNT }, { "revive_remaining_ticks", TICKS, true },
@@ -290,11 +300,16 @@ local MESSAGE_DEFINITIONS = {
       { "rank", t_int(1, LIMITS.MAX_RANK) }, { "account_id", ACC_ID },
       { "value", COUNT }, { "display_name", DISPLAY_NAME, true },
     }), LIMITS.MAX_LEADERBOARD_ENTRIES) },
+    { "self_entry", t_obj({
+      { "ranked", T_BOOL }, { "value", COUNT }, { "rank", t_int(1, LIMITS.MAX_RANK), true },
+      { "display_name", DISPLAY_NAME, true }, { "rank_unavailable", T_BOOL, true },
+    }), true },
   }),
 }
 
 -- 30Hz 下的指令节流真源：capacity 为瞬时突发额度，refill_ticks 为每恢复 1 次指令所需的 tick 数。
 local RATE_LIMITS = {
+  [MESSAGE_TYPES.LEADERBOARD_REQUEST] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.ENTER_ROOM] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.SELECT_COLOR] = { capacity = 2, refill_ticks = 15 },
   [MESSAGE_TYPES.DIRECTION_INPUT] = { capacity = 2, refill_ticks = 1 },

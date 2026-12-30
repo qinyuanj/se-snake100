@@ -293,13 +293,98 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       { rank = 1, account_id = "acc-m", value = 5 }, { rank = 2, account_id = "acc-1", value = 3 },
       { rank = 3, account_id = "acc-a", value = 3 }, { rank = 4, account_id = "acc-z", value = 3 },
     })
-    same({ before + 1, msg }, { #msgs, msgs[#msgs] })
+    eq(before + 1, #msgs)
+    fields(msgs[#msgs], msg)
+    same({ ranked = true, rank = 2, value = 3 }, msgs[#msgs].self_entry)
     fields(msg, { type = MT.LEADERBOARD, channel = CH.LEADERBOARD, board = REVIVES })
     local keys = {}
     for k in pairs(rev_s.data) do keys[#keys + 1] = k end
     table.sort(keys)
     local bad_ok, _, bad_err = Host.refresh_leaderboard("contribution")
     same({ { "acc-1", "acc-a", "acc-m", "acc-z" }, false, "unknown_leaderboard" }, { keys, bad_ok, bad_err })
+  end)
+
+  it("双接收者共享榜单版本但缓存命中和主动刷新只投影本人的累计与名次", function()
+    local first, second = fake:make_player("first"), fake:make_player("second")
+    first.Name, second.Name = "甲", "乙"
+    acc_s.data.first = HH.make_account_record(0, 0, nil, 0, 12)
+    acc_s.data.second = HH.make_account_record(0, 0, nil, 0, 3)
+    kills_s.data.first = 12
+    ok_t(Host.mount())
+    HH.spawn_board_player(fake, first)
+    adv_s(fake)
+    HH.spawn_board_player(fake, second)
+    adv_s(fake)
+    local function check(expected)
+      local mine = HH.latest_player_leaderboard(fake, first, KILLS)
+      local other = HH.latest_player_leaderboard(fake, second, KILLS)
+      same({ mine.data_version, mine.entries }, { other.data_version, other.entries })
+      same({ ranked = true, rank = 1, value = 12, display_name = "甲" }, mine.self_entry)
+      same(expected, other.self_entry)
+    end
+    check({ ranked = false, value = 3, display_name = "乙" })
+    eq(1, cnt(kills_s, "GetSortedAsync"))
+    kills_s.data.second = 3
+    local ok, public = Host.refresh_leaderboard(KILLS)
+    ok_t(ok)
+    assert.is_nil(public.self_entry)
+    check({ ranked = true, rank = 2, value = 3, display_name = "乙" })
+    for _, out in ipairs(fake:outbound(CH.LEADERBOARD)) do assert.is_not_nil(out.player) end
+  end)
+
+  it("公共截断不截个人顺位，跨页同分按账号排，扫描不全不猜名次或未上榜", function()
+    local player = fake:make_player("mine")
+    acc_s.data.mine = HH.make_account_record(0, 0, nil, 0, 0)
+    for idx = 1, 200 do kills_s.data["ahead-" .. idx] = 9 end
+    kills_s.data.mine, kills_s.data.tail = 0, 0
+    kills_s.reverse_ties = true
+    ok_t(Host.mount())
+    HH.spawn_board_player(fake, player)
+    adv_s(fake)
+    local function latest() return HH.latest_player_leaderboard(fake, player, KILLS) end
+    eq(200, #latest().entries)
+    same({ ranked = true, rank = 201, value = 0 }, latest().self_entry)
+    for idx = 1, 6300 do kills_s.data["below-" .. idx] = 0 end
+    ok_t(Host.refresh_leaderboard(KILLS))
+    same({ ranked = true, value = 0, rank_unavailable = true }, latest().self_entry)
+    kills_s.data.mine = 5
+    ok_t(Host.refresh_leaderboard(KILLS))
+    same({ ranked = false, value = 0, rank_unavailable = true }, latest().self_entry)
+    kills_s.data.mine = nil
+    ok_t(Host.refresh_leaderboard(KILLS))
+    same({ ranked = false, value = 0, rank_unavailable = true }, latest().self_entry)
+  end)
+
+  it("小房强制刷新越过公开榜边界且在线账号全部命中后提前停页", function()
+    local player = fake:make_player("mine")
+    for i = 1, 1000 do kills_s.data[("far-%04d"):format(i)] = 10000 - i * 2 end
+    kills_s.data.mine = 9701
+    acc_s.data.mine = HH.make_account_record(0, 0, nil, 0, 9701)
+    ok_t(Host.mount())
+    HH.spawn_board_player(fake, player)
+    adv_s(fake)
+    local before = cnt(kills_s, "GetCurrentPage")
+    local ok, msg, err = Host.refresh_leaderboard(KILLS, 10)
+    ok_t(ok, err)
+    same({ 10, 2 }, { #msg.entries, cnt(kills_s, "GetCurrentPage") - before })
+    same({ ranked = true, rank = 150, value = 9701 }, HH.latest_player_leaderboard(fake, player, KILLS).self_entry)
+  end)
+
+  it("运维广播拒绝含本人行的整包，刷新返回值不得污染后续接收者", function()
+    kills_s.data.first = 9
+    ok_t(Host.mount())
+    local ok, message = Host.refresh_leaderboard(KILLS)
+    ok_t(ok)
+    message.self_entry = { ranked = true, rank = 1, value = 9, display_name = "甲" }
+    assert.is_false(Host.broadcast(message))
+    eq(0, #fake:outbound(CH.LEADERBOARD))
+    message.entries[1].value = 1234
+    local second = fake:make_player("second")
+    HH.spawn_board_player(fake, second)
+    adv_s(fake)
+    local latest = HH.latest_player_leaderboard(fake, second, KILLS)
+    eq(9, latest.entries[1].value)
+    same({ ranked = false, value = 0 }, latest.self_entry)
   end)
 
   it("榜单跨页同分停页、64 页硬上限拦截，及百人出生共享在途缓存与昵称免读库", function()
@@ -333,7 +418,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     local b1 = cnt(kills_s, "GetCurrentPage")
     local rej, unavail, cap_err = Host.refresh_leaderboard(KILLS, 2)
     assert.is_nil(unavail)
-    same({ false, "ordered_page_limit_exceeded", 64, 2, 1 }, {
+    same({ false, "ordered_page_limit_exceeded", 64, 2, 0 }, {
       rej, cap_err, cnt(kills_s, "GetCurrentPage") - b1, cnt(kills_s, "GetSortedAsync"), #fake:outbound(CH.LEADERBOARD),
     })
 
@@ -427,7 +512,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     assert.is_nil(rev_s.data["acc-b"])
     assert.is_nil(rev_s.data["acc-c"])
 
-    local bcs, ue = HH.leaderboard_broadcasts(fake, REVIVES), errs_of().persistence[16]
+    local bcs, ue = HH.leaderboard_updates(fake, ps[1], REVIVES), errs_of().persistence[16]
     eq(1, #bcs)
     fields(bcs[1], { data_version = 1, entries = { { rank = 1, account_id = "acc-a", value = 1 } } })
     fields(ue, { op = "update_async", account_id = "acc-b", key = "acc-b", attempt = 4, max_attempts = 4 })
@@ -446,7 +531,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
         acc_s.data[id].lifetime_revive_count, rev_s.data[id], acc_s.data[id].processed_leaderboard_delta_order,
       })
     end
-    bcs = HH.leaderboard_broadcasts(fake, REVIVES)
+    bcs = HH.leaderboard_updates(fake, ps[1], REVIVES)
     same({ 2, 3, 3 }, { #bcs, bcs[2].data_version, #bcs[2].entries })
   end)
 
@@ -516,7 +601,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     run(rep4, { { "rv", sid, 1 }, { "rv", oid, 0 }, { "ld" }, { "st", sid, "loaded" } })
     res4()
 
-    local bcs = HH.leaderboard_broadcasts(fake, REVIVES)
+    local bcs = HH.leaderboard_updates(fake, rep4, REVIVES)
     eq(1, #bcs)
     fields(bcs[1], { data_version = 1, entries = { { rank = 1, account_id = oid, value = 1 } } })
     run(rep4, {
@@ -785,14 +870,17 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     ok_t(Host.refresh_leaderboard(KILLS))
     local r0, mt0 = cnt(rev_s, "GetSortedAsync"), cnt(acc_s, "GetAsync", META)
     run(ps[1], { { "rc", ps[1], "board-revive-1" }, { "a" } })
-    local first = HH.leaderboard_broadcasts(fake, REVIVES)
+    local function updates() return HH.leaderboard_updates(fake, ps[1], REVIVES) end
+    local first = updates()
     eq(1, #first)
     fields(first[1], { data_version = 1, entries = { { rank = 1, account_id = "reviver-01", value = 1 } } })
+    same({ ranked = true, rank = 1, value = 1 }, first[1].self_entry)
+    same({ ranked = false, value = 0 }, HH.latest_player_leaderboard(fake, ps[2], REVIVES).self_entry)
     for i = 2, 20 do
       HH.complete_paid_revive(fake, ps[i], MD.PARADISE_COIN, 3, "board-revive-" .. i)
       if i % 2 == 1 or i == 20 then fake:advance_time(STEP_S) end
     end
-    same({ 1, 1 }, { #HH.leaderboard_broadcasts(fake, REVIVES), cnt(rev_s, "GetSortedAsync") - r0 })
+    same({ 1, 1 }, { #updates(), cnt(rev_s, "GetSortedAsync") - r0 })
     for i = 1, 20 do eq(1, rev_s.data[ps[i].UserId]) end
     local newcomer = fake:make_player("revive-newcomer")
     run(newcomer, { { "sp" }, { "a" } })
@@ -802,13 +890,13 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     y_once(rev_s, "GetCurrentPage")
     run(ps[21], { { "a", cd }, { "rc", ps[21], "board-revive-21" }, { "a", cd } })
     same({ 1, 1, 2 }, {
-      rev_s.data[ps[21].UserId], #HH.leaderboard_broadcasts(fake, REVIVES), cnt(rev_s, "GetSortedAsync") - r0,
+      rev_s.data[ps[21].UserId], #updates(), cnt(rev_s, "GetSortedAsync") - r0,
     })
     resume()
     close_tasks()
     close_tasks = nil
 
-    local batches, exp = HH.leaderboard_broadcasts(fake, REVIVES), {}
+    local batches, exp = updates(), {}
     for r = 1, 20 do exp[r] = { rank = r, account_id = ps[r].UserId, value = 1 } end
     same({ 2, 20, true, 2, exp }, {
       #batches, batches[2].data_version, batches[2].data_version > on_spawn.data_version,
@@ -816,7 +904,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     })
     fake:advance_time(cd + STEP_S)
 
-    local after = HH.leaderboard_broadcasts(fake, REVIVES)
+    local after = updates()
     exp[21] = { rank = 21, account_id = ps[21].UserId, value = 1 }
     same({ 3, 21, 3, exp }, {
       #after, after[3].data_version, cnt(rev_s, "GetSortedAsync") - r0, after[3].entries,
@@ -825,7 +913,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     local fok, fmsg, ferr = Host.refresh_leaderboard(REVIVES)
     ok_t(fok, ferr)
     same({ 21, 4, 4, { rank = 1, account_id = "external", value = 9 } }, {
-      fmsg.data_version, #HH.leaderboard_broadcasts(fake, REVIVES), cnt(rev_s, "GetSortedAsync") - r0, fmsg.entries[1],
+      fmsg.data_version, #updates(), cnt(rev_s, "GetSortedAsync") - r0, fmsg.entries[1],
     })
   end)
 

@@ -4,8 +4,7 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 
-local LayoutUtil = Layout.Util
-local round4, scaled_font, valid_resolution = LayoutUtil.round4, LayoutUtil.scaled_font, LayoutUtil.valid_resolution
+local valid_resolution = Layout.Util.valid_resolution
 local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，禁止修改字段: "
 
 ---@class ClientPanelNode
@@ -24,6 +23,9 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 ---@field on_touch_ended (fun(self: ClientPanelNode, callback: fun()): boolean?)?
 
 ---@class ClientPanelFactory
+---@field layout_preferences SpokeState?
+---@field right_joystick ClientPanelNode?
+---@field change_preferences (fun(value: table))?
 ---@field create_container (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_label (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_image (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
@@ -55,19 +57,7 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 
 local PanelBase = {}
 
--- 10 种头顶技能单一真源：名称与官方图标均由此派生，供 HUD 与 GM 共用。
-local SKILL_SPECS = {
-  { "InkBomb", "墨汁炸弹", ASSET.ICON_INK_BOMB }, { "FireRing", "火环", ASSET.ICON_FIRE_RING },
-  { "MudSwamp", "泥巴沼泽", ASSET.ICON_MUD_SWAMP }, { "AutoTurret", "自动炮台", ASSET.ICON_AUTO_TURRET },
-  { "Scalpel", "手术刀", ASSET.ICON_SCALPEL }, { "GoldenBell", "金钟罩", ASSET.ICON_GOLDEN_BELL },
-  { "Vacuum", "吸尘器", ASSET.ICON_VACUUM }, { "SpeedBoots", "飞毛腿", ASSET.ICON_SPEED_BOOTS },
-  { "Giantize", "巨大化", ASSET.ICON_GIANTIZE }, { "DisguiseMine", "伪装地雷", ASSET.ICON_DISGUISE_MINE },
-}
-PanelBase.SKILL_LIST, PanelBase.SKILL_NAMES, PanelBase.SKILL_ICONS = {}, {}, {}
-for i, s in ipairs(SKILL_SPECS) do
-  PanelBase.SKILL_LIST[i] = { id = s[1], label = s[2], icon = s[3] }
-  PanelBase.SKILL_NAMES[s[1]], PanelBase.SKILL_ICONS[s[1]] = s[2], s[3]
-end
+PanelBase.SKILL_LIST = Tokens.SKILL_SPECS
 
 -- 预热常用整数与倒计时文本，确保面板 Update/Relayout 热路径零表构造、零字符串拼接。
 local NUMBER_CACHE, TENTHS_CACHE, PAIR_CACHE = {}, {}, {}
@@ -76,7 +66,10 @@ for t = 0, 600 do TENTHS_CACHE[t] = tostring(math.floor(t / 10)) .. "." .. tostr
 
 ---@param skill string?
 ---@return string?
-function PanelBase.skill_name(skill) return PanelBase.SKILL_NAMES[skill] or skill end
+function PanelBase.skill_name(skill)
+  local spec = Tokens.SKILLS[skill]
+  return spec and spec.label or skill
+end
 
 ---@generic T
 ---@param backing T
@@ -107,6 +100,10 @@ end
 function PanelBase.is_int_range(v, lo, hi)
   return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
     and v == math.floor(v) and v >= lo and v <= hi
+end
+
+function PanelBase.can_preorder(player)
+  return type(player) == "table" and player.entity_id == nil and player.revive == nil and type(player.shop) == "table"
 end
 
 function PanelBase.find_local_snake(source, local_account_id)
@@ -163,14 +160,6 @@ function PanelBase.project_snake_stats(panel, sv, score_n, seg_n, sp_n, sz_n, mg
   PanelBase.expect(panel, mg_n, "set_text", attr.magnet_tier_text)
 end
 
----@return integer
-function PanelBase.s4(base, scale, min_v) return math.max(min_v, round4(base * scale)) end
-
-function PanelBase.max1(v) return v < 1 and 1 or v end
-
----@return integer
-function PanelBase.font(base, scale) return scaled_font(base, scale, Layout.MIN_FONT_SIZE) end
-
 function PanelBase.bump(state) state:set(state:now() + 1) end
 
 function PanelBase.base(factory, name, methods, fields, cls)
@@ -185,7 +174,8 @@ function PanelBase.base(factory, name, methods, fields, cls)
   end
   if not ok then error(name .. ".new 需要注入提供 " .. table.concat(methods, "/") .. " 的 UI 工厂", 3) end
   fields._factory = factory._for_panel and factory:_for_panel() or factory
-  fields._initialized, fields._frame, fields._projection = false, Layout.new_frame(), { by_node = {}, slots = {} }
+  fields._frame = fields._factory.layout_frame or Layout.new_frame()
+  fields._initialized, fields._projection = false, { by_node = {}, slots = {} }
   fields._retry_state, fields._width, fields._height = Spoke.State.new(0), Spoke.State.new(0), Spoke.State.new(0)
   return setmetatable(fields, cls)
 end
@@ -312,6 +302,10 @@ function PanelBase.place(panel, node, x, y, w, h, font_size, root_height)
   if font_size ~= nil then PanelBase.expect(panel, node, "set_font_size", font_size) end
 end
 
+function PanelBase.place_rect(panel, node, rect, font_size, root_height)
+  PanelBase.place(panel, node, rect.x, rect.y, rect.w, rect.h, font_size, root_height)
+end
+
 function PanelBase.set_visible_list(p, ns, v) for i = 1, #ns do PanelBase.expect(p, ns[i], "set_visible", v) end end
 
 function PanelBase.set_visible(panel, name, visible, fallback)
@@ -338,10 +332,15 @@ end
 
 function PanelBase.apply_layout(panel, width, height, layout_fn, extra)
   if not valid_resolution(width) or not valid_resolution(height) then return false end
-  if width == panel._layout_width and height == panel._layout_height then return false end
+  local preferences = panel._frame.preferences
+  if width == panel._layout_width and height == panel._layout_height and preferences == panel._layout_preferences then
+    return false
+  end
+  Layout.compute_into(width, height, panel._frame)
   if panel._factory.set_layout_size ~= nil then panel._factory:set_layout_size(width, height) end
   layout_fn(panel, width, height, extra)
   panel._layout_width, panel._layout_height = width, height
+  panel._layout_preferences = preferences
   return true
 end
 
@@ -448,6 +447,7 @@ function PanelBase.effect(panel, builder, derive)
   local first = true
   builder:call(Spoke.Effect.new(function(effect)
     if panel._disposed then return end
+    if panel._factory.layout_preferences then effect:d(panel._factory.layout_preferences) end
     local rev = effect:d(panel._retry_state)
     local retry = rev ~= panel._retry_revision
       or (first and panel._owned_spoke_tree == nil and panel._factory._slot_key == nil)

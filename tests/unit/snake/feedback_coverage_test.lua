@@ -3,6 +3,7 @@ local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local ArenaViewApi = require("client.arena_view.api")
 local UiKit = require("client.arena_panels.api")
+local HUD_NODE_COUNT = require("tests.support.skill_ui_expectations").hud_node_count
 local ClientApp = require("client.gate.api")
 local FakeHost = require("tests.support.fake_host")
 local FakeWorld = require("tests.support.fake_world")
@@ -185,6 +186,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
           lifetime_revive_count = 0, session_revive_count = 0,
           revive = {
             remaining_ticks = 180, total_ticks = 240, death_x_m = 0, death_y_m = 0,
+            death_cause = cause, pre_death_score = 10, pre_death_segments = 1,
             available_modes = { Protocol.REVIVE_MODES.FREE },
           },
           shop = {},
@@ -335,6 +337,8 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     for i = 1, #sent do if sent[i].type == Protocol.MESSAGE_TYPES.CAST_SKILL then casts_near = casts_near + 1 end end
     assert.are.equal(1, casts_near)
     assert.is_true(#state.audio_calls > audio_before)
+    local skill_btn, caption = state.by_name.skill_cast_button, state.by_name.skill_cast_caption
+    assert.is_true(skill_btn.Visible and not skill_btn.TouchEnabled)
 
     -- 3. EffectUnit 池化复用与 SoundService 节流验证
     for k = 1, 6 do
@@ -346,14 +350,18 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
       step_frame(0.6)
     end
     local stats = assert(Bootstrap.feedback_stats())
+    assert.is_true(skill_btn.Visible and caption.Text == "火环", "实时施放事件不能代替权威快照")
+    assert.is_false(state.by_name.skill_cast_wave.Visible)
     assert.is_true(stats.effect_restarts > 0, "EffectUnit 未触发池化 Restart 复用")
     assert.is_true(stats.audio_throttled > 0, "SoundService 高频限流未生效")
 
     -- 4. 阵亡 0.35s 短定格：死后立即切 REVIVING 先停留在战场并展示死因横幅，点击/按键立即跳过进入复活面板
     fire_ev(30, 50, { { event_type = ET.DEATH, entity_id = 1, cause = CAUSES.WALL, x_m = 99, y_m = 0 } })
+    assert.is_false(skill_btn.Visible or caption.Visible or state.by_name.skill_cast_wave.Visible)
     fire_snap(31, 50, {}, {}, {
       revive = {
         remaining_ticks = 240, total_ticks = 240, death_x_m = 99, death_y_m = 0,
+        death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
         available_modes = { Protocol.REVIVE_MODES.FREE },
       },
     })
@@ -378,7 +386,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     local f = FakeUiFactory.new()
     local hud = UiKit.HudPanel.new(f)
     hud:Init()
-    assert.are.equal(33, f.create_count)
+    assert.are.equal(HUD_NODE_COUNT, f.create_count)
     hud:Relayout(1920, 1080)
     hud:Update(make_live_snap(1, 10, { make_snake(1, 0, 0, { account_id = "acc-hero" }) }))
     local score_node = assert(f.nodes.stat_score_value)
@@ -389,7 +397,7 @@ describe("核心体验四大切片与反馈冗余客观验收", function()
     local settled_writes = score_node.set_color_calls
     hud:advance_pulse(0.05)
     assert.are.equal(settled_writes, score_node.set_color_calls)
-    assert.are.equal(33, f.create_count)
+    assert.are.equal(HUD_NODE_COUNT, f.create_count)
     hud:dispose()
   end)
 end)

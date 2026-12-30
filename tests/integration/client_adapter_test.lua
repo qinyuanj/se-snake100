@@ -105,7 +105,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
     raw(CH.SNAPSHOT, snap_wire)
     assert.is_true(#msgs == 1 and msgs[1].tick == 5 and after_err == 1)
     fire(event_msg(2))
-    local mismatched = assert(snap_wire:gsub('"version":3', '"version":2', 1))
+    local mismatched = assert(snap_wire:gsub('"version":4', '"version":2', 1))
     assert.is_true(#msgs == 2 and msgs[2].type == MT.EVENT and snap_wire ~= mismatched)
     for _, bad in ipairs({
       { CH.SNAPSHOT, mismatched }, { CH.SNAPSHOT, "not-json" },
@@ -237,10 +237,13 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
     fire(snap_msg(1, 100, { entity_id = 7, account_id = "acc-1", gold_beans = 20, paradise_coins = 100, shop = shop,
       lifetime_revive_count = 0, session_revive_count = 0, upgrades = upg,
       revive = { death_x_m = 0, death_y_m = 0, remaining_ticks = 180, total_ticks = 240,
+        death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
         available_modes = { RM.FREE, RM.PARADISE_COIN, RM.KEEP_REVIVE } } }))
     panel:Update(BS.view())
     fields(panel:view(), { visible = true, countdown_text = "6.0s" })
+    assert(ui.by_name.revive_open_shop_button).fire_click()
     assert(ui.by_name.revive_shop_REVIVE_TIME_CARD_button).fire_click()
+    assert(ui.by_name.revive_shop_back_button).fire_click()
     assert(ui.by_name.revive_mode_keep_revive_button).fire_click()
     assert.is_true(#sent == 2 and sent[1].type == MT.PURCHASE_REQUEST and sent[2].type == MT.CHOOSE_REVIVE)
     local shop_m, rev_m = buy_res(sent[1].request_id, tc_price, 20 - tc_price), rev_res(sent[2].request_id)
@@ -298,7 +301,7 @@ describe("client.gate Bootstrap 消息通道与双端宿主链路", function()
       and received[3].type == MT.SNAPSHOT and received[3].tick == Protocol.SNAPSHOT.INTERVAL_TICKS + 1
       and received[4].type == MT.SNAPSHOT and player_count(received[4]) == 1 and #boards >= 2)
     fields(received[4].snakes[1], { account_id = "acc-1", color_index = 7 })
-    local mismatched = assert(valid_wire:gsub('"version":3', '"version":2', 1))
+    local mismatched = assert(valid_wire:gsub('"version":4', '"version":2', 1))
     assert.are_not.equal(valid_wire, mismatched)
     fake:remote(CH.COMMAND):FireServer(mismatched)
     fake:advance_time(step_s)

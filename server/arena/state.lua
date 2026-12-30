@@ -358,6 +358,7 @@ function Revive.begin_waiting(state, snake)
   w.death_tick, w.death_x_m, w.death_y_m = state.tick, snake.x_m, snake.y_m
   local p = w.preserved
   p.score, p.permanent_body_levels = snake.pre_death_score or snake.score, snake.permanent_body_levels or 0
+  w.death_cause, w.pre_death_segments = snake.pending_death_cause, Formulas.segmentsFromScore(p.score)
   p.speed_pickup_count, p.size_pickup_count = snake.speed_pickup_count or 0, snake.size_pickup_count or 0
   p.magnet_pickup_count, p.held_skill = snake.magnet_pickup_count or 0, snake.held_skill
   session.revive_waiting = w
@@ -554,7 +555,8 @@ local function reset_snake_runtime(s)
   s.vacuum_ticks, s.vacuum_start_tick, s.vacuum_expires_tick = 0, 0, 0
   s.golden_bell_ticks, s.golden_bell_start_tick, s.golden_bell_expires_tick = 0, 0, 0
   s.protection_ticks, s.protection_start_tick, s.protection_expires_tick = 0, 0, 0
-  s.mud_slowed, s.held_skill, s.leaving, s.spawn_tick = false, nil, false, 0
+  s.mud_slowed, s.mud_slowed_ticks, s.held_skill, s.leaving, s.spawn_tick = false, 0, nil, false, 0
+  s.skill_cast_seq = 0
   s.has_direction_input, s.release_after_move, s.last_direction_input_tick, s.target_heading_rad = false, false, nil, 0
   s.leaving_corner, s.wall_turn_sign, s.wall_tangent_rad = false, 0, 0
   s.path_start, s.path_count, s.path_total_length_m = 0, 0, 0
@@ -564,6 +566,9 @@ local function reset_snake_runtime(s)
   s.ai_self_turn_target_rad, s.ai_self_turn_cooldown_ticks = 0, 0
 end
 
+local SNAKE_HASH_RESERVE_KEYS = {}
+for i = 1, 16 do SNAKE_HASH_RESERVE_KEYS[i] = "__snake_hash_reserve_" .. i end
+
 local function new_snake_slot()
   local segment_grid_next = {}
   for i = 1, SEGMENT_STRIDE do segment_grid_next[i] = 0 end
@@ -572,6 +577,9 @@ local function new_snake_slot()
     segment_grid_next = segment_grid_next, path_x_m = nil, path_y_m = nil, path_capacity = 0,
   }
   reset_snake_runtime(snake)
+  -- 预扩哈希容量，覆盖运行期与阵亡结算字段，避免边界拍重哈希分配。
+  for i = 1, #SNAKE_HASH_RESERVE_KEYS do snake[SNAKE_HASH_RESERVE_KEYS[i]] = true end
+  for i = 1, #SNAKE_HASH_RESERVE_KEYS do snake[SNAKE_HASH_RESERVE_KEYS[i]] = nil end
   return snake
 end
 

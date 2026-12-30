@@ -97,7 +97,7 @@ local function clear_temp_buffs(snake)
   snake.giantize_ticks, snake.giantize_start_tick, snake.giantize_expires_tick = 0, 0, 0
   snake.vacuum_ticks, snake.vacuum_start_tick, snake.vacuum_expires_tick = 0, 0, 0
   snake.golden_bell_ticks, snake.golden_bell_start_tick, snake.golden_bell_expires_tick = 0, 0, 0
-  snake.mud_slowed = false
+  snake.mud_slowed, snake.mud_slowed_ticks = false, 0
 end
 
 local function place_snake(state, snake, color_index, score, body_levels, permanent_levels, restore, rng, first_active_tick)
@@ -114,6 +114,7 @@ local function place_snake(state, snake, color_index, score, body_levels, perman
   snake.protection_ticks, snake.protection_start_tick, snake.protection_expires_tick =
     SPAWN_PROTECTION_TICKS, prot_start, prot_start + SPAWN_PROTECTION_TICKS
   snake.held_skill = restore ~= nil and restore.held_skill or nil
+  snake.skill_cast_seq = 0
   snake.leaving = false
   local blocker_count = collect_blockers(state, snake)
   local heading_rad = rng:range_float(-math.pi, math.pi)
@@ -277,14 +278,14 @@ function Commands.quote_purchase(state, account_id, product)
   local level = math.tointeger(raw_level)
   level = (level ~= nil and level >= 0) and math.min(level, max_level) or 0
   local session = state.sessions[account_id]
-  local waiting = (Revive.is_waiting(session) and state:find_snake_by_account(account_id) == nil)
-    and session.revive_waiting or nil
+  local waiting = Revive.is_waiting(session) and session.revive_waiting or nil
+  result.selecting = session ~= nil and session.color_index == nil and session.entity_id == nil
   result.entity_id, result.level, result.at_max_level = session ~= nil and session.entity_id or nil, level, level >= max_level
   if waiting ~= nil then
     result.revive_remaining_ticks = Revive.remaining_ticks(state, session)
     result.revive_death_tick = waiting.death_tick
   end
-  if waiting == nil then
+  if not (result.selecting or waiting) or state:find_snake_by_account(account_id) ~= nil then
     result.reason = REJECTION_REASONS.INVALID_STATE
     return result
   end

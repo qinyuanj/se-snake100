@@ -168,7 +168,7 @@ describe("server.gate Host 宿主适配", function()
     local ev2, sn2, c2 = observe(CH.EVENT), observe(CH.SNAPSHOT), fake:remote(CH.COMMAND)
     ok_t(Host.mount())
     local wire = assert(Protocol.encode(H.enter_message(1, "enter-version")))
-    local bad_ver = assert(wire:gsub('"version":3', '"version":2', 1))
+    local bad_ver = assert(wire:gsub('"version":4', '"version":2', 1))
     assert.are_not.equal(wire, bad_ver)
     local bad_snap = assert(Protocol.encode(H.make_snapshot({ seq = 99, tick = 0 })))
     for _, bad in ipairs({ bad_ver, "not-json", 123, bad_snap }) do c2:FireServer(bad) end
@@ -326,7 +326,13 @@ describe("server.gate Host 宿主适配", function()
       for _, s in ipairs(snaps[i].snakes) do ok_t(min_dist_snake(self_s.x_m, self_s.y_m, s) <= clip_exit_r) end
       for _, pk in ipairs(snaps[i].pickups) do ok_t(H.distance_between(self_s, pk) <= clip_exit_r) end
     end
-    assert.is_nil(snaps[3].local_player)
+    local selecting = assert(snaps[3].local_player)
+    fields(selecting, {
+      account_id = "acc-3", gold_beans = 15, paradise_coins = 50, lifetime_revive_count = 1,
+      entity_id = H.NIL, revive = H.NIL,
+    })
+    eq(0, selecting.shop.SNAKE_BODY.level)
+    eq(0, selecting.shop.SPEED.level)
     assert.is_not_nil(HH.find_snake_by_account(snaps[3], "acc-1"))
     assert.is_not_nil(HH.find_snake_by_account(snaps[3], "acc-2"))
 
@@ -379,7 +385,7 @@ describe("server.gate Host 宿主适配", function()
     same({ true, 0 }, { disp, fake.heartbeat:listener_count() })
   end)
 
-  it("宿主全通道出站保持协议 v3、全局递增出站序号与重编码字节一致", function()
+  it("宿主全通道出站保持协议 v4、全局递增出站序号与重编码字节一致", function()
     local channels = { CH.EVENT, CH.REVIVE, CH.SHOP, CH.SNAPSHOT, CH.LEADERBOARD }
 
     local function run_capture(host_fake)

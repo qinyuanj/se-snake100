@@ -11,8 +11,7 @@ local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 
 local Colors = Tokens.COLOR
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
+local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
 
 local REQUIRED_METHODS = { "create_container", "create_label", "create_image", "create_button" }
 local TABS = {
@@ -101,7 +100,7 @@ function GmPanel.new(factory, options)
       nodes = { attr_rows = {}, body_btns = {}, skill_btns = {}, imm_btns = {}, quick_btns = {} },
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _stat_revision = Spoke.State.new(0),
-    _entry_visible = Spoke.State.new(on_open == nil), _tab_views = {},
+    _entry_visible = Spoke.State.new(on_open == nil), _tab_views = {}, _grid = {},
   }, GmPanel)
 end
 
@@ -236,54 +235,39 @@ function GmPanel:set_status(status)
   if self._initialized then PanelBase.sync(self) end
 end
 
-local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
+local function layout_nodes(self, _, sh)
   local f, n = self._frame, self._m.nodes
-  local scale, tr, dr = f.scale, f.gm_toggle, f.gm_drawer
-  place(self, n.toggle, tr.x, tr.y, tr.w, tr.h, font(Tokens.FONT_SIZE.BUTTON, scale), sh)
-  place(self, n.drawer, dr.x, dr.y, dr.w, dr.h, nil, sh)
+  local grid, views, dr = self._grid, self._tab_views, f.gm_drawer
+  Layout.gm_grid(f, grid, #views, #n.skill_btns)
+  PanelBase.place_rect(self, n.toggle, f.gm_toggle, grid.button, sh)
+  PanelBase.place_rect(self, n.drawer, dr, nil, sh)
   place(self, n.drawer_bg, 0, 0, dr.w, dr.h)
-  local cf, sf = font(Tokens.FONT_SIZE.CAPTION, scale), font(Tokens.FONT_SIZE.SUBTITLE, scale)
-  local pad, gap, h32, sth = s4(12, scale, 4), s4(8, scale, 4), s4(40, scale, cf + 8), s4(32, scale, cf + 4)
-  local iw, col_w = max1(dr.w - pad * 2), s4(96, scale, 48)
-  place(self, n.title, pad, pad, max1(iw - col_w - gap), h32, sf)
-  place(self, n.collapse, dr.w - pad - col_w, pad, col_w, h32, cf)
-  place(self, n.status, pad, pad + h32 + gap, iw, sth, cf)
-  local tab_y, views = pad + h32 + sth + gap * 2, self._tab_views
-  local tab_w, body_y = max1(math.floor((iw - gap * (#views - 1)) / #views)), tab_y + h32 + gap
-  local page_h = max1(dr.h - body_y - pad)
+  local pad, row_h, cf = grid.pad, grid.row_h, grid.caption
+  place(self, n.title, pad, pad, grid.title_w, row_h, grid.subtitle)
+  place(self, n.collapse, grid.close_x, pad, grid.close_w, row_h, cf)
+  place(self, n.status, pad, grid.status_y, grid.inner, grid.status_h, cf)
   for i = 1, #views do
-    place(self, views[i].button, pad + (i - 1) * (tab_w + gap), tab_y, tab_w, h32, cf)
-    place(self, views[i].page, pad, body_y, iw, page_h)
+    place(self, views[i].button, Layout.tab_left(grid, i), grid.tab_y, grid.tab_w, row_h, cf)
+    place(self, views[i].page, pad, grid.body_y, grid.inner, grid.page_h)
   end
-
-  local step, lw, vw = h32 + gap, s4(64, scale, 36), s4(56, scale, 32)
-  local bw = math.min(round4(68 * scale), max1(math.floor((iw - lw - vw - gap * 3) / 2)))
   for i = 1, #n.attr_rows do
-    local row, ry, mx = n.attr_rows[i], (i - 1) * step, lw + vw + gap * 2
-    place(self, row.label, 0, ry, lw, h32, cf)
-    place(self, row.value, lw + gap, ry, vw, h32, cf)
-    place(self, row.minus, mx, ry, bw, h32, cf)
-    place(self, row.plus, mx + bw + gap, ry, bw, h32, cf)
+    local row, ry = n.attr_rows[i], Layout.row_top(0, grid.step, i)
+    place(self, row.label, 0, ry, grid.label_w, row_h, cf)
+    place(self, row.value, grid.value_x, ry, grid.value_w, row_h, cf)
+    place(self, row.minus, grid.minus_x, ry, grid.delta_w, row_h, cf)
+    place(self, row.plus, grid.plus_x, ry, grid.delta_w, row_h, cf)
   end
-  place(self, n.attr_max, 0, #n.attr_rows * step, iw, h32, cf)
-
-  local blw = math.min(iw, lw)
-  local bvw, bvx, bbw = max1(iw - blw - gap), blw + gap, max1(math.floor((iw - gap * 2) / 3))
-  place(self, n.body_sl, 0, 0, blw, h32, cf)
-  place(self, n.body_sv, bvx, 0, bvw, h32, cf)
-  for i = 1, #n.body_btns do place(self, n.body_btns[i], (i - 1) * (bbw + gap), step, bbw, h32, cf) end
-  place(self, n.body_segl, 0, step * 2, blw, h32, cf)
-  place(self, n.body_segv, bvx, step * 2, bvw, h32, cf)
-
-  local skw = max1(math.floor((iw - gap) / 2))
-  for i = 1, #n.skill_btns do
-    place(self, n.skill_btns[i], ((i - 1) % 2) * (skw + gap), math.floor((i - 1) / 2) * step, skw, h32, cf)
-  end
-  place(self, n.skill_clear, 0, math.ceil(#n.skill_btns / 2) * step, iw, h32, cf)
-  place(self, n.imm_label, 0, 0, iw, h32, cf)
-  for i = 1, #n.imm_btns do place(self, n.imm_btns[i], (i - 1) * (skw + gap), step, skw, h32, cf) end
-  for i = 1, #n.quick_btns do place(self, n.quick_btns[i], 0, (i - 1) * step, iw, h32, cf) end
+  place(self, n.attr_max, Layout.gm_cell(grid, 1, 1, #n.attr_rows))
+  place(self, n.body_sl, 0, 0, grid.label_w, row_h, cf)
+  place(self, n.body_sv, grid.value_x, 0, grid.body_value_w, row_h, cf)
+  for index, node in ipairs(n.body_btns) do place(self, node, Layout.gm_cell(grid, index, 3, 1)) end
+  place(self, n.body_segl, 0, grid.segment_y, grid.label_w, row_h, cf)
+  place(self, n.body_segv, grid.value_x, grid.segment_y, grid.body_value_w, row_h, cf)
+  for index, node in ipairs(n.skill_btns) do place(self, node, Layout.gm_cell(grid, index, 2, 0)) end
+  place(self, n.skill_clear, Layout.gm_cell(grid, 1, 1, grid.skill_rows))
+  place(self, n.imm_label, Layout.gm_cell(grid, 1, 1, 0))
+  for index, node in ipairs(n.imm_btns) do place(self, node, Layout.gm_cell(grid, index, 2, 1)) end
+  for index, node in ipairs(n.quick_btns) do place(self, node, Layout.gm_cell(grid, index, 1, 0)) end
 end
 
 ---@param sw number

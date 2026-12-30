@@ -1,18 +1,20 @@
 -- 进房选色面板：全屏 14588 遮罩 + 明亮 31003 底板 + 12 张 11081 奶白子卡。
--- 单击圆形色块或配色按钮均即刻发送 SELECT_COLOR，只消费服务端快照确认生效配色。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
+local ReviveConfig = require("client.arena_panels.revive_config")
+local Settings = require("client.arena_panels.hud_settings")
 
 local COLOR_COUNT = Kernel.Config.PALETTE.COLOR_COUNT
 local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, set_visible_list = Layout.Util.round4, PanelBase.set_visible_list
+local expect, place_rect, set_visible_list = PanelBase.expect, PanelBase.place_rect, PanelBase.set_visible_list
+local scaled_font = Layout.Util.scaled_font
 local REQUIRED_METHODS = { "create_label", "create_image", "create_button" }
-local STATUS_PROMPT, STATUS_PENDING = "请选择蛇体配色", "已提交配色，等待服务端确认"
+local STATUS_PROMPT, STATUS_PENDING = "点击色卡入场", "正在入场…"
+local HAND_HINT = { right = "左手转向，右手放道具", left = "右手转向，左手放道具" }
 
 local function build_palette_entries(shared_palette)
   if type(shared_palette) ~= "table" then
@@ -21,7 +23,7 @@ local function build_palette_entries(shared_palette)
   if #shared_palette ~= COLOR_COUNT then
     error("共享配色数量必须与 Config.PALETTE.COLOR_COUNT 一致", 3)
   end
-  local colors, views, confirmed_text, seen_rgb = {}, {}, {}, {}
+  local colors, views, confirmed_text, seen_rgb, tints = {}, {}, {}, {}, {}
   for i = 1, COLOR_COUNT do
     local src = shared_palette[i]
     local rgb = type(src) == "table" and src.rgb or nil
@@ -39,16 +41,17 @@ local function build_palette_entries(shared_palette)
     seen_rgb[key] = true
     local entry = { index = i, label = src.name, r = r, g = g, b = b, selected = false, enabled = true }
     colors[i], views[i] = entry, PanelBase.readonly(entry)
+    tints[i] = { r, g, b, 255 }
     confirmed_text[i] = "当前配色：" .. src.name
   end
-  return colors, views, confirmed_text
+  return colors, views, confirmed_text, tints
 end
 
 ---@class ClientColorPanel: ClientPanelRuntime
 ---@field _m table
 ---@field _revision SpokeState
 ---@field _visible SpokeState
----@field _modal_rect ClientUiRect
+---@field _grid table
 ---@field _chrome ClientPanelNode[]
 ---@field _options table[]
 local ColorPanel = {}
@@ -73,19 +76,23 @@ end
 ---@param options table
 ---@return ClientColorPanel
 function ColorPanel.new(factory, options)
-  local colors, views, confirmed_text = build_palette_entries(type(options) == "table" and options.palette or nil)
+  local colors, views, confirmed_text, tints = build_palette_entries(type(options) == "table" and options.palette or nil)
+  local preferred = options.preferred_color
+  if not PanelBase.is_int_range(preferred, LIMITS.MIN_COLOR_INDEX, LIMITS.MAX_COLOR_INDEX) then preferred = 1 end
+  colors[preferred].selected = true
   local backing = {
-    visible = true, selected_color_index = nil, pending_color_index = nil, confirmed_color_index = nil,
+    visible = true, selected_color_index = preferred, pending_color_index = nil, confirmed_color_index = nil,
     status_text = STATUS_PROMPT, colors = PanelBase.readonly(views),
   }
   return PanelBase.base(factory, "ColorPanel", REQUIRED_METHODS, {
     _m = {
-      backing = backing, colors = colors, confirmed_text = confirmed_text,
+      backing = backing, colors = colors, confirmed_text = confirmed_text, tints = tints, preview = {},
       account_id = type(options) == "table" and options.local_account_id or nil,
       on_select = type(options) == "table" and options.on_select or nil,
+      on_shop = options.on_shop,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
-    _modal_rect = Layout.new_rect(), _chrome = {}, _options = {},
+    _grid = Layout.new_color_frame(COLOR_COUNT), _chrome = {}, _options = {},
   }, ColorPanel)
 end
 
@@ -98,12 +105,15 @@ function ColorPanel:Init()
     mask, bg,
     cl(self, "color_title", bg, C.TEXT_DARK, true, F.TITLE, "center", Z, "选择蛇体配色", "direct"),
     cl(self, "color_hint", bg, C.TEXT_SUB, false, F.CAPTION, "center", Z,
-      "选好配色后由服务端确认入场，同一会话复活沿用所选配色", "direct"),
+      HAND_HINT.right, "direct"),
     cl(self, "color_status", bg, C.TEXT_GOLD, true, F.CAPTION, "center", Z, "", "direct_text"),
   }
   for i, def in ipairs(self._m.colors) do
     local p = "color_" .. tostring(i)
-    local card = PanelBase.create_image(self, p .. "_card", PanelBase.card_opts(bg, C.CARD_CREAM), "direct")
+    local options = PanelBase.card_opts(bg, C.CARD_CREAM)
+    options.touch_enabled, options.swallow_touch = true, true
+    local card = PanelBase.create_image(self, p .. "_card", options, "direct")
+    card:set_disabled(true)
     local swatch = PanelBase.create_image(self, p .. "_swatch", {
       parent = card, image = Tokens.ASSET.CIRCLE, touch_enabled = true,
       swallow_touch = true, z_order = Tokens.Z.MODAL_CONTENT,
@@ -119,51 +129,62 @@ function ColorPanel:Init()
     local idx = i
 
     local function trigger()
+      if self._settings and self._settings.open then return end
       local e = self._view.colors[idx]
       if not self._disposed and self._visible:now() and e ~= nil and e.enabled and self._m.on_select ~= nil then
         self._m.on_select(idx)
       end
     end
+    card:on_click(trigger)
     if swatch.on_click ~= nil then swatch:on_click(trigger) end
     if btn.on_click ~= nil then btn:on_click(trigger) end
     self._options[i] = { card = card, swatch = swatch, button = btn, nodes = { card, swatch, btn } }
   end
+  local shop = PanelBase.create_button(self, "color_open_shop_button", {
+    parent = bg, image = Tokens.ASSET.ROUND_RECT, color = C.BTN_GOLD, disable_color = C.BTN_DISABLED,
+    text_color = C.BTN_GOLD_TEXT, bold = true, font_size = F.BUTTON, stretch = Tokens.STRETCH.BUTTON,
+    z_order = Tokens.Z.MODAL_CONTENT, disabled = true,
+  }, ReviveConfig.SHOP_TITLE, "slot", true, self._chrome)
+  shop:on_click(function()
+    if self._settings and self._settings.open then return end
+    if not self._disposed and self._visible:now() and self._m.shop_ready
+      and self._view.pending_color_index == nil and self._m.on_shop then self._m.on_shop() end
+  end)
+  local preview = self._m.preview
+  for index = 1, #self._grid.preview do
+    preview[index] = PanelBase.create_image(self, "color_preview_" .. index, {
+      parent = bg, image = Tokens.ASSET.CIRCLE, touch_enabled = false, z_order = Tokens.Z.MODAL_CONTENT,
+    }, "slot", self._chrome)
+  end
+  self._m.eye = PanelBase.create_image(self, "color_preview_eye", {
+    parent = preview[#preview], image = Tokens.ASSET.CIRCLE, color = C.TEXT_DARK, touch_enabled = false, z_order = Z,
+  }, "slot", self._chrome)
+  if self._factory.change_preferences then self._settings = Settings.Init(self, true) end
   self._initialized = true
   return self
 end
 
 local function layout_nodes(self, sw, sh)
-  Layout.compute_into(sw, sh, self._frame)
-  local f, portrait, ch = self._frame, sw < sh, self._chrome
-  local scale = f.scale
-  local modal = Layout.modal_frame(f, portrait and 680 or 1080, 600, self._modal_rect)
-  local pad, tf, hf = s4(32, scale, 16), font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
-  local bf, th, hh = font(Tokens.FONT_SIZE.BUTTON, scale), s4(52, scale, tf + 8), s4(36, scale, hf + 6)
-  local sth, sgap, cgap, cpad = s4(36, scale, hf + 8), s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
-  local cols = portrait and 3 or 4
-  local rows = math.floor((COLOR_COUNT + cols - 1) / cols)
-  local fixed_h = pad * 2 + th + hh + sgap * 2 + sth + (rows - 1) * cgap
-  local cell_h = math.min(s4(76, scale, 48), math.max(48, math.floor((f.modal_avail_height - fixed_h) / rows)))
-  local panel_h, panel_y = fixed_h + rows * cell_h, f.modal_top
-  if f.modal_avail_height > panel_h then panel_y = panel_y + round4((f.modal_avail_height - panel_h) * 0.5) end
+  local grid, ch, scale = self._grid, self._chrome, self._frame.scale
+  Layout.color_grid(self._frame, grid)
+  if self._settings then Settings.Relayout(self, self._settings, self._frame) end
+  local title = scaled_font(Tokens.FONT_SIZE.TITLE, scale, Layout.MIN_FONT_SIZE)
+  local caption = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
+  local button = scaled_font(Tokens.FONT_SIZE.BUTTON, scale, Layout.MIN_FONT_SIZE)
   expect(self, ch[1], "set_size", sw, sh)
   expect(self, ch[1], "set_position", 0, 0, sh)
-  place(self, ch[2], modal.x, panel_y, modal.w, panel_h, nil, sh)
-
-  local inner_w = max1(modal.w - pad * 2)
-  place(self, ch[3], pad, pad, inner_w, th, tf)
-  place(self, ch[4], pad, pad + th, inner_w, hh, hf)
-  local grid_y, cell_w = pad + th + hh + sgap, math.floor((inner_w - cgap * (cols - 1)) / cols)
-  local cin_h = math.max(28, cell_h - cpad * 2)
-  local sw_sz, sw_gap = math.max(20, math.min(round4(44 * scale), cin_h)), s4(8, scale, 4)
-  local btn_h, btn_w = math.max(32, math.min(round4(48 * scale), cin_h)), max1(cell_w - cpad * 2 - sw_sz - sw_gap)
-  for i = 1, #self._options do
-    local opt, col, row = self._options[i], (i - 1) % cols, math.floor((i - 1) / cols)
-    place(self, opt.card, pad + col * (cell_w + cgap), grid_y + row * (cell_h + cgap), cell_w, cell_h)
-    place(self, opt.swatch, cpad, math.floor((cell_h - sw_sz) * 0.5), sw_sz, sw_sz)
-    place(self, opt.button, cpad + sw_sz + sw_gap, math.floor((cell_h - btn_h) * 0.5), btn_w, btn_h, bf)
+  place_rect(self, ch[2], grid.panel, nil, sh)
+  place_rect(self, ch[3], grid.title, title)
+  place_rect(self, ch[4], grid.hint, caption)
+  for index, opt in ipairs(self._options) do
+    place_rect(self, opt.card, grid.cards[index])
+    place_rect(self, opt.swatch, grid.swatch)
+    place_rect(self, opt.button, grid.button, button)
   end
-  place(self, ch[5], pad, panel_h - pad - sth, inner_w, sth, hf)
+  place_rect(self, ch[5], grid.status, caption)
+  place_rect(self, ch[6], grid.shop, button)
+  for index, part in ipairs(self._m.preview) do place_rect(self, part, grid.preview[index]) end
+  place_rect(self, self._m.eye, grid.eye)
 end
 
 local function project(self, width, height, visible)
@@ -173,11 +194,21 @@ local function project(self, width, height, visible)
   end
   PanelBase.apply_layout(self, width, height, layout_nodes)
   local view = self._view
+  local mask = visible
+  if self._settings then
+    Settings.Update(self, self._settings, visible and view.pending_color_index == nil)
+    visible = visible and not self._settings.open
+    expect(self, self._chrome[4], "set_text", HAND_HINT[self._frame.preferences.handedness])
+  end
   local disabled, selected = not visible or view.pending_color_index ~= nil, view.selected_color_index
-  set_visible_list(self, self._chrome, visible)
+  expect(self, self._chrome[1], "set_visible", mask)
+  for index = 2, #self._chrome do expect(self, self._chrome[index], "set_visible", visible) end
+  for _, part in ipairs(self._m.preview) do expect(self, part, "set_rgba", self._m.tints[selected]) end
+  expect(self, self._chrome[6], "set_disabled", disabled or not self._m.shop_ready)
   for i = 1, #self._options do
     local opt = self._options[i]
     set_visible_list(self, opt.nodes, visible)
+    expect(self, opt.card, "set_disabled", disabled)
     if opt.swatch.set_disabled ~= nil then expect(self, opt.swatch, "set_disabled", disabled) end
     if opt.button.set_disabled ~= nil then expect(self, opt.button, "set_disabled", disabled) end
     if opt.card.set_rgba ~= nil then
@@ -192,6 +223,11 @@ end
 function ColorPanel:Update(source)
   if self._disposed then return self._view end
   PanelBase.assert_init(self, "ColorPanel")
+  local ready = self._m.on_shop ~= nil and PanelBase.can_preorder(type(source) == "table" and source.local_player)
+  if self._m.shop_ready ~= ready then
+    self._m.shop_ready = ready
+    PanelBase.bump(self._revision)
+  end
   local snake = PanelBase.find_local_snake(source, self._m.account_id)
   if snake ~= nil and snake.kind == PLAYER_KIND
     and PanelBase.is_int_range(snake.color_index, LIMITS.MIN_COLOR_INDEX, LIMITS.MAX_COLOR_INDEX)

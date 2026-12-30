@@ -226,7 +226,7 @@ function ArenaView.new(options)
   options = options or {}
   local app = Appearance.new(options.config)
   local proj = Projection.new(options)
-  local entity_model = EntityModel.new({ appearance = app })
+  local entity_model = EntityModel.new({ appearance = app, skill_specs = options.skill_specs })
   local feedback = FeedbackRouter.new(app)
   local visual_model = VisualModel.new({
     appearance = app,
@@ -351,12 +351,18 @@ function ArenaView:dispose()
   local entity_ok, visual_ok
   self._entity_renderer, entity_ok = dispose_renderer(self._entity_renderer)
   self._visual_renderer, visual_ok = dispose_renderer(self._visual_renderer)
-  local pool_ok = true
+  local pool_ok, pool_err = true, nil
   if fac ~= nil and type(fac.dispose) == "function" then
-    local ok, done = pcall(fac.dispose, fac)
+    local ok, done, err = pcall(fac.dispose, fac)
     pool_ok = ok and done ~= false
+    if not pool_ok then
+      if not ok then pool_err = tostring(done)
+      elseif type(err) == "string" and #err > 0 then pool_err = err
+      elseif type(done) == "string" and #done > 0 then pool_err = done
+      else pool_err = "render_dispose_failed" end
+    end
   end
-  if not entity_ok or not visual_ok or not pool_ok then return false, "render_dispose_failed" end
+  if not entity_ok or not visual_ok or not pool_ok then return false, pool_err or "render_dispose_failed" end
   self._factory = nil
   return true
 end

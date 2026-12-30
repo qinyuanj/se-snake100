@@ -26,6 +26,7 @@ local function fill_snake_fields(target, snake)
   target.color_index, target.x_m, target.y_m = snake.color_index, snake.x_m, snake.y_m
   target.heading_rad, target.score, target.held_skill, target.leaving =
     snake.heading_rad, snake.score, snake.held_skill, snake.leaving
+  target.skill_cast_seq = snake.skill_cast_seq
   local attrs, counts, buffs = target.attributes, target.stat_pickup_counts, target.buffs
   attrs.speed_tier, attrs.size_tier, attrs.magnet_tier =
     Attributes.speed_tier(snake), Attributes.size_tier(snake), Attributes.magnet_tier(snake)
@@ -33,6 +34,7 @@ local function fill_snake_fields(target, snake)
   buffs.speed_boots_ticks, buffs.giantize_ticks = snake.speed_boots_ticks, snake.giantize_ticks
   buffs.vacuum_ticks, buffs.golden_bell_ticks = snake.vacuum_ticks, snake.golden_bell_ticks
   buffs.protection_ticks, buffs.mud_slowed = snake.protection_ticks, snake.mud_slowed
+  buffs.mud_slowed_ticks = snake.mud_slowed_ticks
 end
 
 local function fill_pickup_row(row, slot)
@@ -100,6 +102,8 @@ local function fill_local_player(target, state, account_id, session, encoder_opt
   revive_row.remaining_ticks = Revive.remaining_ticks(state, session)
   revive_row.total_ticks, revive_row.death_x_m, revive_row.death_y_m =
     waiting.total_ticks, waiting.death_x_m, waiting.death_y_m
+  revive_row.death_cause, revive_row.pre_death_segments = waiting.death_cause, waiting.pre_death_segments
+  revive_row.pre_death_score, revive_row.pre_death_held_skill = waiting.preserved.score, waiting.preserved.held_skill
   if encoder_opt ~= nil then
     local modes = revive_row.available_modes
     local mode_count = Revive.fill_modes(state, modes)
@@ -152,7 +156,7 @@ function Snapshot.create(state, local_account_id)
     effects = collect_entries(state.effects, true, fill_effect_row),
   }
   local session = local_account_id ~= nil and state.sessions[local_account_id] or nil
-  if session ~= nil and session.entity_id ~= nil then
+  if session ~= nil then
     local local_player = { upgrades = {}, shop = {} }
     fill_local_player(local_player, state, local_account_id, session, nil)
     snapshot.local_player = local_player
@@ -343,7 +347,7 @@ function Snapshot.write_wire(state, seq, local_account_id, encoder)
   )
   if use_aoi and session ~= nil then session.aoi_effects, session.aoi_effects_next = session.aoi_effects_next, session.aoi_effects end
   encoder:end_effects()
-  if session ~= nil and session.entity_id ~= nil then
+  if session ~= nil then
     fill_local_player(encoder.local_player_row, state, local_account_id, session, encoder)
     encoder:add_local_player()
   end

@@ -37,11 +37,15 @@ local LP_FIELDS = {
   "lifetime_revive_count", "session_revive_count", "last_input_seq",
 }
 local SHOP_ITEM_FIELDS = { "level", "max_level", "price_gold_beans", "at_max_level", "unavailable" }
-local REVIVE_FIELDS = { "death_x_m", "death_y_m", "remaining_ticks", "total_ticks" }
-local SNAKE_FIELDS = { "entity_id", "kind", "account_id", "color_index", "score", "held_skill", "leaving" }
+local REVIVE_FIELDS = {
+  "death_x_m", "death_y_m", "remaining_ticks", "total_ticks",
+  "death_cause", "pre_death_score", "pre_death_segments", "pre_death_held_skill",
+}
+local SNAKE_FIELDS = { "entity_id", "kind", "account_id", "color_index", "score", "held_skill", "leaving", "skill_cast_seq" }
 local ATTR_FIELDS = { "speed_tier", "size_tier", "magnet_tier" }
 local BUFF_FIELDS = {
   "speed_boots_ticks", "giantize_ticks", "vacuum_ticks", "golden_bell_ticks", "protection_ticks", "mud_slowed",
+  "mud_slowed_ticks",
 }
 local PICKUP_FIELDS = { "entity_id", "pickup_kind", "pool", "expires_in_ticks", "cooldown_entity_id", "cooldown_ticks" }
 
@@ -590,6 +594,8 @@ function Projection:receive_normalized_message(msg)
   end
   local target = assert(self._ring[slot_idx])
   target.tick, target.seq, target.snakes, target.pickups = msg.tick, msg.seq, msg.snakes, msg.pickups
+  if current then current.placed = nil end
+  target.placed = msg.placed
   index_by_id(msg.snakes, target.snake_by_id)
   index_by_id(msg.pickups, target.pickup_by_id)
   if current == nil then

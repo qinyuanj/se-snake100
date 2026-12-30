@@ -8,20 +8,24 @@ status: accepted
 
 ## 视觉主调：战斗冷暗、弹窗明亮
 
-- **战斗区采用冷暗半透玻璃**：HUD 底板、状态卡与右下技能按钮底环统一使用冷暗染色，靠半透材质与深色底图形成对比，不在战斗区引入浅色板。
+- **战斗区常驻元素采用冷暗半透玻璃**：HUD 成长卡、动态徽章、技能圆键与名签统一采用冷暗底色。主动展开的轻量榜沿用明亮榜单底板，不加全屏遮罩。
 - **弹窗区采用明亮浅白**：选色、榜单、复活与复活商城的模态底板统一使用 `31003`，其内部子卡统一使用 `11081`，弹窗按钮一律使用 `11081` 染色；不再混用 `10049`/`10047` 作为弹窗按钮，避免同一界面出现两套主调。
 - **色块与头像使用纯色块**：12 色选色盘使用 `11018` 圆形块配 `11017` 色底，不使用带文字的九宫格底板。
 - **遮罩统一使用 `14588`**，所有模态面板共用同一遮罩资产与同一档遮罩透明度。
 - **字号只取受控字阶**：`ui_tokens.lua` 的 `FONT_SIZE` 是唯一真源（标题 40、次级标题 36、副标题 32、按钮/正文 28、说明 24），并以 4px 为最小栅格单位；面板内所有字号与间距必须由 `FONT_SIZE` 与 `GRID` 推导，禁止手写魔术值。复活界面在自身文本映射内整体上调一档受控字阶（倒计时与主标题 `TITLE=40`，商品名 / 价格 / 等级 / 付费复活卡标题与按钮 `SUBTITLE=32`，效果说明与底部反馈 `BODY=28`，辅助文案不低于 `CAPTION=24` 与缩放后 `MIN_FONT_SIZE`），不改动全局 `FONT_SIZE` 数值表或其他面板的字号映射。
 - **资源 URI 必须在 `ASSET_META` 登记**：仅允许登记已在官方预设或 `docs/design/asset-plan.md` 核验过的 URI，`tests/unit/snake/ui_contract_guard_test.lua` 对全量面板节点做 URI 登记扫描。
 
-## 多画幅布局：单一真源与双轴缩放
+## 多画幅布局：单一真源与六步空间分配
 
 - **`client/arena_panels/ui_layout.lua` 是全部客户端几何的唯一真源**（Batch 3 已将原 `layout_util.lua` 并入 `ui_layout.lua` 经 `Layout.Util` / `api.LayoutUtil` 导出）：任何面板都不得自行推导游标、卡高或按钮间距。
-- **双轴缩放**：缩放系数取 `min(屏高/1080, 屏宽/1728)` 并钳制在 `[0.55, 1.35]`；战斗区控件（榜单开关、左下原生摇杆避让区 `frame.joystick` 及右下自绘技能按钮区 `frame.skill_button`）额外按 `min(屏高/1080, 屏宽/1920, 1)` 缩放，保证在 21:9 与超宽屏上不被横向拉伸。
+- **分配顺序（#204）**：`Layout.compute_into` 依次计算设备安全区、平台原生禁区（含购物入口）、左右手操作区、战场核心视野、常驻信息、通知与弹窗。自动挂载时每个会话共用一个 `frame`，同尺寸直接复用；独立面板自持。消费者只读结果，不在面板或宿主补偏移。节点布局在 `Relayout` 中使用 `PanelBase.place_rect` 或 `PanelBase.place` 原地投影。
+- **四类规则（#195）**：操作区按短边相对 `1080` 缩放，摇杆与施放键均保留 `120` 逻辑像素下限。阅读字阶按 `min(屏高/1080, 屏宽/1920)` 钳制在 `[0.55, 1.35]`，最小字号 16；4:3 不再用 `1728` 作横轴分母。成长卡主显积分和节数，辅显三项属性，最多两行动态增减益徽章，空闲不占位。决策面板按安全带调整列数、文案换行与行间距。场景保护带 `frame.scene_core` 至少覆盖横向中央三分之一、纵向 30% 到 70%，常驻信息、战斗榜与 `frame.combat_banner` 不得侵入。
 - **安全区**：界面必须避让屏幕顶部左右两处 CoreGui 原生控件包络与底部边距；模态区统一使用 `modal_top` 与 `modal_avail_height` 作为可用安全带。复活界面左右水平安全边距对称取普通侧边距与左侧购物车避让边距的较大值（`1920×1080` 下左右均为 `144px`），以同时避开右上系统默认按钮与刘海区；内容保留 `modal_top` 顶栏安全线且不侵入左上返回 / 日志按钮保护区，取消剩余高度的二次垂直居中并自 `modal_top` 按 4px 栅格顶对齐排布。选色、排行榜等其他模态面板维持原有边距与宽度策略。
 - **GM 抽屉锚点**：锚在左侧 HUD 统计卡右侧、与 HUD 同顶对齐；竖屏下钳制宽度并避让右侧榜单开关与左下原生摇杆、右下自绘技能按钮区（`client/arena_panels/ui_layout.lua` 保留 `frame.joystick` 与 `frame.skill_button` 作为 GM 抽屉避让区）。
-- **榜单行数按可用高度反算**：行高有可读下限，满数据时装不下的低位名次不显示（面板只渲染可见的前 N 行），底板与平台卡不得越出模态安全区；可见行数随画幅变化，重排后必须重新投影一次可见性。
+- **两种榜单**：战斗榜是 HUD 右侧浮层，只有人屠榜与复活榜。`leaderboard_list` 裁切并滚动低位行，固定高亮的 `leaderboard_self` 是列表的兄弟节点，按接收方的 `self_entry` 展示，缺数据不推算名次。收起用关闭键或 `Escape`。选色入口才打开完整模态榜，含前三领奖台和独立平台入口。贡献榜无已核实 API 时如实显示未开放，投币榜按平台回执展示。
+- **两个安全等待态共用独立商城**：选色保留 12 张整卡、上次配色与蛇体预览。阵亡页依次展示死因与倒计时、权威损失摘要和共同规则、两张付费卡与次级入口。打开永久强化时隐藏来源页；仅复活来源显示同步倒计时。返回恢复来源，回场直接关闭。五个强化槽独立，付费复活两卡互斥，不因切页重置待确认状态。详见[玩法第 5 节](../design/gameplay-spec.md#5-阵亡复活与永久商城)。
+- **竖屏复活热区（#213）**：SE `450×800` 相机对应 `1920×3414` 逻辑根，按阅读字阶缩放的 72 高按钮实际仅约 17 像素。竖屏双卡主按钮与商城往返按钮用屏高相对 `1080` 的比例分配高度，不小于阅读缩放，先保留热区、再分配卡内留白。横屏和文本字阶不变。
+- **复活效果文案**：实测竖屏强制换行时节点文本完整但截图仅显示“立即复活，”。能放下整句时保持单行，仅在可用宽度不足时分行；验收同时检查截图中的“重置”和“保留”，不能只看 `Text`。
 
 ## 引擎坐标换算约定
 
@@ -32,7 +36,7 @@ status: accepted
 - **统一 `Anchor = (0, 0)`**：所有 UI 节点显式锚定左下角，避免引擎按默认中心锚点二次偏移。
 - **父子容器是真容器**：面板的底板、卡片是真实的 `EUIImage` 父节点，子节点的坐标相对该父容器左下角原点换算；节点句柄在 `Init` 阶段一次性创建并缓存，运行期只做原地重排。
 - **原地重排生命周期**：宿主读取 `EuiManager:GetDeviceResolution()`，面板在 `Relayout(sw, sh)` 中原地更新 `Position`/`Size`/`FontSize`，重排路径零 `CreateUnit`、零 `FindFirstChild` 查找、零声明式适配字段。
-- **隐藏不等于销毁**：无技能或非 **HUD** 模式时右下技能施放按钮整按钮隐藏且 `TouchEnabled=false`（节点本身保留在树上，不在运行期增删节点）；HUD 与 GM 共用 `panel_base.lua` 的技能单一真源（`SKILL_SPECS` / `SKILL_ICONS` / `SKILL_NAMES`，经 `client/arena_panels/api.lua` 的 `skill_name` 导出）。早期右上的独立头顶技能卡与原生 `JumpButton` 方案已由 2026-12-29 修订取代；早期自绘 `btn_cast_skill` 的“释放 / 技能名”与“无技能”文案槽也已废弃。
+- **隐藏不等于销毁**：无技能或非 **HUD** 模式时右下技能施放按钮整按钮隐藏且 `TouchEnabled=false`（节点本身保留在树上，不在运行期增删节点）；HUD 与 GM 共用 `ui_tokens.lua` 的 `SKILL_SPECS`，名称仍经 `client/arena_panels/api.lua` 的 `skill_name` 导出。早期右上的独立头顶技能卡与原生 `JumpButton` 方案已由 2026-12-29 修订取代；早期自绘 `btn_cast_skill` 的“释放 / 技能名”与“无技能”文案槽也已废弃。
 
 - **公开面板构造**：`Bootstrap.create_hud(parent)` 和 `Bootstrap.create_color_panel(parent)` 无需先调用 `Bootstrap.init()`。省略 `parent` 时使用本地 EUI 根。构造返回时初始几何已写入节点，显式 `Update`、`set_visible` 和 `Relayout` 在调用内完成投影。会话内创建的实例随会话释放，旧句柄不再写入节点。如果构造期间会话被释放，返回 `nil, "panel_disposed"`。
 - **独立面板生命周期**：`UiKit` 的 HUD 和选色面板在 `new`、`Init` 后可直接同步重排和更新。独立面板自行驱动 Manual 树。`dispose()` 停止投影并释放自持树，外部挂接的树仍由调用方管理。`Bootstrap` 构造时重试一次失败的初始写入。如果重试仍失败，释放已创建的节点并返回 `nil, err`。
@@ -45,18 +49,20 @@ status: accepted
 - **因此按钮统一走「`EUIImage` 色块 + 子 `EUITextLabel`」**：色块用 `official://image/11017`（纯白块）染色承载 `TouchEnabled` + `OnClicked`（官方 `eui-fact-check.md` fact-2/fact-3 的推荐模式），文案挂在底板下的子 `EUITextLabel`（`<name>_text`，`Anchor=(0,0)`、`Size` 铺满底板、水平垂直居中、`TouchEnabled=false`），实测文字稳定落在按钮内且随重排跟随。
 - **按钮禁用态表现为 `TouchEnabled=false` + 染色**：色块按钮没有 `EUIButton.Disabled` 字段，任何断言都必须读 `TouchEnabled` 与颜色，不得依赖 `Disabled`。
 - **按下反馈用 `OnTouchBegan` / `OnTouchEnded` 切染色**：`EUIImage` 没有 `OnPressed`/`OnReleased`，只有 `EUISlider` 才有。
-- **`EUIJoystick` 当前版本不可用于本玩法**：2026-12-22 复核发现，即使 `Enabled`、`TouchEnabled`、`Visible` 同时成立并提高 `LocalZOrder`，`EUIJoystick` 仍不显示、不接收触摸；此前“补齐 `TouchEnabled` 后可用”的结论仅适用于早期试玩版本，已被当前版本推翻。
+- **镜像例外（#212）**：2026-12-22 曾实测 `EUIJoystick` 设置可见与触控属性仍无法操作。默认保留左下原生摇杆；左手技能模式改用右侧 `right_joystick`，关闭原生摇杆，挂载失败回退默认手位。节点可见不代表已证实真机拖拽。手位、尺寸、偏移、信息密度及名签偏好由客户端端口读写，默认仅本次会话有效。
 - **移动摇杆采用蛋仔原生摇杆（2026-12-27 实机修订，`editor-cli 0.23.4 / sdk 10.0.404`，试玩会话 `2c4d77d`）**：已移除此前的自定义 `EUIImage` 触摸盘摇杆（`joystick_move` / `joystick_move_knob`），改为启用蛋仔原生摇杆（`StarterGui:SetCoreGuiEnabled(Enums.CoreGuiType.Joystick, enabled)`）并订阅 `UserInputService.JoystickStart / JoystickMove / JoystickEnd`。
   - **事件实测语义**：`JoystickMove(x, y, length)` 派发屏幕空间单位向量 `(x, y)`（右为 `+x`、上为 `+y`）与像素偏移 `length`（按下首帧可能派发 `(0, 0, 0)`，须待越过死区后再激活）；`JoystickEnd` 在松手时触发，在 `SetCoreGuiEnabled(Joystick, false)` 关闭原生摇杆时同样触发。
   - **相机基底映射与快拨保护**：世界方向仍按当前相机 `CFrame.RightVector` 与 `CFrame.LookVector` 的水平投影换算（屏幕右 = `RightVector` 水平投影，屏幕上 = `LookVector` 水平投影）。2026-12-22 实机测得默认相机 `RightVector=(-1,0,0)`、`LookVector=(0,-0.819,-0.574)`，且 `WorldToViewportPoint` 证实 `+X` 落在屏幕左、`-Z` 落在屏幕上，因此默认/无相机回退为右拖映射世界 `-X`、上拖映射世界 `-Z`，不能硬编码右拖世界 `+X`。松手（`JoystickEnd`）发送 `(0,0)`；服务端对同一 tick 内先非零后零的方向指令，须保留本拍一次转向并在移动后清除方向输入，防止 33 ms 内快拨被同拍归零抵消（转向仍受 `360°/s` 上限约束）。
-  - **五模式动态门控**：`CoreGuiType.Joystick` 仅在 `HUD` 模式下启用，在 `SelectColor`、`ReviveWaiting`、`Leaderboard`、`DevGM` 模式及 `dispose()` 时一律禁用；其余六个未使用的原生动作/复位 CoreGui 按钮（`JumpButton`、`RollButton`、`RushButton`、`LiftButton`、`BattleButton`、`ResetButton`）保持全模式永久禁用。
+  - **输入门控**：战斗榜不离开 `HUD`，保留当前手位的摇杆、WASD、技能键和空格。`SelectColor`、`ReviveWaiting`（含独立商城）、非战斗完整 `Leaderboard`、`DevGM` 及 `dispose()` 阻断操控；其余六个原生动作/复位按钮（`JumpButton`、`RollButton`、`RushButton`、`LiftButton`、`BattleButton`、`ResetButton`）全模式禁用。
   - **PC 端 WASD 键盘方向操控**：通过 `UserInputService.InputBegan / InputEnded` 订阅 `Enums.KeyCode.W/A/S/D`（过滤非 `Keyboard` 类型与 `gameProcessedEvent=true` 的按下事件，松键事件始终清理状态），与原生摇杆共用同一套相机水平基底映射（`map_screen_direction`）与五模式门控；同一时刻摇杆优先于离散键盘，摇杆回中或松手后平滑接管仍按住的 WASD 方向；逐帧仅在有键处于按下态时按 `IsKeyDown` 纠偏防止窗口失焦卡键，切入 HUD 时同步一次当前按住的 WASD 键（稳态零分配）。
   - **服务端自动隐藏原生蛋仔角色**：`server/gate/host.lua` 对已存在的 `player.Character` 与 `player.CharacterAdded` 回调均执行 `Character.Visible = false`，实测可自动同步隐藏各端 `EggyUnit` 外观与阴影且不影响客户端原生摇杆输入，同时不访问在 SE 运行期会抛错的 `EnableController`。
-  - **布局避让区保留**：不再创建自定义摇杆 EUI 节点，但 `client/arena_panels/ui_layout.lua` 仍保留 `frame.joystick` 作为左下角独占区供 GM 抽屉避让计算使用。
+  - **布局避让区保留**：`frame.joystick` 随手位换边，供成长卡、徽章、战斗榜与 GM 抽屉避让。
 - **技能释放采用右下 EUI 自绘圆形技能图标按钮与 PC 空格键（2026-12-29 决策修订，局部修订 2026-12-28 原生 `JumpButton` 方案）**：2026-12-29 策划反馈（Issue #187）要求将当前 **SkillPickup / 技能道具** 图标直接放在右下施放位置并点击施放；SE 原生 `CoreGuiType.JumpButton` 不暴露换图、文案、位置或尺寸接口，且常驻右上独立「头顶技能卡」与原生按钮重复展示同一持有技能并挤占右上视野。因此重新采用 EUI 自绘路径，但仅保留一个不重复展示的右下技能图标按钮：
   - **修订依据**：2026-12-28 旧方案（启用 `JumpButton`、订阅 `ClickEggyJump`）满足技能释放触控但与策划“施放位置直接展示当前技能图标”诉求冲突；本修订将 `Enums.CoreGuiType.JumpButton` 纳入全模式永久禁用列表，不再启用原生动作按钮、不订阅 `ClickEggyJump`，也不采用原生键叠图方案。
-  - **自绘按钮结构与资产**：在 `frame.skill_button` 内一次性创建 `skill_cast_button`（`EUIImage` 圆形触控底环，`official://image/11018`，`color = HUD_SKILL_RING`，`TouchEnabled` + `SwallowTouchEnabled`，`OnTouchBegan` / `OnTouchEnded` 切换 `HUD_SKILL_RING_PRESS` 染色反馈，`OnClicked` 触发施放）；其子节点 `skill_cast_icon` 为 `1:1` 方形原色技能图标（`official://image/<skill>`，`TINT_WHITE` 不叠加染色），`skill_cast_caption` 为底部一行受控 `CAPTION` 字阶技能名小标。按钮外接矩形与底环保持正方等比缩放，移除旧「释放 / 无技能」文案槽及孤立 `SKILL_BTN`、`SKILL_SLOT`、`HUD_SLOT` 常量/资产。
-  - **显隐门控与 10 技能真源**：仅当 `HUD` 模式且权威快照 `held_skill ~= nil` 时整按钮可见且 `TouchEnabled = true`；空手、权威清空、`SelectColor`、`ReviveWaiting`、`Leaderboard`、`DevGM` 模式及 `dispose()` 后整按钮隐藏且不可触发。10 种技能的图标与名称统一取自 `SKILL_SPECS / SKILL_ICONS / SKILL_NAMES` 单一真源原地切换；运行期 `Relayout` / `Update` 零动态建点或销毁。
+  - **热区与圆外名签（#195）**：以 `1920×1080` 逻辑画布为基准，标准键中心距右 224、距底 204，`skill_cast_button` 透明热区 `224×224`，大号 `264×264`。标准键 `skill_cast_disc` 直径 208、`skill_cast_icon` 原色方图边长 144。上方独立 `skill_cast_badge` 内的 `skill_cast_caption` 使用 `SUBTITLE=32`，四字名签不占按钮热区。纯图标只隐藏名签，不移动热区。
+  - **反馈与门控**：空手隐藏，拾取弹入后就绪，按下下沉，提交后等待权威确认且不可重复点击，确认清空后扩散提示并隐藏，拒绝或超时恢复。全屏模式和释放时关闭触控。技能键按 `Tokens.SKILLS` 索引原地切换，运行期重排不创建或销毁节点。
+  - **场景节点参数（#213）**：SE `CreateSceneNodeAtPosition` 的 `nodeInfo` 不能直接传入 `FVector2` 的 `Anchor`、`Size`，否则实机在读取长度时报错。先保留节点清理句柄，再用向量属性赋值；此限制不外推到 `World:CreateUnit`。
+  - **三处图标（#205）**：地面技能道具、蛇头持有态和技能键共用原色主图与右下角标。角标用已登记的圆形和方块组合独立轮廓，攻击红橙、陷阱紫、防御金、强化青绿。按 ADR-0006 由宿主装配技能规格，不让面板和战场互相依赖。`SceneGui` 世界锚点按同屏峰值复用，取技能标识而非模型外观判定：未布设的伪装地雷显示陷阱角标，已布设的地雷和 `Food5` 均无图标。
   - **移除右上独立头顶技能卡**：移除 `hud_skill_bg`、`skill_caption`、`skill_slot_bg`、`skill_icon`、`skill_name` 及 `frame.hud_skill` / `SKILL_CARD_*` 避让残余，释放右上视野；蛇头上方 3D 技能模型供同场其他玩家观察博弈，渲染保持不变。
   - **复用权威施放链路与防重**：`skill_cast_button` 的 `OnClicked` 经宿主 `Bootstrap` 注入回调用与 PC 端 `Enums.KeyCode.Space`（`UserInputService.InputBegan`，过滤非 `Keyboard` 与 `gameProcessedEvent == true`）共用同一施放门面入口 `trigger_skill_cast`、单更新帧防重（同一 `advance` 帧内触控与空格最多提交一次 `cast_skill`）与 `150ms` 条件预缓冲；采用纯边沿触发，切入 `HUD` 时不自动补发持续按住的 `Space`；客户端不做本地乐观消费，待服务端快照清空 `held_skill` 后隐藏按钮。
   - **布局与避让**：`client/arena_panels/ui_layout.lua` 的 `frame.skill_button` 由“原生动作按钮预留禁区”改为右下自绘技能按钮几何真源，仍供 GM 抽屉避让与多画幅防重叠契约校验（与 `frame.joystick` 对称）；右上榜单开关保留带文字的自绘 `btn_toggle_leaderboard`，社交类原生按钮（`CommunicateButton` / `EmojiButton`）维持现状。
@@ -88,13 +94,13 @@ status: accepted
 
 - **服务端不注册开发桥接**：生产构建下 GM 自定义事件信号被忽略，既不产生 GM 事件，也不改变权威快照。
 - **服务端与客户端共用同一份开关**：`DevConfig` 位于 `common/`，任何一端的 GM 行为都来自同一份构建产物，不允许出现"客户端有按钮、服务端无处理"或反之的半开状态。
-- **验收门禁**：`lua tools/cli.lua emmylua` 零基线外诊断；`lua tools/cli.lua test full --no-cache` 全绿；`tests/unit/snake/ui_contract_guard_test.lua` 覆盖 8 档画幅（7 横 1 竖）、6 个满数据界面态、越界/重叠/URI 登记/九宫格折叠/字阶/触控属性/技能按钮圆形等比与 1:1 原色图标/CoreGui 禁区与 dispose 零残留。
+- **验收门禁**：按根目录 AGENTS.md 执行双运行器全量与 EmmyLua。`tests/native/ui_contract_guard_test.lua` 守卫多画幅几何、资产与生命周期。SE 中按 `quick` 核实宿主与生产边界，`matrix` 核对真实字宽、几何与截图，`pointer` 仅人工前台验收，不能把框架事件等同物理输入。
 
 ## 已否决的备选
 
 - **全界面统一冷暗或全界面统一明亮**：战斗区需要与高饱和战场背景对抗，弹窗需要与战场背景拉开层级；单一主调要么让弹窗在明亮场景中糊掉，要么让 HUD 在深色场景中失去对比。
 - **弹窗按钮混用 `10049`/`10047`**：两套按钮资产在同一界面并存会造成主调漂移，且两者的圆角与九宫格边距不一致，无法通过统一 Token 收敛。
-- **把牌榜满数据硬塞进矮屏**：行高有可读下限，强行压缩会让字号低于 12px；宁可裁掉低位名次，也不做不可读排版。
+- **把满榜硬塞进矮屏**：保留可读行高，低位名次滚动查看，不截断数据或压缩字号。
 - **用声明式适配字段替代 `Relayout`**：面板节点的父链与尺寸在运行期会变，声明式适配无法保证多画幅下的绝对坐标与九宫格折叠正确。
 - **在 `Relayout`/`Update` 热路径中创建、查找或销毁节点**：会破坏 UI 原地重排契约，导致节点泄漏与坐标漂移。
 - **在 `RenderUnit` 上依次写 `ModelColor1~4` 四个槽位**：写槽 2~4 会触发原生默认皮肤重载并把槽 1 重置回默认粉色/白色；只写 `ModelColor1` 才会稳定染色。

@@ -6,7 +6,7 @@ status: accepted
 
 满员场景下，权威模拟必须维持 30 Hz 以保证移动、碰撞、吸附与技能判定手感；但若沿用每 tick 全量广播快照，100 条蛇 + 400 个拾取物 + 60 个放置物会同时放大服务端序列化开销与每个客户端的网络负载。本 ADR 依据离线满员压测数据，定标快照广播频率、按本地玩家裁剪策略与坐标精度，并将这些参数收敛为协议层可调配置。
 
-> 路径与协议演进说明：三端模块目录已按 [ADR-0003](0003-module-directory-layout.md) 完成迁移，正文所列均为现行实现路径；本 ADR 初版定标曾将协议升至 v2，现行有效契约为协议 v3（复活等待信息收敛至 `local_player.revive`），其余 30 Hz 模拟、10 Hz 快照、50 m 裁剪、3 位小数、单播策略与热路径性能基线全部保持有效。
+> 路径与协议演进说明：三端模块目录已按 [ADR-0003](0003-module-directory-layout.md) 完成迁移，正文所列均为现行实现路径；本 ADR 初版定标曾将协议升至 v2，后续将复活等待信息收敛至 `local_player.revive` 升至 v3；现行有效契约为协议 v4（新增 `snakes[].skill_cast_seq` 权威施放计数、`snakes[].buffs.mud_slowed_ticks` 权威减速剩余拍数、榜单 `self_entry.rank_unavailable` 状态位，并允许阵亡快照 `pre_death_segments = 0`），其余 30 Hz 模拟、10 Hz 快照、50 m 裁剪、3 位小数、单播策略与热路径性能基线全部保持有效。
 
 ## 决策
 
@@ -14,7 +14,7 @@ status: accepted
 - **快照广播降至 10 Hz**：`common/arena_messages/definitions.lua` 维护 `Protocol.SNAPSHOT` 单一真源并加载期计算 `INTERVAL_TICKS = TICK_RATE / BROADCAST_HZ = 3`，由 `common/arena_messages/protocol.lua` 暴露隔离副本；`server/gate/host.lua` 按 `tick % INTERVAL_TICKS == 0` 触发快照，而不是每 tick 发送。
 - **按本地蛇头 50 m 裁剪**：`CLIP_ENABLED = true`、`CLIP_RADIUS_M = 50`。广播路径 `server/arena/snapshot.lua` 的 `Snapshot.write_wire` 以本地玩家 **SnakeHead / 蛇头** 为圆心筛选实体；本地蛇始终保留，非本地蛇只要蛇头或任一 **SnakeSegment / 蛇身节** 落入半径内即保留，拾取物按中心点、放置物/飞行物/特效按中心点加自身半径判定。复活等待期间本地蛇已移除，改用服务端 `session.revive_waiting` 保留的死亡坐标继续裁剪，避免整场实体进入客户端；快照只向本地玩家发送 `local_player.revive`（含死亡坐标），不再广播全员 `revive_waiting` 列表。客户端尚未出生且没有死亡坐标时退化为全量快照。宿主 `server/gate/host.lua` 在存在真人玩家时逐玩家生成裁剪快照并 `FireClient`，无真人玩家时才广播全量快照。
 - **坐标统一保留 3 位小数**：`POSITION_DECIMALS = 3`，由 `common/arena_messages/codec.lua` 中的 `SnapshotEncoder` 流式线格式编码器按定点数写出，避免无意义的浮点尾数扩大网络负载。
-- **协议版本**：初版快照定标将 `Protocol.VERSION` 升级为 `2`；后续移除全员 `revive_waiting` 广播数组并将复活信息收敛到 `local_player.revive` 后，线格式再次发生不兼容变更，`Protocol.VERSION` 升级为 `3`，旧版本客户端仍必须经版本校验被拒绝。
+- **协议版本**：初版快照定标将 `Protocol.VERSION` 升级为 `2`；后续移除全员 `revive_waiting` 广播数组并将复活信息收敛到 `local_player.revive` 后，线格式再次发生不兼容变更，`Protocol.VERSION` 升级为 `3`；v4 为消除“同拍施放后立刻拾回同名技能”的确认歧义、把泥巴沼泽减速倒计时收敛为服务端权威字段、明确榜单个人名次暂不可用状态并支持 0 节阵亡快照，`Protocol.VERSION` 升级为 `4`，任何旧版本（含 v3）客户端或测试夹具都必须被版本校验拒绝。
 - **热路径零新增临时分配的实现基线**：`Protocol.SnapshotEncoder` 与 `Snapshot.write_wire` 复用输出 token 缓冲、行记录与蛇身节数组，不再为每个实体创建整棵快照树；`server/arena/spatial_grid.lua` 以 10 m 均匀网格和预分配链表/候选缓冲承接碰撞、吸附、技能范围查询与 NPC 决策，所有 `step_*` 热路径不随实体数量新建临时表、拼接字符串或调用 `string.format`。
 
 ## 离线满员压测依据
@@ -47,4 +47,4 @@ status: accepted
 - 调整 `Protocol.SNAPSHOT.BROADCAST_HZ` 时必须保证 `TICK_RATE / BROADCAST_HZ` 为整数，否则 `common/arena_messages/definitions.lua` 在加载期断言失败；`CLIP_RADIUS_M` 与 `POSITION_DECIMALS` 同样通过协议配置统一调整。
 - 尚未出生且没有死亡坐标的客户端或房间无真人玩家时仍会生成全量快照；若未来出现大量无蛇观察者，需要另行增加裁剪中心或观察者策略。
 - 快照编码仍必须返回最终线格式字符串，因此不能宣称零分配；JUD-2 要求的是临时表/字符串不随实体数增长，最终字符串与有界临时缓冲记入性能测试预算。
-- 初版定标将协议版本升级到 2 后拒绝了 `version = 1` 报文；在现行协议 v3 契约下，任何旧版客户端或测试夹具中的非 `version = 3`（如 `version = 1`、`version = 2`）报文都必须被 `VERSION_MISMATCH` 拒绝。
+- 初版定标将协议版本升级到 2 后拒绝了 `version = 1` 报文；在现行协议 v4 契约下，任何旧版客户端或测试夹具中的非 `version = 4`（如 `version = 1`、`version = 2`、`version = 3`）报文都必须被 `VERSION_MISMATCH` 拒绝。

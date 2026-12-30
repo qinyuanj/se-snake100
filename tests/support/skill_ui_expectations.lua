@@ -13,4 +13,4 @@ local list = {
 }
 local by_id = {}
 for _, entry in ipairs(list) do by_id[entry.id] = { entry.label, entry.image } end
-return { list = list, by_id = by_id }
+return { list = list, by_id = by_id, hud_node_count = 33 + 5 + 6 - 1 + 3 }

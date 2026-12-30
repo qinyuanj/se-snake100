@@ -415,6 +415,38 @@ describe("client.gate Bootstrap 视觉反馈宿主适配", function()
 
   after_each(teardown)
 
+  it("宿主发布十种道具与持有图标，已布设地雷仍发布食物外观", function()
+    mount_world(nil, false)
+    local factory = FakeVisualFactory.new({ assert_read_only = true })
+    assert.is_true(BS.attach_visual_factory(factory))
+    for index, spec in ipairs(require("tests.support.skill_ui_expectations").list) do
+      fire_snap(index, index * 3, {
+        snakes = { make_snake(7, 4, 5, 3, 0, 0, { held_skill = spec.id }) },
+        pickups = { pickup(index + 30, spec.id, 8, 7) }, placed = { mine() },
+      })
+      step()
+      check_desc(factory, "Pickup", { pickup_kind = spec.id, icon_id = spec.image })
+      check_desc(factory, "HeldSkill", { skill = spec.id, icon_id = spec.image })
+      check_desc(factory, "DisguiseMine", { appearance_key = "Food5", icon_id = CFG.FALLBACK_ICON })
+    end
+  end)
+
+  it("地面技能光环随职能变色，不把攻击和陷阱都标为防御金", function()
+    local world = mount_world()
+    fire_snap(1, 3, { pickups = {
+      pickup(81, PK.INK_BOMB, 2, 0), pickup(82, PK.AUTO_TURRET, 4, 0),
+      pickup(83, PK.GOLDEN_BELL, 6, 0), pickup(84, PK.VACUUM, 8, 0),
+    } })
+    for index, color in ipairs({
+      { 255, 99, 54 }, { 186, 116, 255 }, { 255, 214, 70 }, { 42, 224, 183 },
+    }) do
+      local halo = assert(find_u(world, function(unit)
+        return unit.mesh_id == "official://mesh/59269" and unit.Position.x == index * 2
+      end))
+      assert.are.same({ r = color[1], g = color[2], b = color[3] }, halo.rendered_color1)
+    end
+  end)
+
   it("CreateUnit 占位、缺失模型与 SkinId 回退及主回退双失败重试", function()
     local world = mount_world(nil, { meters_to_units = 2 })
     fire_ev(1, { ev_of(10, 7, PSK.INK_BOMB, { target_x_m = 20, target_y_m = 0, radius_m = 5, duration_ticks = 18 }) })
