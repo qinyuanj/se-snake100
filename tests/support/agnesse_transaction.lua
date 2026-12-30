@@ -20,8 +20,24 @@ function Transaction:pay(product)
   self.world:dispatch({ op = "pay", product = product })
 end
 
+function Transaction:hold_payment(product)
+  self.complete = self.world:payment(product)
+end
+
+function Transaction:release_payment()
+  self.complete()
+end
+
 function Transaction:action(operation)
   self.world:dispatch({ op = operation })
+end
+
+function Transaction:fail_projection(attempts)
+  self.world:dispatch({ op = "fail_projection", attempts = attempts })
+end
+
+function Transaction:advance_ms(duration)
+  self.world:advance(duration)
 end
 
 function Transaction:read(field)

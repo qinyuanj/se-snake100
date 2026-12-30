@@ -10,7 +10,9 @@ local function token(value)
 end
 
 local function duration(value) return integer(value, 0, Spec.MAX_MS) end
-local function product(value) return value == "SIZE" or value == "SPEED" end
+local function product(value)
+  return value == "SIZE" or value == "SPEED" or value == "keep_revive" or value == "paradise_coin"
+end
 local function outcome(value) return value == "OK" or value == "UNKNOWN" or value == "BEFORE" end
 local function boolean(value) return type(value) == "boolean" end
 
@@ -18,12 +20,16 @@ local FIELDS = {
   SIZE = "number", SPEED = "number", panels = "number", writes = "number", receipts = "number",
   online = "boolean", ok = "boolean", reason = "string", receipt_id = "string",
   write_history = "string", orders = "string", retry = "string",
+  lifetime = "number", deltas = "number", projection_writes = "number", ranked = "boolean",
+  score = "number", board_retry = "boolean", board_version = "number", delta_published = "boolean",
 }
 
 local EVENTS = {
   buy = { product = product, request_id = token, delay_ms = duration, drop = boolean },
   pay = { product = product, delay_ms = duration },
   store = { outcome = outcome, pause_ms = duration },
+  fail_projection = { attempts = function(value) return integer(value, 1, MAX_EVENTS) end },
+  retry_board = {},
   expect = { id = token, field = function(field) return FIELDS[field] end, value = function() return true end },
   observe = {}, disconnect = {}, reconnect = {}, retry_purchase = {},
 }
@@ -38,6 +44,7 @@ local function validate_event(event, ids)
   end
   if rules.product then assert(event.product, "缺少商品") end
   if rules.outcome then assert(event.outcome, "缺少写入结果") end
+  if rules.attempts then assert(event.attempts, "缺少失败次数") end
   if event.op == "expect" then
     assert(event.id and not ids[event.id], "断言标识缺失或重复")
     ids[event.id] = true

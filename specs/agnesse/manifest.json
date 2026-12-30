@@ -1,6 +1,16 @@
 {
   "suite": "ReviveShop",
   "pages": {
+    "ReviveShop.CallbackRace": {
+      "domain": "persistence",
+      "tag": "callback-race",
+      "min_assertions": 11
+    },
+    "ReviveShop.LeaderboardRetry": {
+      "domain": "persistence",
+      "tag": "leaderboard-retry",
+      "min_assertions": 13
+    },
     "ReviveShop.AccountRetry": {
       "domain": "persistence",
       "tag": "account-retry",

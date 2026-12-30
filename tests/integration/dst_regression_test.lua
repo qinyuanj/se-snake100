@@ -2,6 +2,24 @@ local Dst = require("tests.support.dst")
 local Fixed = require("tests.support.dst_fixed")
 
 describe("DST 反例回流", function()
+  it("固定双序只交换同刻的断线与原玩家回调，重连后重放仍只写一次", function()
+    local traces = {}
+    for _, entry in ipairs(Fixed.plan("persistence")) do
+      if entry.id == "callback-first" or entry.id == "disconnect-first" then
+        local trace = Fixed.run(entry)
+        assert.is_false(trace.failure_id)
+        traces[entry.id] = trace.observations
+      end
+    end
+    local function verify(id, first, second)
+      local steps = assert(traces[id], id)
+      assert.are.same({ 10, 10, first, second }, { steps[4].at_ms, steps[5].at_ms, steps[4].op, steps[5].op })
+      assert.are.same({ "callback", true, 1 }, { steps[7].op, steps[7].online, steps[7].writes })
+    end
+    verify("callback-first", "callback", "disconnect")
+    verify("disconnect-first", "disconnect", "callback")
+  end)
+
   it("同账号固定回归逆序与逐步交错均保留各自时钟、档案、随机流和宿主", function()
     local entries = {}
     for _, entry in ipairs(Fixed.plan("revive-shop")) do entries[entry.id] = entry end

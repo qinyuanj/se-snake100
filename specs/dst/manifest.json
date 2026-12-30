@@ -1,4 +1,7 @@
 {
+  "callback-first": { "domain": "persistence", "path": "specs/dst/callback-first.json", "assertions": 6 },
+  "disconnect-first": { "domain": "persistence", "path": "specs/dst/disconnect-first.json", "assertions": 4 },
+  "leaderboard-retry": { "domain": "persistence", "path": "specs/dst/leaderboard-retry.json", "assertions": 11 },
   "account-before": { "domain": "persistence", "path": "specs/dst/account-before.json", "assertions": 9 },
   "account-unknown": { "domain": "persistence", "path": "specs/dst/account-unknown.json", "assertions": 11 },
   "late-callback": { "domain": "revive-shop", "path": "specs/dst/late-callback.json", "assertions": 1 },
