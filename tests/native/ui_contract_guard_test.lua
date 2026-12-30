@@ -396,7 +396,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.are.equal("伪装地雷", caption.Text, tag)
       if width == 1920 and height >= 1080 then
         assert.are.equal(24, caption.FontSize, tag)
-        assert.are.equal(28, nodes.stat_score_value.FontSize, tag)
+        assert.are.equal(36, nodes.stat_score_value.FontSize, tag)
       end
       if width == 1920 and height >= 1440 then assert.is_true(button.w >= 144, tag) end
       assert.is_true(button.w >= 80 and caption:world_rect().w >= 4 * caption.FontSize, tag)
@@ -459,6 +459,48 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert_clean(f.order, sw, sh, label)
       p:dispose()
     end
+  end)
+
+  it("十二档画幅下六枚独立徽章只占两排，完整显示名称、倒计时且不拦截转向", function()
+    local factory, frame = FakeUiFactory.new(), UiKit.Layout.new_frame()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    local nodes, count = factory.nodes, factory.create_count
+    panel:Update(full_hud_snap())
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      local card = nodes.hud_card_bg:world_rect()
+      assert.is_true(card.y >= frame.top_left_inset and card.x >= frame.content_left, tag)
+      for _, id in ipairs({ "score", "segments", "speed", "size", "magnet" }) do
+        assert_text_fits(nodes["stat_" .. id .. "_caption"], tag)
+      end
+      local rows, occupied = {}, {}
+      for _, id in ipairs({ "speed_boots", "giantize", "vacuum", "golden_bell", "mud_swamp", "protection" }) do
+        local prefix = "status_" .. id
+        local badge = assert(nodes[prefix .. "_badge"])
+        local rect = badge:world_rect()
+        assert.is_true(badge:is_effectively_visible() and badge.TouchEnabled ~= true, tag .. id)
+        assert.is_true(rect.x >= card.x and rect.x + rect.w <= card.x + card.w, tag .. id)
+        assert.is_true(rect.y > card.y + card.h and rect.y + rect.h <= frame.joystick.y - 12, tag .. id)
+        assert.is_false(overlaps(rect, frame.scene_core), tag .. id)
+        for _, other in ipairs(occupied) do assert.is_false(overlaps(rect, other), tag .. id) end
+        occupied[#occupied + 1] = rect
+        rows[rect.y] = (rows[rect.y] or 0) + 1
+        assert_text_fits(nodes[prefix .. "_name"], tag)
+        assert_text_fits(nodes[prefix .. "_time"], tag)
+      end
+      local row_count = 0
+      for _, columns in pairs(rows) do
+        assert.are.equal(3, columns, tag)
+        row_count = row_count + 1
+      end
+      assert.are.equal(2, row_count, tag)
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
   end)
 
   it("满状态 HUD 原地切换画幅，摇杆上方留出间隔并让出蛇头前方视野", function()
@@ -816,13 +858,13 @@ describe("全态 UI 几何与 Token 守卫", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
-        1, 204, { x = 144, y = 204, w = 348, h = 244 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
+        1, 204, { x = 144, y = 204, w = 348, h = 100 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
       },
       ["2402x1080"] = {
-        1, 204, { x = 180, y = 204, w = 348, h = 244 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
+        1, 204, { x = 180, y = 204, w = 348, h = 100 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
       },
       ["720x1280"] = {
-        0.55, 236, { x = 20, y = 236, w = 192, h = 132 }, { x = 20, y = 1148, w = 120, h = 120 }, 220,
+        0.55, 236, { x = 20, y = 236, w = 200, h = 56 }, { x = 20, y = 1148, w = 120, h = 120 }, 228,
       },
     }
     local zones = {
