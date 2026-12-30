@@ -1,7 +1,9 @@
 local World = require("tests.support.dst_host")
 local Spec = require("tests.support.dst_spec")
+local shrink = require("tests.support.dst_shrink")
 local json = require("dkjson")
 local Dst = {}
+local MAX_SAMPLES = 10000
 
 local function copy(fields)
   local result = {}
@@ -16,14 +18,14 @@ local function stream(seed)
   end
 end
 
-local function take(queue, draw, choice)
+local function take(queue, draw, choice, project)
   local ready, earliest = {}, math.huge
   for index, task in ipairs(queue) do
     if task.at_ms < earliest then earliest, ready = task.at_ms, {} end
     if task.at_ms == earliest then ready[#ready + 1] = index end
   end
   local sampled = draw(1, #ready)
-  local rank = choice or sampled
+  local rank = choice or (project and project(queue, ready)) or sampled
   assert(ready[rank], "调度选择超出同刻候选范围")
   return table.remove(queue, ready[rank]), rank
 end
@@ -74,7 +76,7 @@ local function enqueue(world, events, trace)
   return queue
 end
 
-local function drive(world, spec, on_step)
+local function drive(world, spec, on_step, project)
   local trace = {
     version = Spec.VERSION, initial = copy(spec.initial), seed = spec.seed, nonce = world.nonce,
     events = {}, choices = {}, observations = {}, assertions = 0, failure_id = false,
@@ -82,25 +84,29 @@ local function drive(world, spec, on_step)
   local queue, now, draw = enqueue(world, spec.events, trace), 0, stream(spec.seed ~ 0x80000000)
   while #queue > 0 do
     local step = #trace.choices + 1
-    local task, rank = take(queue, draw, spec.choices and spec.choices[step])
+    local task, rank = take(queue, draw, spec.choices and spec.choices[step], project)
     trace.choices[step] = rank
     trace.observations[step] = dispatch(queue, task, world, task.at_ms - now)
     now = task.at_ms
     check(trace, trace.events[task.event], trace.observations[step])
-    if on_step then on_step(step) end
+    if on_step then on_step(step, trace.assertions) end
     if trace.failure_id then break end
   end
   assert(trace.failure_id or not spec.choices or #spec.choices <= #trace.choices, "存在未执行的调度选择")
   return trace
 end
 
-function Dst.run(spec, on_step)
+local function execute(spec, on_step, project)
   Spec.validate(spec)
   local world = World.new(spec.initial, stream(spec.seed))
-  local ok, trace = pcall(drive, world, spec, on_step)
+  local ok, trace = pcall(drive, world, spec, on_step, project)
   world:close()
   if not ok then error(trace, 0) end
   return trace
+end
+
+function Dst.run(spec, on_step)
+  return execute(spec, on_step)
 end
 
 local function same(actual, expected)
@@ -121,6 +127,45 @@ function Dst.replay(trace)
     if not same(actual[key], trace[key]) then error("调度轨迹不一致: " .. key, 0) end
   end
   return actual
+end
+
+function Dst.shrink(trace)
+  local original = Dst.replay(trace)
+  assert(original.failure_id, "只能缩减失败轨迹")
+  return Dst.replay(shrink(original, execute))
+end
+
+local function sample_schedules(spec, report)
+  local budget = report.budget
+  assert(math.type(budget) == "integer" and budget >= 1 and budget <= MAX_SAMPLES,
+    "探索预算须为 1–" .. MAX_SAMPLES .. " 的整数")
+  Spec.validate(spec)
+  local sample = copy(spec)
+  local draw = stream(spec.seed ~ 0x40000000)
+  for index = 1, budget do
+    report.seeds[index] = sample.seed
+    local previous = report.assertions
+    local trace = Dst.run(sample, function(_, assertions)
+      report.steps = report.steps + 1
+      report.assertions = previous + assertions
+    end)
+    report.executed = index
+    assert(trace.assertions > 0, "未执行断言")
+    if trace.failure_id then
+      report.failure_id, report.trace = trace.failure_id, trace
+      break
+    end
+    sample.seed = draw(0, 0xffffffff)
+  end
+end
+
+function Dst.explore(spec, budget)
+  local report = {
+    seed = spec.seed, budget = budget, seeds = {}, executed = 0, steps = 0, assertions = 0, failure_id = false,
+  }
+  local ok, err = pcall(sample_schedules, spec, report)
+  if not ok then report.error = tostring(err) end
+  return report
 end
 
 function Dst.read(path)

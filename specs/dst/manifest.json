@@ -1,0 +1,4 @@
+{
+  "late-callback": { "domain": "revive-shop", "path": "specs/dst/late-callback.json", "assertions": 1 },
+  "unknown-retry": { "domain": "revive-shop", "path": "specs/dst/unknown-retry.json", "assertions": 1 }
+}
