@@ -1582,6 +1582,7 @@ local function apply_ui_feedback_cue(s, cue)
   elseif ct == "death_hold" then
     if s.auto_mount_enabled and not s.revive_waiting then
       s.death_hold_active = true
+      if s.skill_input ~= nil then s.skill_input.buf_active = false end
       s.death_hold_started_s = s.clock_s
       s.death_hold_until_s = s.clock_s + (cue.hold_s or ArenaView.DEATH_HOLD_NORMAL_S)
       local cause_txt = cue.cause ~= nil and DEATH_CAUSE_TEXT[cue.cause] or nil
@@ -1635,6 +1636,8 @@ local function has_nearby_skill_pickup(view)
 end
 
 local function try_cast_held_skill(s, si)
+  if si == nil or si.last_cast_frame == s.update_frame or s.active_ui_mode ~= M_HUD
+    or s.release_capture or s.death_hold_active or not s.in_arena or s.revive_waiting then return false end
   local skill = s.held_skill
   if skill == nil or s.input == nil then return false end
   local ok, err = s.input:cast_skill(skill)
@@ -1647,7 +1650,7 @@ local function try_cast_held_skill(s, si)
     end
     return true
   end
-  if err == Protocol.VERDICTS.RATE_LIMITED then
+  if err == Protocol.VERDICTS.RATE_LIMITED and not si.buf_active then
     si.buf_active = true
     si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
   end
@@ -1664,7 +1667,7 @@ local function flush_skill_buffer(s)
   if active_session ~= s or s.input == nil or s.active_ui_mode ~= M_HUD or s.release_capture then return end
   if s.held_skill == nil then return end
   if si.last_cast_frame == s.update_frame then return end
-  try_cast_held_skill(s, si)
+  if s.hud_panel ~= nil then s.hud_panel:cast_skill() end
 end
 
 local function trigger_skill_cast(s, si)
@@ -1675,12 +1678,12 @@ local function trigger_skill_cast(s, si)
   end
   if si.last_cast_frame == s.update_frame then return end
   if s.active_ui_mode == M_HUD and not s.release_capture and s.held_skill ~= nil then
-    try_cast_held_skill(s, si)
+    if s.hud_panel ~= nil then s.hud_panel:cast_skill() end
     return
   end
   -- 150ms 条件技能预缓冲：仅在 HUD 切态过渡或 4m 内有地面技能拾取物时激活，杜绝空手误触误发。
-  if s.panel_intent == nil and not s.revive_waiting and not s.release_capture then
-    local transitioning = s.in_arena and s.active_ui_mode ~= M_HUD
+  if s.in_arena and s.panel_intent == nil and not s.revive_waiting and not s.release_capture then
+    local transitioning = s.active_ui_mode ~= M_HUD
     if transitioning or (s.arena_view ~= nil and has_nearby_skill_pickup(s.arena_view:view())) then
       si.buf_active = true
       si.buf_expires_s = s.clock_s + SKILL_BUFFER_WINDOW_S
@@ -1756,6 +1759,7 @@ local function sync_panel_mode(s, mode, full)
       end
     end
     if mode ~= M_HUD then
+      if s.skill_input ~= nil then s.skill_input.buf_active = false end
       project_joystick(s, false)
     end
   end
@@ -2508,8 +2512,7 @@ local PANEL_CREATORS = {
     return UiKit.HudPanel.new(fac, {
       on_cast_skill = function()
         if s == nil or active_session ~= s then return end
-        local si = s.skill_input
-        if si ~= nil then trigger_skill_cast(s, si) end
+        return try_cast_held_skill(s, s.skill_input)
       end,
     })
   end,

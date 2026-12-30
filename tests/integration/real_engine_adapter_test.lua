@@ -322,10 +322,10 @@ describe("真实引擎宿主接入与入口启动", function()
     assert.is_false(jump_enabled(), "JumpButton 全模式永久禁用")
   end
 
-  local function assert_skill_ui(skill)
+  local function assert_skill_ui(skill, pending)
     local n, icon, cap = skill_btn(), req("skill_cast_icon"), req("skill_cast_caption")
     local meta = assert(SKILL_UI[skill], tostring(skill))
-    same({ true, true, true, true, UiTokens.ASSET.CIRCLE, meta[2], meta[1] }, {
+    same({ true, not pending, true, true, UiTokens.ASSET.CIRCLE, meta[2], meta[1] }, {
       n.Visible, n.TouchEnabled, icon.Visible, cap.Visible, n.Image, icon.Image, cap.Text,
     }, tostring(skill))
   end
@@ -770,7 +770,7 @@ describe("真实引擎宿主接入与入口启动", function()
     click_skill_btn()
     eq(SKILLS.INK_BOMB, assert(last_of(MSG.CAST_SKILL)).skill)
     -- 不做本地乐观消费：在服务端快照清空 held_skill 前技能按钮保持可见。
-    assert_skill_ui(SKILLS.INK_BOMB)
+    assert_skill_ui(SKILLS.INK_BOMB, true)
     ok_t(#engine.render_units >= 2 and engine.camera.CFrame ~= nil)
 
     boot(ACC_AUTO)
@@ -811,7 +811,7 @@ describe("真实引擎宿主接入与入口启动", function()
       if c[1] ~= nil then
         eq(before_c + 1, #casts, tostring(c[1]))
         eq(c[1], casts[#casts].skill)
-        assert.is_true(skill_btn_ready(), tostring(c[1]))
+        assert_skill_ui(c[1], true)
       else
         eq(before_c, #casts, "no_skill")
         assert.is_false(skill_btn_ready(), "no_skill")
@@ -986,7 +986,7 @@ describe("真实引擎宿主接入与入口启动", function()
     click_skill_btn()
     eq(1, #casts_all)
     eq(SKILLS.INK_BOMB, casts_all[1].skill)
-    assert.is_true(skill_btn_ready())
+    assert_skill_ui(SKILLS.INK_BOMB, true)
     assert.is_false(jump_enabled())
 
     go({ "c", "gm_toggle" }, { "u", { "gm_drawer", true } })
@@ -1352,6 +1352,8 @@ describe("真实引擎宿主接入与入口启动", function()
     click_skill_btn()
     eq(1, #casts)
     eq(SKILLS.FIRE_RING, casts[1].skill)
+    adv(1.01)
+    assert.is_true(skill_btn_ready())
 
     -- 关闭按钮首次报错时在下一帧重试关闭；尚未成功关闭但 held_skill 已清空，点击不应上报。
     local off = fail_on(btn, "TouchEnabled", "once")
@@ -2445,6 +2447,62 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(2, #rb_dirs, "dispose 后键盘事件不再触发方向包")
   end)
 
+  it("近场空格只缓冲 150 ms，阵亡立即作废，发送被拒不锁键", function()
+    for _, trial in ipairs({ { 0.150, 1 }, { 0.151, 0 }, { 0.050, 0, "revive" } }) do
+      boot(ACC_AUTO)
+      local casts = collect_cmds(MSG.CAST_SKILL)
+      local message = make_snap(1)
+      message.pickups = {
+        { entity_id = 80, pickup_kind = SKILLS.INK_BOMB, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = 4, y_m = 0 },
+      }
+      fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(message)))
+      key_down("Space")
+      key_up("Space")
+      if trial[3] then snap(2, trial[3]) end
+      adv(trial[1])
+      snap(3, nil, SKILLS.INK_BOMB, 10, DT)
+      eq(trial[2], #casts, trial[3] or tostring(trial[1]))
+    end
+    local remote, casts = fake:remote(CH.COMMAND), collect_cmds(MSG.CAST_SKILL)
+    local send = remote.FireServer
+    remote.FireServer = function() error("发送被拒") end
+    click_skill_btn()
+    assert_skill_ui(SKILLS.INK_BOMB)
+    remote.FireServer = send
+    adv()
+    click_skill_btn()
+    eq(1, #casts)
+  end)
+
+  it("混合输入跨帧等待权威确认，仍持有时超时恢复且只重试一次", function()
+    boot(ACC_AUTO)
+    local casts = collect_cmds(MSG.CAST_SKILL)
+    snap(1, nil, SKILLS.DISGUISE_MINE)
+    click_skill_btn()
+    key_down("Space")
+    key_up("Space")
+    eq(1, #casts)
+    adv(0.1)
+    snap(2, nil, SKILLS.DISGUISE_MINE)
+    key_down("Space")
+    click_skill_btn()
+    key_up("Space")
+    eq(1, #casts, "仍在等待，同技能快照不能解锁")
+    local btn = skill_btn()
+    ok_t(btn.Visible and not btn.TouchEnabled)
+    same(rgba_t(UiTokens.COLOR.HUD_ACCENT), btn.Color)
+    eq("伪装地雷", req("skill_cast_caption").Text)
+    eq(SKILL_UI[SKILLS.DISGUISE_MINE][2], req("skill_cast_icon").Image)
+    adv(0.91)
+    ok_t(skill_btn_ready())
+    eq(1, #casts, "不自动补发等待期间的操作")
+    key_down("Space")
+    click_skill_btn()
+    eq(2, #casts)
+    ok_t(btn.Visible and not btn.TouchEnabled)
+    same(rgba_t(UiTokens.COLOR.HUD_ACCENT), btn.Color)
+  end)
+
   it("PC 端 Space 与右下技能按钮共享施放、严格过滤、同帧防重、五态纯边沿触发与回滚清理", function()
     boot(ACC_AUTO, { gm = true })
     local uis = engine.user_input_service
@@ -2462,7 +2520,7 @@ describe("真实引擎宿主接入与入口启动", function()
     key_down("Space")
     eq(1, #casts, "HUD 持有技能时按 Space 恰好上报一次")
     eq(SKILLS.INK_BOMB, casts[1].skill)
-    assert.is_true(skill_btn_ready(), "按 Space 释放不做本地乐观消费")
+    assert_skill_ui(SKILLS.INK_BOMB, true)
     key_up("Space")
 
     -- 2. 严格过滤：gameProcessedEvent、非 Keyboard、缺少 UserInputType、非 Space 及异常输入对象均静默忽略。
@@ -2492,14 +2550,16 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(SKILLS.FIRE_RING, casts[#casts].skill)
     key_up("Space")
 
-    adv()
+    snap(4, nil, SKILLS.VACUUM, 10, DT)
     click_skill_btn()
+    snap(5, nil, SKILLS.GOLDEN_BELL)
     key_down("Space")
     eq(base_c + 2, #casts, "下一更新帧先技能按钮后 Space 仅上报一次")
     key_up("Space")
 
     adv()
     key_down("Space")
+    snap(6, nil, SKILLS.GIANTIZE)
     key_down("Space")
     eq(base_c + 3, #casts, "同帧连续两次 Space 仅上报一次，且 3 帧内 3 次有效释放未因同帧防重白耗限频配额")
     key_up("Space")

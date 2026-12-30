@@ -14,6 +14,7 @@ local scaled_font = Layout.Util.scaled_font
 
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
 local PULSE_DURATION_S = 0.22
+local CAST_TIMEOUT_S = 1
 local PULSE_INDEX = { score = 1, segments = 2, speed = 3, size = 4, magnet = 5, skill = 6 }
 local REQUIRED_METHODS = { "create_label", "create_image" }
 local STAT_ROWS = {
@@ -42,6 +43,7 @@ local EMPTY_BUFFS = {
 ---@field _stat_rows table[]
 ---@field _status_rows table[]
 ---@field _skill_cast_nodes ClientPanelNode[]
+---@field _cast { phase: string, remaining: number }
 local HudPanel = {}
 HudPanel.__index = HudPanel
 PanelBase.bind_runtime(HudPanel)
@@ -82,8 +84,35 @@ function HudPanel.new(factory, options)
       on_cast_skill = on_cast },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
     _sl = { ready = false }, _stat_rows = {}, _stat_vis = {}, _status_rows = {}, _skill_cast_nodes = {},
-    _skill_cast_pressed = false,
+    _cast = { phase = "hidden", remaining = 0 },
   }, HudPanel)
+end
+
+local function set_cast(self, phase, duration)
+  local cast = self._cast
+  if cast.phase == phase then return end
+  cast.phase, cast.remaining = phase, duration or 0
+  PanelBase.bump(self._revision)
+end
+
+local function flush_cast(self)
+  PanelBase.sync(self, project)
+  if self._factory._flush_panel ~= nil then self._factory:_flush_panel() end
+end
+
+local function cast_ready(self)
+  local phase = self._cast.phase
+  return not self._disposed and (phase == "ready" or phase == "pressed")
+end
+
+function HudPanel:cast_skill()
+  if not cast_ready(self) then return false end
+  local send = self._m.on_cast_skill
+  set_cast(self, "pending", CAST_TIMEOUT_S)
+  local sent = send ~= nil and send() == true
+  if not sent and self._cast.phase == "pending" then set_cast(self, "ready") end
+  flush_cast(self)
+  return sent
 end
 
 -- 触发指定统计行或技能卡的短时高亮脉冲（零热路径表/字符串分配，仅状态翻转时写颜色）。
@@ -105,6 +134,14 @@ end
 ---@param dt number
 function HudPanel:advance_pulse(dt)
   if self._disposed or not self._initialized or type(dt) ~= "number" or dt <= 0 then return end
+  local cast = self._cast
+  if cast.phase == "pending" then
+    cast.remaining = cast.remaining - dt
+    if cast.remaining <= 0 then
+      set_cast(self, "ready")
+      PanelBase.sync(self, project)
+    end
+  end
   local m = self._m
   if m.pulse_mask == 0 then return end
   local rem, changed = m.pulse_rem, false
@@ -170,29 +207,21 @@ function HudPanel:Init()
   local sk_cap = cl(self, "skill_cast_caption", badge, C.HUD_TEXT, true, F.SUBTITLE, "center", Z.HUD_ACCENT,
     EMPTY_TEXT, "direct_text")
   self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap, disc, badge }
-  local function cast_ready()
-    return not self._disposed and self._visible:now() == true and self._view.held_skill ~= nil
+  if sk_btn.on_click == nil or not sk_btn:on_click(function() self:cast_skill() end) then
+    error("UI 工厂绑定技能释放按钮失败: skill_cast_button", 2)
   end
-  local function set_pressed(pressed)
-    if self._disposed or self._skill_cast_pressed == pressed then return end
-    self._skill_cast_pressed = pressed
-    if disc.set_rgba ~= nil then
-      local color = pressed and C.HUD_SKILL_RING_PRESS or C.HUD_SKILL_RING
-      expect(self, disc, "set_rgba", color)
-      disc:set_rgba(color)
-    end
-    PanelBase.bump(self._revision)
-    PanelBase.sync(self, project)
-  end
-  if sk_btn.on_click == nil or not sk_btn:on_click(function()
-    if not cast_ready() then return end
-    local cb = self._m.on_cast_skill
-    if cb ~= nil then cb() end
-  end) then error("UI 工厂绑定技能释放按钮失败: skill_cast_button", 2) end
   if sk_btn.on_touch_began == nil or not sk_btn:on_touch_began(function()
-    if cast_ready() then set_pressed(true) end
+    if cast_ready(self) then
+      set_cast(self, "pressed")
+      flush_cast(self)
+    end
   end) then error("UI 工厂绑定技能按钮按下态失败: skill_cast_button", 2) end
-  if sk_btn.on_touch_ended == nil or not sk_btn:on_touch_ended(function() set_pressed(false) end) then
+  if sk_btn.on_touch_ended == nil or not sk_btn:on_touch_ended(function()
+    if not self._disposed and self._cast.phase == "pressed" then
+      set_cast(self, "ready")
+      flush_cast(self)
+    end
+  end) then
     error("UI 工厂绑定技能按钮抬起态失败: skill_cast_button", 2)
   end
 
@@ -263,12 +292,13 @@ project = function(self, width, height, visible, mask)
   local spec, skill_shown = skills[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
   set_visible_list(self, sn, skill_shown)
-  if not skill_shown and self._skill_cast_pressed then self._skill_cast_pressed = false end
+  local phase = self._cast.phase
+  expect(self, sn[1], "set_rgba", phase == "pending" and Tokens.COLOR.HUD_ACCENT or Tokens.COLOR.HUD_SKILL_CLEAR)
   if sn[4].set_rgba ~= nil then
     expect(self, sn[4], "set_rgba",
-      (skill_shown and self._skill_cast_pressed) and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
+      phase == "pressed" and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
   end
-  if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown) end
+  if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown or not cast_ready(self)) end
   expect(self, sn[2], "set_image", view.held_skill_icon or EMPTY_TEXT)
   expect(self, sn[3], "set_text", view.held_skill_name or EMPTY_TEXT)
   local marks = skill_shown and spec and spec.marks or nil
@@ -322,6 +352,9 @@ function HudPanel:Update(source)
   local snake, m = PanelBase.find_local_snake(source), self._m
   local b, sb = m.backing, snake and snake.buffs or EMPTY_BUFFS
   local skill = snake and snake.held_skill or nil
+  if b.held_skill ~= skill then
+    set_cast(self, skill ~= nil and self._visible:now() ~= false and "ready" or "hidden")
+  end
   local changed = PanelBase.sync_snake_stats(b, m.attr, snake) or b.held_skill ~= skill
   b.held_skill = skill
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
@@ -348,13 +381,18 @@ end
 
 ---@param visible boolean
 ---@return boolean
-function HudPanel:set_visible(visible) return PanelBase.set_visible(self, "HudPanel", visible, project) end
+function HudPanel:set_visible(visible)
+  if not self._disposed and self._visible:now() ~= visible then
+    set_cast(self, visible and self._view.held_skill ~= nil and "ready" or "hidden")
+  end
+  return PanelBase.set_visible(self, "HudPanel", visible, project)
+end
 
 -- 释放时先隐藏整按钮并关闭触控，再沿用基座停投与释放自持树，保证旧句柄不可见且不可触发。
 function HudPanel:dispose()
   if self._disposed then return end
   local sn = self._skill_cast_nodes
-  self._skill_cast_pressed = false
+  set_cast(self, "hidden")
   if sn[1] ~= nil and sn[1].set_disabled ~= nil then pcall(sn[1].set_disabled, sn[1], true) end
   for i = 1, #sn do
     if sn[i].set_visible ~= nil then pcall(sn[i].set_visible, sn[i], false) end
