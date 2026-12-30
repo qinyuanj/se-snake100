@@ -290,6 +290,10 @@ function UiNode:set_visible(v)
   return (self._label == nil or self._label:set_visible(v)) and ok
 end
 
+function UiNode:set_enabled(v)
+  return write_ui(self, "Enabled", nil, v)
+end
+
 function UiNode:set_disabled(dis)
   if not self._is_button then return write_ui(self, "TouchEnabled", nil, dis ~= true) end
   self._disabled = dis == true
@@ -1327,6 +1331,8 @@ end
 ---@field key_d boolean
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
+---@field right_active boolean? -- 镜像右摇杆是否已完整激活并接管
+---@field native_off boolean? -- 镜像激活成功后原生摇杆是否已确认关闭
 ---@field buf_active boolean  -- UI 切态窗口内是否缓冲了未送出的摇杆方向
 ---@field buf_x number        -- 切态缓冲世界方向 X
 ---@field buf_z number        -- 切态缓冲世界方向 Z
@@ -1559,15 +1565,71 @@ local function project_joystick(s, vis)
   if not vis then clear_move_input(s) end
   local mi = s.move_input
   if mi == nil then return end
+  local function fallback_right_hand()
+    local rj = s.right_joystick
+    if rj ~= nil then
+      pcall(rj.set_disabled, rj, true)
+      pcall(rj.set_enabled, rj, false)
+      pcall(rj.set_visible, rj, false)
+    end
+    if type(s.set_right_hand_preference) == "function" then
+      s.set_right_hand_preference()
+    else
+      if s.mirrored then
+        mi.buf_active = false
+        mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
+        sync_move_direction(s)
+      end
+      s.mirrored = false
+    end
+    mi.right_active, mi.native_off = false, false
+    mi.visible, mi.synced = nil, false
+  end
+  local mirrored = vis and s.mirrored == true
+  if mirrored and s.right_joystick == nil then
+    fallback_right_hand()
+    mirrored = false
+  end
+  if mirrored then
+    local rj = s.right_joystick
+    local activated = mi.right_active == true
+    if not activated then
+      -- 先完整激活右摇杆（Enabled/TouchEnabled/Visible 全部写成功），再允许关闭原生摇杆。
+      local enabled = rj:set_enabled(true) == true
+      local touch = rj:set_disabled(false) == true
+      local shown = rj:set_visible(true) == true
+      activated = enabled and touch and shown
+      if not activated then
+        fallback_right_hand()
+        mirrored = false
+      end
+    end
+    if mirrored then
+      local native_off = mi.native_off == true
+      if not native_off then
+        native_off = set_core_gui_enabled("Joystick", false) == true
+        mi.native_off = native_off
+      end
+      if not native_off then
+        fallback_right_hand()
+        mirrored = false
+      end
+    end
+    if mirrored then
+      mi.visible, mi.synced, mi.right_active = false, true, true
+      return
+    end
+  end
+  local rj = s.right_joystick
+  if rj ~= nil and (mi.right_active or not vis) then
+    pcall(rj.set_disabled, rj, true)
+    pcall(rj.set_enabled, rj, false)
+    pcall(rj.set_visible, rj, false)
+  end
+  mi.right_active, mi.native_off = false, false
   local native = vis and not s.mirrored
   if mi.visible ~= native then mi.visible, mi.synced = native, false end
   if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", native) end
-  if s.right_joystick then
-    local active = vis and s.mirrored and mi.synced
-    local touch = s.right_joystick:set_disabled(not active)
-    local shown = s.right_joystick:set_visible(active)
-    mi.synced = mi.synced and touch and shown
-  end
 end
 
 local function hide_combat_banner(s)
@@ -2078,6 +2140,7 @@ end
 ---@field spawn_prev_x number
 ---@field spawn_prev_y number
 ---@field feedback_runtime ClientFeedbackRuntime?
+---@field set_right_hand_preference fun()?
 
 local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPSHOT }
 local channel = Channel.new()
@@ -2780,6 +2843,17 @@ install_auto_mount = function(builder, s, store)
     preferences:set(value)
     if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
   end
+  local function set_right_hand_preference()
+    local value = UiKit.Layout.preferences(frame.preferences)
+    value.handedness = "right"
+    if s.mirrored then
+      s.mirrored = false
+      if s.move_input ~= nil then steer(s, s.move_input, 0, 0) end
+    end
+    frame.preferences = value
+    preferences:set(value)
+    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
+  end
   ---@type table[]
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
@@ -2813,14 +2887,12 @@ install_auto_mount = function(builder, s, store)
     fac.layout_preferences = preferences
     if slot.key == "hud_panel" then
       fac.change_preferences = change_preferences
+      s.set_right_hand_preference = set_right_hand_preference
       local mounted, failure = pcall(mount_right_joystick, s, fac)
       if not mounted then print("右侧摇杆不可用：" .. tostring(failure)) end
       s.right_joystick = fac.right_joystick
       if not s.right_joystick and frame.preferences.handedness == "left" then
-        local fallback = UiKit.Layout.preferences(frame.preferences)
-        fallback.handedness = "right"
-        frame.preferences = fallback
-        preferences:set(fallback)
+        set_right_hand_preference()
       end
       s.mirrored = frame.preferences.handedness == "left"
     elseif slot.key == "color_panel" then

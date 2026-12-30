@@ -594,6 +594,63 @@ describe("真实引擎宿主接入与入口启动", function()
     ok_t(skill_btn().Position.x < req("right_joystick").Position.x)
   end)
 
+  it("左手镜像先完整激活右摇杆全部关键属性，再关闭原生摇杆", function()
+    local stored = { handedness = "left" }
+    local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
+      read = function() return stored end,
+      write = function(_, value) stored = value end,
+    } }
+    local order = {}
+    local eng = boot(options, { "EUIJoystick", function(node)
+      intercept(node, function(k, v)
+        if v == true and (k == "Enabled" or k == "TouchEnabled" or k == "Visible") then
+          order[#order + 1] = k
+        end
+      end)
+    end })
+    local sg, cgt, orig = eng.starter_gui, _G.Enums.CoreGuiType, eng.starter_gui.SetCoreGuiEnabled
+    sg.SetCoreGuiEnabled = function(self, gui_type, enabled)
+      if gui_type == cgt.Joystick and enabled == false then order[#order + 1] = "native_off" end
+      return orig(self, gui_type, enabled)
+    end
+    snap(1, nil, SKILLS.INK_BOMB)
+    eq("native_off", order[#order], "必须最后关闭原生摇杆")
+    local before = {}
+    for i = 1, #order - 1 do before[order[i]] = true end
+    same({ true, true, true }, { before.Enabled, before.TouchEnabled, before.Visible })
+    assert.is_false(js_enabled())
+    local joy = req("right_joystick")
+    same({ true, true, true }, { joy.Enabled, joy.TouchEnabled, joy.Visible })
+    sg.SetCoreGuiEnabled = orig
+  end)
+
+  it("右摇杆任一关键属性激活失败时立即回退右手技能与左原生摇杆", function()
+    for _, field in ipairs({ "Enabled", "TouchEnabled", "Visible" }) do
+      local stored = { handedness = "left" }
+      local writes = {}
+      local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
+        read = function() return stored end,
+        write = function(_, value) writes[#writes + 1] = value end,
+      } }
+      local block
+      boot(options, { "EUIJoystick", function(node)
+        block = fail_on(node, field, "hold", "拒绝 " .. field)
+      end })
+      snap(1, nil, SKILLS.INK_BOMB)
+      ok_t(block.n >= 1, field)
+      assert.is_true(js_enabled(), field .. " 失败后原生摇杆必须可用")
+      local joy = req("right_joystick")
+      assert.is_true(joy.Visible ~= true, field .. " 失败后右摇杆不得保持可见")
+      assert.is_true(joy.TouchEnabled ~= true, field .. " 失败后右摇杆不得保持可触摸")
+      eq("right", writes[#writes] and writes[#writes].handedness, field .. " 偏好回退右手")
+      local directions = collect_cmds(MSG.DIRECTION_INPUT)
+      engine.user_input_service.JoystickMove:Fire(1, 0, 1)
+      eq(-1, directions[#directions] and directions[#directions].direction_x, field)
+      click("btn_settings")
+      expect_ui({ "pref_hand_text", "右手技能" })
+    end
+  end)
+
   it("入口挂载、envelope 拒错版本、ENTER_ROOM 重试、Host 生命周期、LOADING/Task/零 GM 与复活闭环", function()
     boot(false)
     package.loaded["server.main"], package.loaded["client.main"] = nil, nil
