@@ -736,9 +736,11 @@ function SceneSkills.build(factory, manager, slot_id)
   local pos = new_vec3(0, 0, 0)
   local root = assert(manager:CreateSceneNodeAtPosition(pos, {
     Name = name, Visible = false, TouchEnabled = false, SwallowTouchEnabled = false,
-    Anchor = Vector2.New(0.5, 0), Size = Vector2.New(size, size), AutoScaleEnabled = false,
+    AutoScaleEnabled = false,
   }), name)
   retain(factory._cleanups, safe_release, root)
+  root.Anchor = Vector2.New(0.5, 0)
+  root.Size = Vector2.New(size, size)
   local icon = assert(factory:create_image(name .. "_icon", {
     parent = root, image = T.ASSET.CIRCLE, color = T.COLOR.TINT_WHITE, z_order = T.Z.HUD_ACCENT,
   }), name .. "_icon")

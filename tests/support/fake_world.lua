@@ -337,6 +337,10 @@ function FakeWorld.install_engine(fake, opts)
   fake.services.SceneGui = { EuiManager = {
     CreateSceneNodeAtPosition = function(_, position, info)
       assert(type(position.z) == "number")
+      for _, field in ipairs({ "Anchor", "Size" }) do
+        local prop = info and info[field]
+        assert(not prop or #prop == 2, "SE 场景节点配置按数组读取 " .. field)
+      end
       local node = make_eui_node(state, "EUISceneNode", info or {}, false)
       node.Position = position
       return node
