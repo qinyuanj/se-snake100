@@ -41,8 +41,8 @@ local function resume(queue, thread, result, continuation)
   return delay
 end
 
-local function dispatch(queue, task, world, delta_ms)
-  local result = { at_ms = task.at_ms, op = task.op, event = task.event }
+local function dispatch(queue, task, world, delta_ms, result)
+  result.at_ms, result.op, result.event = task.at_ms, task.op, task.event
   if delta_ms > 0 then
     local clock = coroutine.create(function() world:advance(delta_ms) end)
     result.clock_yield_ms = resume(queue, clock, result, "resume_clock")
@@ -51,6 +51,13 @@ local function dispatch(queue, task, world, delta_ms)
   result.yield_ms = resume(queue, task.thread, result, continuation)
   world:observe(result, task.field)
   return result
+end
+
+local function error_failure_id(event)
+  if event.id then return "error:" .. event.id .. ":" .. tostring(event.field) end
+  if event.product then return "error:" .. event.op .. ":" .. tostring(event.product) end
+  if event.outcome then return "error:" .. event.op .. ":" .. tostring(event.outcome) end
+  return "error:" .. tostring(event.op)
 end
 
 local function check(trace, event, result)
@@ -86,9 +93,16 @@ local function drive(world, spec, on_step, project)
     local step = #trace.choices + 1
     local task, rank = take(queue, draw, spec.choices and spec.choices[step], project)
     trace.choices[step] = rank
-    trace.observations[step] = dispatch(queue, task, world, task.at_ms - now)
+    local observation = {}
+    trace.observations[step] = observation
+    local ok, err = pcall(dispatch, queue, task, world, task.at_ms - now, observation)
+    if not ok then
+      trace.failure_id = error_failure_id(trace.events[task.event] or task)
+      trace.error = tostring(err)
+      break
+    end
     now = task.at_ms
-    check(trace, trace.events[task.event], trace.observations[step])
+    check(trace, trace.events[task.event], observation)
     if on_step then on_step(step, trace.assertions) end
     if trace.failure_id then break end
   end
@@ -127,7 +141,7 @@ end
 function Dst.replay(trace)
   assert(trace.version == Spec.VERSION, "不支持的调度轨迹版本")
   local actual = Dst.run(trace)
-  for _, key in ipairs({ "version", "failure_id", "nonce", "choices", "observations", "assertions" }) do
+  for _, key in ipairs({ "version", "failure_id", "error", "nonce", "choices", "observations", "assertions" }) do
     if not same(actual[key], trace[key]) then error("调度轨迹不一致: " .. key, 0) end
   end
   return actual
@@ -153,6 +167,10 @@ local function sample_schedules(spec, report)
       report.steps = report.steps + 1
       report.assertions = previous + assertions
     end)
+    if trace.error then
+      report.failure_id, report.trace, report.error = trace.failure_id, trace, trace.error
+      return
+    end
     report.executed = index
     assert(trace.assertions > 0, "未执行断言")
     if trace.failure_id then

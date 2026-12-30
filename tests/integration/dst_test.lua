@@ -175,4 +175,22 @@ describe("交易确定性模拟", function()
     assert.are.same({ 20, 1, true, first.request_id }, { paid.at_ms, paid.SIZE, paid.ok, paid.receipt_id })
     assert.are.same({ 1, 1, 1 }, { duplicate.SIZE, duplicate.writes, duplicate.receipts })
   end)
+
+  it("合法场景的运行期异常保留失败前轨迹、错误文本与稳定失败标识并可回放", function()
+    local spec = scenario({
+      { at_ms = 0, op = "expect", id = "online-ok", field = "online", value = true },
+      { at_ms = 1, op = "expect", id = "unmarked-entity", field = "same_entity", value = true },
+    })
+    local trace = Dst.run(spec)
+    assert.are.same({ "error:unmarked-entity:same_entity", 1 },
+      { trace.failure_id, trace.assertions })
+    assert.matches("没有已标记的实体", trace.error, 1, true)
+    assert.are.same({ 2, 2 }, { #trace.events, #trace.choices })
+    assert.are.equal(2, #trace.observations)
+    assert.are.equal(true, trace.observations[1].online)
+    assert.are.same(trace, Dst.run(spec))
+    assert.are.same(trace, Dst.replay(trace))
+    table.remove(spec.events, 2)
+    assert.are_not.equal(trace.failure_id, Dst.run(spec).failure_id)
+  end)
 end)

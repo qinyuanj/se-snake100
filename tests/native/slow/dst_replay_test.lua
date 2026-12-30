@@ -221,4 +221,31 @@ describe("DST 独立进程回放", function()
     assert.are.equal(2, drift_code, drift_out)
     assert.matches("failure_id", drift_out)
   end)
+
+  it("运行期异常落盘带失败标识的错误文本，另起进程可回放且非法输入仍直接拒绝", function()
+    fs.write_file(input, json.encode({
+      seed = 201, initial = { account_id = "runtime-error", revives = 6 },
+      events = {
+        { at_ms = 0, op = "expect", id = "online-ok", field = "online", value = true },
+        { at_ms = 1, op = "expect", id = "unmarked-entity", field = "same_entity", value = true },
+      },
+    }))
+    local code, out = run("run", input, output)
+    assert.are.equal(2, code, out)
+    local trace = assert(json.decode(assert(fs.slurp(output))))
+    assert.are.same({ "error:unmarked-entity:same_entity", 1, 2, 2 },
+      { trace.failure_id, trace.assertions, #trace.events, #trace.choices })
+    assert.matches("没有已标记的实体", trace.error, 1, true)
+    assert.is_true(trace.observations[1].online)
+    local replay_code, replay_out = run("replay", output)
+    assert.are.equal(2, replay_code, replay_out)
+    assert.are.same(trace, (assert(json.decode(replay_out))))
+    fs.write_file(input, json.encode({
+      seed = "bad", initial = { account_id = "invalid", revives = 0 },
+      events = { { at_ms = 0, op = "observe" } },
+    }))
+    local rejected = sandbox .. "/rejected.json"
+    assert.are.equal(2, (run("run", input, rejected)))
+    assert.is_false(fs.exists(rejected))
+  end)
 end)
