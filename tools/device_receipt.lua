@@ -4,6 +4,7 @@ local sha256 = require("tools.sha256")
 local json = require("dkjson")
 
 local M = {}
+local FORMULAS = "common/arena_rules/formulas.lua"
 
 local function inputs(root, opts)
   local dependencies = graph.new_graph(root)
@@ -23,7 +24,7 @@ local function inputs(root, opts)
     assert(not closure.uncertain, closure.reason)
     for path in pairs(closure.paths) do paths[path] = true end
   end
-  paths["common/arena_rules/formulas.lua"] = nil
+  paths[FORMULAS] = nil
   local sorted = {}
   for path in pairs(paths) do sorted[#sorted + 1] = path end
   table.sort(sorted)
@@ -43,13 +44,14 @@ function M.content(root, opts, environment)
   assert(opts.expect_mode == "dev" or opts.expect_mode == "prod", "缺少构建模式")
   local labels = {}
   for index, viewport in ipairs(opts.viewports or {}) do labels[index] = viewport.label end
-  local probe = table.concat({ opts.tier, opts.release_check and "goods" or "base",
+  local probe = table.concat({ opts.fast and "tick" or opts.tier, opts.release_check and "goods" or "base",
     opts.screenshot and "shot" or "log", table.concat(opts.scenes or {}, ","), table.concat(labels, ",") }, ":")
   local files = inputs(root, opts)
   local digest = sha256.hex(json.encode({ probe, opts.expect_mode, environment.map_id, environment.editor_cli, files }))
   return { digest = digest, files = files, probe = probe, tier = opts.tier, mode = opts.expect_mode,
     map_id = environment.map_id, editor_cli = environment.editor_cli, viewports = labels, scenes = opts.scenes,
-    release_check = opts.release_check, screenshot = opts.screenshot }
+    release_check = opts.release_check, screenshot = opts.screenshot },
+    sha256.hex(digest .. assert(seam.read_file(root .. "/" .. FORMULAS)))
 end
 
 local receipt_order = { "schema", "source", "evidence", "report_sha256", "sessions", "result", "content",

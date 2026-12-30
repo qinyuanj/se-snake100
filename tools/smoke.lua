@@ -1,4 +1,3 @@
--- 实机试玩冒烟、核心深检、多画幅矩阵与指针抽检编排（仅依赖 dkjson、tools.seam、tools.playtest_pointer、tools.lua_scan）。
 local dkjson, seam, pointer = require("dkjson"), require("tools.seam"), require("tools.playtest_pointer")
 local LuaScan = require("tools.lua_scan")
 local ton, fmt, max, str, enc = tonumber, string.format, math.max, tostring, dkjson.encode
@@ -15,6 +14,7 @@ local SCENES, DEV_ONLY = { "color", "hud", "gm", "leaderboard", "revive" }, { gm
 local SUITES = { color = "color_panel", hud = "hud_panel", gm = "gm_panel",
   leaderboard = "leaderboard_panel", revive = "revive_panel" }
 local BFLAGS = { ["--help"] = "help", ["-h"] = "help", ["--no-restart"] = "no_restart",
+  ["--fast"] = "fast", ["--apply"] = "apply",
   ["--allow-warnings"] = "allow_warnings", ["--release-check"] = "release_check", ["--screenshot"] = "screenshot" }
 
 -- 实机沙箱探针公共底座与探针脚本（规范多行 Lua）。
@@ -186,6 +186,7 @@ end
 
 function M.usage()
   return "用法: lua tools/cli.lua smoke [--no-restart] [--timeout <秒>] [--allow-warnings] [--expect-mode <dev|prod>]\n"
+    .. "      [--fast [--apply --expect-mode <dev|prod>]]（定向热调，不签发正式回执）\n"
     .. "      [--release-check] [--tier <quick|core|matrix|pointer>] [--screenshot] [--pointer-check]\n"
     .. "      [--scenes <csv>] [--viewports <csv>] [--editor-instance <id>] | --clean-evidence <YYYYMMDD-HHMMSS[-序号]>\n"
     .. "说明：Ratio4X3/WxH；SendInput skipped 退出码 0；evidence/playtest-<时间戳>。\n"
@@ -296,6 +297,9 @@ function M.parse_args(args)
   end
   if o.help then return o end
   if ptr == 1 and not seen.tier then o.tier = "pointer" end
+  if o.apply and not (o.fast and o.expect_mode) then return nil, "--apply 需 --fast 与 --expect-mode" end
+  if o.fast and o.tier ~= "quick" then return nil, "--fast 仅限 quick 定向探针" end
+  if o.fast then o.no_restart = true end
   if ptr > 1 or (ptr == 1 and seen.tier and seen.tier ~= "pointer") then return nil, "pointer 冲突" end
   if (o.tier == "core" or o.tier == "pointer") and o.expect_mode == "prod" then return nil, "prod 冲突" end
   if (csv and o.tier ~= "matrix") or (o.clean_evidence and dirty) then return nil, "参数冲突" end
@@ -322,6 +326,7 @@ local function make_deps(ov, env)
     return c, o, ""
   end) or seam.capture_split
   local d = { locate = ov.locate or seam.editor_cli, log = ov.log or function(m) print("smoke: " .. m) end,
+    prepare = ov.prepare or require("tools.device_lane").prepare,
     now = ov.now or function() return os.date("%Y%m%d-%H%M%S") end,
     locate_pwsh = ov.locate_pwsh or function() return seam.which("pwsh") end,
     repo_root = ov.repo_root or (env and env.repo_root) or seam.absolute("."),
@@ -536,6 +541,7 @@ local function start_session(d, exe, opts, init, ts)
   end
   local sid, detail = wait_until_playing(d, exe, ts, prev)
   if not sid then return log_fail(d, "等待 playing 超时（" .. str(detail) .. "）", nil, started, "未进入会话") end
+  if not started and sid ~= init.play_session then return nil, false, "热调会话已切换" end
   if not poll_client(d, exe, ts, M.MOUNT_POLL_INTERVAL_MS, MOUNT_CODE) then
     return log_fail(d, "客户端未挂载", sid, started, "客户端未挂载")
   end
@@ -594,6 +600,12 @@ local function check_logs(d, exe, sid, aw, rep)
         d.log("  " .. g[1] .. "[" .. i .. "] " .. (tbl(it) and enc(it) or str(it)))
       end
     end
+  end
+  local state = cli_status(d, exe)
+  rep.final_session = state and state.play_session
+  if not state or state.in_game_runtime ~= true or state.editor_state ~= "playing"
+    or rep.final_session ~= sid or state.map_id ~= d.map_id then
+    return log_fail(d, "试玩会话或地图已切换", false)
   end
   return not has_err and (info.warningCount == 0 or aw == true)
 end
@@ -819,7 +831,7 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
     if set_err or not pos_wh(vwh) or not ratio_ok
       or (vp.ratio == "Free" and not near_wh(vwh, vp, 1)) then return "画幅切换失败：" .. vp.label end
     local sid, _, st_err = start_session(d, exe, { no_restart = false }, idle, ts)
-    r.play_session = sid
+    r.previous_session, r.play_session = idle.play_session or "", sid
     if st_err then return st_err end
     if not check_logs(d, exe, sid, aw, r) then return "启动期日志未通过" end
     local mode_ok, s_gm = check_build_mode(d, exe, opts, r)
@@ -897,6 +909,7 @@ function M.create_perf_host()
 end
 
 function M.run(d, opts, env)
+  local began = seam.wall_time()
   opts = opts or {}
   local ts, aw = ton(opts.timeout) or 120, opts.allow_warnings == true
   d = make_deps(d, env)
@@ -914,6 +927,7 @@ function M.run(d, opts, env)
   end)
   d.ensure_dir(ev_dir)
   local rep = new_report({ schema = "se-snake100.smoke-report/v1", tier = opts.tier or "quick" })
+  local version
 
   local function mark(ok_flag)
     if ok_flag then
@@ -932,8 +946,18 @@ function M.run(d, opts, env)
     rep.status = rep.status == "skipped" and "skipped" or (code == 0 and "passed" or "failed")
     rep.ok = code == 0 and rep.status ~= "skipped"
     d.ensure_dir(ev_dir)
-    if d.write_file(ev_dir .. "/report.json", enc(rep)) ~= true then
+    rep.probe_elapsed_seconds = seam.wall_time() - began
+    local raw = enc(rep)
+    if d.write_file(ev_dir .. "/report.json", raw) ~= true then
       code, rep.ok = code == 0 and 1 or code, false
+    end
+    if rep.ok then
+      local completed, err = pcall(version.complete, ev_dir, rep, raw)
+      if not completed then
+        rep.ok, rep.status, rep.error = false, "failed", str(err)
+        d.write_file(ev_dir .. "/report.json", enc(rep))
+        return log_fail(d, rep.error, 1)
+      end
     end
     return code
   end
@@ -942,6 +966,18 @@ function M.run(d, opts, env)
   if not ok_loc or not non_empty(exe) then return 3 end
   local initial, status_err = cli_status(d, exe)
   if not initial then return log_fail(d, status_err, finish(1)) end
+  local checked, result = pcall(d.prepare, repo_root, opts, initial)
+  if not checked or not tbl(result) or result.editor_verified ~= true then
+    rep.error = checked and "编辑器版本未校验" or str(result)
+    return log_fail(d, rep.error, finish(1))
+  end
+  version, d.map_id = result, initial.map_id
+  rep.editor_verified, rep.content_digest = true, version.content.digest
+  rep.probe, rep.map_id, rep.editor_cli = version.content.probe, initial.map_id, version.content.editor_cli
+  rep.prepare_seconds = seam.wall_time() - began
+  rep.startup = opts.no_restart and initial.in_game_runtime and "hot" or "cold"
+  rep.previous_session = initial.play_session or ""
+  rep.purpose = (opts.no_restart or opts.allow_warnings) and "tuning" or "acceptance"
 
   local started_by_run, code = false
   local function run_standard()
@@ -956,7 +992,7 @@ function M.run(d, opts, env)
     rep.geom[#rep.geom + 1] = "latest_tick " .. str(t1) .. " -> " .. str(t2)
     local mode_ok, s_gm = check_build_mode(d, exe, opts, rep)
     if not mark(mode_ok) then return 1 end
-    if not step_if(s_gm == false, check_prod_boundary, d, exe, ts, rep) then return 1 end
+    if not step_if(s_gm == false and not opts.fast, check_prod_boundary, d, exe, ts, rep) then return 1 end
     if not step_if(opts.release_check, check_goods, d, exe, rep) then return 1 end
     if opts.tier == "core" then
       local sok = run_playtest(d, exe, { script = repo_root .. "/client/test/ui/core_live_playtest.lua",
@@ -965,7 +1001,7 @@ function M.run(d, opts, env)
     end
     if not step_if(opts.screenshot, capture_shot, d, exe, ev_dir, "quick_gate", rep) then return 1 end
     if not mark(check_logs(d, exe, sid, aw, rep)) then return 1 end
-    d.log("实机试玩冒烟通过")
+    d.log(rep.purpose == "tuning" and "调优探针通过，不作正式验收" or "实机试玩冒烟通过")
     return 0
   end
 
