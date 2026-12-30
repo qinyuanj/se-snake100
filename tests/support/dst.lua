@@ -49,7 +49,7 @@ local function dispatch(queue, task, world, delta_ms)
   end
   local continuation = task.op == "resume_clock" and "resume_clock" or "resume"
   result.yield_ms = resume(queue, task.thread, result, continuation)
-  world:observe(result)
+  world:observe(result, task.field)
   return result
 end
 
@@ -67,7 +67,7 @@ local function enqueue(world, events, trace)
     local event = copy(source)
     trace.events[index] = event
     queue[index] = {
-      at_ms = event.at_ms, op = event.op, event = index,
+      at_ms = event.at_ms, op = event.op, event = index, field = event.field,
       thread = coroutine.create(function(result)
         if event.op ~= "observe" and event.op ~= "expect" then world:dispatch(event, result) end
       end),
@@ -96,9 +96,13 @@ local function drive(world, spec, on_step, project)
   return trace
 end
 
+function Dst.open(initial, seed)
+  return World.new(initial, stream(seed))
+end
+
 local function execute(spec, on_step, project)
   Spec.validate(spec)
-  local world = World.new(spec.initial, stream(spec.seed))
+  local world = Dst.open(spec.initial, spec.seed)
   local ok, trace = pcall(drive, world, spec, on_step, project)
   world:close()
   if not ok then error(trace, 0) end

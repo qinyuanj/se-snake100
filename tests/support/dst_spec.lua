@@ -17,14 +17,15 @@ local function boolean(value) return type(value) == "boolean" end
 local FIELDS = {
   SIZE = "number", SPEED = "number", panels = "number", writes = "number", receipts = "number",
   online = "boolean", ok = "boolean", reason = "string", receipt_id = "string",
+  write_history = "string", orders = "string", retry = "string",
 }
 
 local EVENTS = {
-  buy = { product = product, delay_ms = duration, drop = boolean },
+  buy = { product = product, request_id = token, delay_ms = duration, drop = boolean },
   pay = { product = product, delay_ms = duration },
   store = { outcome = outcome, pause_ms = duration },
   expect = { id = token, field = function(field) return FIELDS[field] end, value = function() return true end },
-  observe = {}, disconnect = {}, reconnect = {},
+  observe = {}, disconnect = {}, reconnect = {}, retry_purchase = {},
 }
 
 local function validate_event(event, ids)

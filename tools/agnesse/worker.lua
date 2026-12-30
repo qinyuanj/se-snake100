@@ -2,6 +2,7 @@ _G.assert = require("luassert")
 local json = require("dkjson")
 local factories = {
   purchase = require("tests.support.agnesse_purchase"),
+  transaction = require("tests.support.agnesse_transaction"),
   probe = require("tests.agnesse.probe"),
 }
 

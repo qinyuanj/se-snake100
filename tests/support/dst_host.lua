@@ -25,8 +25,10 @@ local function attach_storage(world)
     local version = store.versions[key]
     local ok, result = pcall(update, store, key, transform)
     local levels = store.data[key].permanent_levels
+    local outcome = ok and "OK" or (version == store.versions[key] and "BEFORE" or "UNKNOWN")
+    world.history[#world.history + 1] = outcome .. ":" .. levels.SIZE
     world.updates[#world.updates + 1] = {
-      outcome = ok and "OK" or (version == store.versions[key] and "BEFORE" or "UNKNOWN"),
+      outcome = outcome,
       SIZE = levels.SIZE, SPEED = levels.SPEED,
     }
     if not ok then error(result, 0) end
@@ -43,7 +45,7 @@ function World.new(initial, random_int)
   local account, store = initial.account_id, fake:account_store()
   store.data[account] = helpers.make_account_record(0, 0, nil, initial.revives)
   local self = setmetatable({
-    host = host, fake = fake, store = store, account = account, helpers = helpers, faults = {}, updates = {},
+    host = host, fake = fake, store = store, account = account, helpers = helpers, faults = {}, updates = {}, history = {},
     goods = env.require("tests.support.server_gate_harness").GoodsCatalog,
     protocol = env.require("common.arena_messages.api").Protocol,
     input_type = env.require("client.gate.api").Input, random_int = random_int,
@@ -83,7 +85,7 @@ end
 function World:buy(event, observation)
   local player = self.player
   if not self.online then observation.rejected = "offline"; return end
-  local ok, err, message = self.input:purchase_request(event.product)
+  local ok, err, message = self.input:purchase_request(event.product, event.request_id)
   if not ok then observation.rejected = err; return end
   observation.request_id = message.request_id
   if event.drop then observation.dropped = true; return end
@@ -100,6 +102,9 @@ function World:dispatch(event, observation)
     self:buy(event, observation)
   elseif event.op == "store" then
     self.faults[#self.faults + 1] = event
+  elseif event.op == "retry_purchase" then
+    local ok, status = self.host.retry_pending_purchase(self.account)
+    self.retry = tostring(ok) .. ":" .. tostring(status)
   elseif event.op == "disconnect" then
     if self.online then self.fake:remove_player(player) end
     self.online = false
@@ -114,10 +119,14 @@ function World:dispatch(event, observation)
   end
 end
 
-function World:observe(result)
+function World:observe(result, field)
   result.online = self.online
   if #self.updates > 0 then result.updates, self.updates = self.updates, {} end
-  local levels = self.store.data[self.account].permanent_levels
+  local record = self.store.data[self.account]
+  if field == "write_history" then result.write_history = table.concat(self.history, ",") end
+  if field == "orders" then result.orders = table.concat(record.processed_request_order or {}, ",") end
+  if field == "retry" then result.retry = self.retry end
+  local levels = record.permanent_levels
   result.SIZE, result.SPEED = levels.SIZE, levels.SPEED
   result.panels = #self.fake.commodity_service.prompt_calls
   result.writes = self.helpers.count_store_calls(self.store, "UpdateAsync", self.account)

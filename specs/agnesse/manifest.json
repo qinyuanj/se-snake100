@@ -1,6 +1,11 @@
 {
   "suite": "ReviveShop",
   "pages": {
+    "ReviveShop.AccountRetry": {
+      "domain": "persistence",
+      "tag": "account-retry",
+      "min_assertions": 14
+    },
     "ReviveShop.PurchasePaidQueue": {
       "domain": "revive-shop",
       "tag": "purchase-paid-queue",

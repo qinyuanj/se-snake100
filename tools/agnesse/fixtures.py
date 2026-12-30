@@ -50,6 +50,32 @@ class Purchase(LuaFixture):
         return self._call("saved_level", product)
 
 
+class Transaction(LuaFixture):
+    def __init__(self):
+        super().__init__("transaction")
+
+    def buy(self, request_id, product):
+        self._call("buy", request_id, product)
+
+    def store(self, outcome, count: int):
+        self._call("store", outcome, count)
+
+    def pay(self, product):
+        self._call("pay", product)
+
+    def disconnect(self):
+        self._call("action", "disconnect")
+
+    def reconnect(self):
+        self._call("action", "reconnect")
+
+    def retry_purchase(self):
+        self._call("action", "retry_purchase")
+
+    def read(self, field):
+        return self._call("read", field)
+
+
 class Probe(LuaFixture):
     def __init__(self):
         super().__init__("probe")

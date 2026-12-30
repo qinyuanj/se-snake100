@@ -1,4 +1,6 @@
 {
+  "account-before": { "domain": "persistence", "path": "specs/dst/account-before.json", "assertions": 9 },
+  "account-unknown": { "domain": "persistence", "path": "specs/dst/account-unknown.json", "assertions": 11 },
   "late-callback": { "domain": "revive-shop", "path": "specs/dst/late-callback.json", "assertions": 1 },
   "unknown-retry": { "domain": "revive-shop", "path": "specs/dst/unknown-retry.json", "assertions": 1 }
 }
