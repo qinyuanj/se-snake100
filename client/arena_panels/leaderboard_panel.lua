@@ -13,8 +13,8 @@ local PLAYER_KIND, NPC_KIND = Protocol.ENTITY_KINDS.PLAYER, Protocol.ENTITY_KIND
 local MAX_ENTRIES, MAX_RANK, MAX_SCORE = LIMITS.MAX_LEADERBOARD_ENTRIES, LIMITS.MAX_RANK, LIMITS.MAX_SCORE
 local MAX_ACCOUNT_ID_BYTES, MAX_DISPLAY_NAME_BYTES = LIMITS.MAX_ACCOUNT_ID_BYTES, LIMITS.MAX_DISPLAY_NAME_BYTES
 
-local expect, place, s4, font, max1 = PanelBase.expect, PanelBase.place, PanelBase.s4, PanelBase.font, PanelBase.max1
-local round4, valid_resolution = Layout.Util.round4, Layout.Util.valid_resolution
+local expect, place = PanelBase.expect, PanelBase.place
+local valid_resolution = Layout.Util.valid_resolution
 local number_text, is_int_range = PanelBase.number_text, PanelBase.is_int_range
 local set_visible_list = PanelBase.set_visible_list
 
@@ -224,69 +224,31 @@ function LeaderboardPanel:apply_message(message)
   return true, nil
 end
 
--- 单一几何标量计算，写入预分配 metrics 表供 fitting Memo 与 layout_nodes 共享，避免重复计算与热路径分配。
-local function compute_metrics(frame, m)
-  local scale, portrait = frame.scale, frame.is_portrait
-  local pad, st = s4(28, scale, 16), Tokens.STRETCH.MODAL_PANEL
-  m.inset_x, m.inset_top = math.max(pad, st.left), math.max(pad, st.top)
-  m.tf, m.sf = font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
-  m.btf, m.ptf = font(Tokens.FONT_SIZE.SUBTITLE, scale), font(Tokens.FONT_SIZE.BODY, scale)
-  m.th, m.h24, m.g12 = s4(48, scale, m.tf + 2), s4(32, scale, m.sf + 2), s4(12, scale, 4)
-  m.bth, m.bgap = s4(40, scale, m.btf + 2), s4(16, scale, 8)
-  m.pth, m.pcgap, m.pch = s4(36, scale, m.ptf + 2), s4(6, scale, 4), s4(52, scale, m.sf + 4)
-  local pcards_h = portrait and (m.pch * 2 + m.g12) or m.pch
-  -- 按模态可用安全高度反算可见行数与行高，保证满数据时面板与平台卡都不越出安全区。
-  local non_bh = m.inset_top + math.max(pad, st.bottom) + m.th + m.h24 + m.g12 * 2 + m.pth + m.pcgap + pcards_h
-  local avail_h = math.max(0.0, frame.modal_avail_height - non_bh)
-  local max_bh = portrait and math.floor((avail_h - m.bgap) * 0.5) or avail_h
-  local rgap, chrome, min_rh = s4(2, scale, 2), m.g12 * 2 + m.bth + m.h24, m.sf
-  local block_h = max_bh - chrome
-  local fitting = math.max(1, math.min(MAX_VISIBLE_ENTRIES, math.floor((block_h + rgap) / (min_rh + rgap))))
-  m.rgap, m.chrome, m.non_bh = rgap, chrome, non_bh
-  m.rh = math.min(s4(32, scale, m.sf + 4), math.max(min_rh, math.floor((block_h - (fitting - 1) * rgap) / fitting)))
-  return fitting
-end
-
-local function card_origin(self, card, i, portrait, cx, y, w, h, gap)
-  local x, yy = (i == 2 and not portrait) and (cx + w + gap) or cx, (i == 2 and portrait) and (y + h + gap) or y
+local function card_origin(self, card, index, platform)
+  local left, top, width, height = Layout.board_card(self._m.metrics, index, platform)
   if card ~= nil then
-    place(self, card, x, yy, w, h)
+    place(self, card, left, top, width, height)
     return 0, 0
   end
-  return x, yy
+  return left, top
 end
 
 local function layout_nodes(self, sw, sh, fitting_rows)
-  local frame, st = self._frame, self._m
-  local m, scale, portrait = st.metrics, frame.scale, sw < sh
-  compute_metrics(frame, m)
-  local modal = Layout.modal_frame(frame, portrait and 680 or 1360, 700, self._modal_rect)
-  local panel_w, iw = max1(modal.w), max1(max1(modal.w) - m.inset_x * 2)
-  local rw, vw, cgap = s4(68, scale, 40), s4(104, scale, 64), s4(8, scale, 4)
-  local bh = m.chrome + fitting_rows * m.rh + (fitting_rows - 1) * m.rgap
-  local bsh = portrait and (bh * 2 + m.bgap) or bh
-  local panel_h, panel_y = m.non_bh + bsh, frame.modal_top
-  if frame.modal_avail_height > panel_h then panel_y = panel_y + round4((frame.modal_avail_height - panel_h) * 0.5) end
+  local st, m = self._m, self._m.metrics
   place(self, st.mask, 0, 0, sw, sh, nil, sh)
-  place(self, st.bg, modal.x, panel_y, panel_w, panel_h, nil, sh)
-  local cx, ty = (st.bg ~= nil and 0 or modal.x) + m.inset_x, (st.bg ~= nil and 0 or panel_y) + m.inset_top
-  local tw = math.floor(iw / 4)
-  place(self, st.title, cx, ty, tw, m.th, m.tf)
-  local tab_w = math.floor((iw - tw - cgap * #st.tabs) / #st.tabs)
+  PanelBase.place_rect(self, st.bg, self._modal_rect, nil, sh)
+  place(self, st.title, m.left, m.top, m.title_w, m.th, m.tf)
   for i, tab in ipairs(st.tabs) do
-    place(self, tab.button, cx + tw + cgap + (i - 1) * (tab_w + cgap), ty, tab_w, m.th, m.sf)
+    place(self, tab.button, m.left + m.title_w + m.gap + (i - 1) * (m.tab_w + m.gap), m.top, m.tab_w, m.th, m.sf)
   end
-  local sub_y = ty + m.th
-  place(self, st.subtitle, cx, sub_y, iw, m.h24, m.sf)
+  place(self, st.subtitle, m.left, m.subtitle_y, m.inner, m.h24, m.sf)
 
-  local bw = portrait and iw or max1(math.floor((iw - m.bgap) * 0.5))
-  local bin_w = max1(bw - m.g12 * 2)
-  local pw, boards_y = max1(bin_w - rw - vw - cgap * 2), sub_y + m.h24 + m.g12
+  local rw, vw, pw, bin_w = m.rank_w, m.value_w, m.player_w, m.board_inner
   for i = 1, #st.boards do
     local n = st.boards[i]
-    local lx, ly = card_origin(self, n.card, i, portrait, cx, boards_y, bw, bh, m.bgap)
+    local lx, ly = card_origin(self, n.card, i, false)
     local rx, hy = lx + m.g12, ly + m.g12 + m.bth
-    local px, vx, ry = rx + rw + cgap, lx + bw - m.g12 - vw, hy + m.h24
+    local px, vx, ry = rx + rw + m.gap, lx + m.board_w - m.g12 - vw, hy + m.h24
     place(self, n.title, rx, ly + m.g12, bin_w, m.bth, m.btf)
     place(self, n.rc, rx, hy, rw, m.h24, m.sf)
     place(self, n.pc, px, hy, pw, m.h24, m.sf)
@@ -295,23 +257,19 @@ local function layout_nodes(self, sw, sh, fitting_rows)
     for r = 1, #n.rows do
       local row = n.rows[r]
       -- 超出可见行数的名次停在最后一行位置，避免隐藏节点挂出子卡边界。
-      local sy = ry + ((r > fitting_rows and fitting_rows or r) - 1) * (m.rh + m.rgap)
+      local sy = ry + (math.min(r, fitting_rows) - 1) * m.step
       place(self, row.rank, rx, sy, rw, m.rh, m.sf)
       place(self, row.player, px, sy, pw, m.rh, m.sf)
       place(self, row.value, vx, sy, vw, m.rh, m.sf)
     end
   end
 
-  local pt_y = boards_y + bsh + m.g12
-  place(self, st.platform_title, cx, pt_y, iw, m.pth, m.ptf)
-  local pc_y, pc_w = pt_y + m.pth + m.pcgap, portrait and iw or max1(math.floor((iw - m.g12) * 0.5))
-  local cin_w = max1(pc_w - m.g12 * 2)
-  local pn_w = math.min(s4(112, scale, 64), math.max(48, math.floor(cin_w * 0.42)))
+  place(self, st.platform_title, m.left, m.platform_title_y, m.inner, m.pth, m.ptf)
   for i = 1, #st.platform do
     local n = st.platform[i]
-    local lx, ly = card_origin(self, n.card, i, portrait, cx, pc_y, pc_w, m.pch, m.g12)
-    place(self, n.title, lx + m.g12, ly, pn_w, m.pch, m.sf)
-    place(self, n.source, lx + m.g12 + pn_w + cgap, ly, max1(cin_w - pn_w - cgap), m.pch, m.sf)
+    local lx, ly = card_origin(self, n.card, i, true)
+    place(self, n.title, lx + m.g12, ly, m.name_w, m.pch, m.sf)
+    place(self, n.source, lx + m.g12 + m.name_w + m.gap, ly, m.source_w, m.pch, m.sf)
   end
 end
 
@@ -338,7 +296,7 @@ function LeaderboardPanel:attach_spoke(builder)
     local w, h = read:d(self._width), read:d(self._height)
     if valid_resolution(w) and valid_resolution(h) then
       Layout.compute_into(w, h, self._frame)
-      return compute_metrics(self._frame, st.metrics)
+      return Layout.leaderboard_grid(self._frame, st.metrics, self._modal_rect, MAX_VISIBLE_ENTRIES, #st.tabs, st.bg ~= nil)
     end
     return MAX_VISIBLE_ENTRIES
   end))

@@ -13,7 +13,7 @@ local MSG_TYPES = Protocol.MESSAGE_TYPES
 local TIME_CARD, PURCHASE_TIMEOUT = Protocol.UPGRADES.REVIVE_TIME_CARD, Protocol.REJECTION_REASONS.PURCHASE_TIMEOUT
 local MAX_TRACKED_REQUESTS = Protocol.LIMITS.MAX_TRACKED_REQUESTS
 
-local expect, place = PanelBase.expect, PanelBase.place
+local expect, place_rect = PanelBase.expect, PanelBase.place_rect
 local pair_text, set_visible_list = PanelBase.pair_text, PanelBase.set_visible_list
 
 local REQUIRED_METHODS = { "create_container", "create_label", "create_image", "create_button" }
@@ -251,10 +251,6 @@ function RevivePanel:Init()
   m.fb_text = lbl("revive_feedback_text", bg, C.TEXT_DARK, false, F.BODY, "center", nil, true)
   self._initialized = true
   return self
-end
-
-local function place_rect(panel, node, rect, font_size, root_height)
-  place(panel, node, rect.x, rect.y, rect.w, rect.h, font_size, root_height)
 end
 
 local function layout_nodes(self, sw, sh)

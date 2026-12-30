@@ -93,14 +93,14 @@ local function overlaps(a, b)
   return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 end
 
-local function assert_text_fits(node, tag)
+local function assert_text_fits(node, tag, padding)
   local label = node._label or node
   assert.is_true(label:is_effectively_visible(), tag .. " " .. label.name)
   assert.is_true(#label.Text > 0, label.name)
   local rect, lines = label:world_rect(), 0
   for line in label.Text:gmatch("[^\n]+") do
     lines = lines + 1
-    local width = utf8.len(line) * label.FontSize
+    local width = utf8.len(line) * label.FontSize + 2 * (padding or 0)
     assert.is_true(rect.w >= width, tag .. " " .. label.name .. " 需要 " .. width .. "，实际 " .. rect.w)
   end
   assert.is_true(lines > 0 and rect.h >= lines * label.FontSize, tag .. " " .. label.name .. " 行高不足")
@@ -659,7 +659,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:dispose()
   end)
 
-  it("八档画幅下减时卡 98/99 与 99/99 等级文案零截断零重叠，满级按钮禁用触控", function()
+  it("十二档画幅下减时卡 98/99 与 99/99 等级文案零截断零重叠，满级按钮禁用触控", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh = vp[1], vp[2]
       for _, st in ipairs({
@@ -683,7 +683,28 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("八档画幅下四榜选择零越界零重叠且保持节点句柄", function()
+  it("选色长名称保留两侧留白，说明与十二个按钮原地重排", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.ColorPanel.new(factory, { palette = ArenaViewApi.Config.PALETTE }):Init()
+    panel:Update(nil)
+    local count, nodes = factory.create_count, factory.nodes
+    for _, vp in ipairs(VIEWPORTS) do
+      local tag = vp[1] .. "x" .. vp[2]
+      assert.is_true(panel:Relayout(vp[1], vp[2]))
+      assert.are.equal("莓果紫红", nodes.color_10_button._label.Text)
+      for index = 1, 12 do
+        local button = nodes["color_" .. index .. "_button"]
+        assert_text_fits(button, tag, 8)
+        assert.is_true(button.TouchEnabled, tag)
+      end
+      assert_text_fits(nodes.color_hint, tag)
+      assert.are.equal(count, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("十二档画幅下四榜选择零越界零重叠且保持节点句柄", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
       local p = UiKit.LeaderboardPanel.new(f):Init()
@@ -694,6 +715,10 @@ describe("全态 UI 几何与 Token 守卫", function()
       for i, nd in ipairs(f.order) do handles[i] = nd end
       for _, b in ipairs({ "kills", "revives", "contribution", "coins" }) do
         assert.is_true(n["leaderboard_tab_" .. b]:simulate_click())
+        local tag = sw .. "x" .. sh
+        assert_text_fits(n["leaderboard_tab_" .. b], tag, 8)
+        assert_text_fits(n.leaderboard_title, tag)
+        assert_text_fits(n.leaderboard_subtitle, tag)
         assert_clean(f.order, sw, sh, b)
         assert.is_true(n.leaderboard_kills_row_1_value.Visible == (b == "kills")
           and n.leaderboard_revives_row_1_value.Visible == (b == "revives")
@@ -708,17 +733,19 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
-  it("八档画幅下 GM 五个 Tab 展开态零重叠零越界且同一时刻只有一个 Tab 可见", function()
+  it("十二档画幅下 GM 五个页签留足文字边距、零重叠零越界且同一时刻只有一页可见", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()
       local gm = UiKit.GmPanel.new(f):Init()
       gm:Relayout(sw, sh)
       gm:Update(full_hud_snap())
       gm:set_mode(true, false)
-      f.nodes.gm_toggle:simulate_click()
+      assert.is_true(f.nodes.gm_toggle:simulate_click())
       for _, tab_id in ipairs(GM_TAB_IDS) do
-        f.nodes["gm_tab_" .. tab_id]:simulate_click()
+        local tab = f.nodes["gm_tab_" .. tab_id]
+        assert.is_true(tab:simulate_click())
         local label, active = "GM " .. tab_id .. " " .. sw .. "x" .. sh, 0
+        assert_text_fits(tab, label, 8)
         assert_clean(f.order, sw, sh, label)
         for _, other in ipairs(GM_TAB_IDS) do
           local page = f.nodes["gm_page_" .. other]
@@ -726,6 +753,8 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
         assert.are.equal(1, active, label)
       end
+      gm:dispose()
+      f:dispose()
     end
   end)
 
@@ -811,7 +840,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     f:close()
   end)
 
-  it("复活界面文本映射取自受控字阶，左右对称与顶对齐契约覆盖八档画幅", function()
+  it("复活界面文本映射取自受控字阶，左右对称与顶对齐", function()
     local expected_fonts = {
       ["1920x1080"] = { 40, 32, 28, 32, 24 }, ["720x1280"] = { 22, 18, 16, 18, 16 },
       ["1280x720"] = { 27, 21, 19, 21, 16 },

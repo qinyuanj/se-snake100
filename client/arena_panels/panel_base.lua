@@ -313,6 +313,10 @@ function PanelBase.place(panel, node, x, y, w, h, font_size, root_height)
   if font_size ~= nil then PanelBase.expect(panel, node, "set_font_size", font_size) end
 end
 
+function PanelBase.place_rect(panel, node, rect, font_size, root_height)
+  PanelBase.place(panel, node, rect.x, rect.y, rect.w, rect.h, font_size, root_height)
+end
+
 function PanelBase.set_visible_list(p, ns, v) for i = 1, #ns do PanelBase.expect(p, ns[i], "set_visible", v) end end
 
 function PanelBase.set_visible(panel, name, visible, fallback)

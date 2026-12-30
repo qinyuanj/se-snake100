@@ -87,7 +87,7 @@ local Layout = {
   HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 36, HUD_STATUS_GAP = 4,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
   JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
-  GM_WIDTH = 440, GM_PORTRAIT_MIN_WIDTH = 280, GM_HEIGHT = 580,
+  GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
   GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
 
@@ -236,7 +236,7 @@ local function overlays(frame)
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
   local gm_x = math.max(frame.gm_toggle.x, Layout.rect_right(frame.joystick) + gap)
   local avail = math.min(right, frame.skill_button.x - gap) - gm_x
-  local gm_w = s4(Layout.GM_WIDTH, scale, frame.is_portrait and Layout.GM_PORTRAIT_MIN_WIDTH or 160)
+  local gm_w = s4(Layout.GM_WIDTH, scale, Layout.GM_MIN_WIDTH)
   local gm_h = math.min(floor4(frame.modal_avail_height), round4(Layout.GM_HEIGHT * scale))
   set_rect(frame.gm_drawer, gm_x, frame.hud_top, math.max(1, math.min(gm_w, avail)), gm_h)
 end
@@ -266,6 +266,149 @@ function Layout.modal_frame(frame, design_width, design_height, out)
   local y = frame.modal_top
   if frame.modal_avail_height > height then y = y + round4((frame.modal_avail_height - height) * 0.5) end
   return set_rect(out, x, y, width, height)
+end
+
+local function font(size, scale)
+  return LayoutUtil.scaled_font(size, scale, Layout.MIN_FONT_SIZE)
+end
+
+function Layout.gm_grid(frame, grid, tabs)
+  local drawer, scale = frame.gm_drawer, frame.scale
+  local caption = font(Tokens.FONT_SIZE.CAPTION, scale)
+  local pad, gap = s4(12, scale, 4), s4(8, scale, 4)
+  local inner = math.max(Tokens.GRID, floor4(drawer.w - pad * 2))
+  local row_h, status_h = s4(40, scale, caption + 8), s4(32, scale, caption + 4)
+  local step = row_h + gap
+  local close_w = s4(96, scale, 48)
+  grid.caption, grid.subtitle, grid.button = caption, font(Tokens.FONT_SIZE.SUBTITLE, scale), font(Tokens.FONT_SIZE.BUTTON, scale)
+  grid.pad, grid.inner, grid.row_h = pad, inner, row_h
+  grid.title_w, grid.close_x, grid.close_w = inner - close_w - gap, drawer.w - pad - close_w, close_w
+  grid.status_y, grid.status_h = pad + step, status_h
+  grid.tab_y, grid.tab_w = grid.status_y + status_h + gap, floor4((inner - gap * (tabs - 1)) / tabs)
+  grid.body_y = grid.tab_y + step
+  grid.page_h = drawer.h - grid.body_y - pad
+  grid.label_w, grid.value_w = s4(64, scale, 36), s4(56, scale, 32)
+  grid.value_x = grid.label_w + gap
+  grid.body_value_w = inner - grid.value_x
+  grid.minus_x = grid.value_x + grid.value_w + gap
+  grid.delta_w = math.min(round4(68 * scale), floor4((inner - grid.minus_x - gap) / 2))
+  grid.plus_x = grid.minus_x + grid.delta_w + gap
+  grid.third, grid.half = floor4((inner - gap * 2) / 3), floor4((inner - gap) / 2)
+  grid.gap, grid.step = gap, step
+end
+
+function Layout.gm_cell(grid, index, columns, offset)
+  local width = columns == 1 and grid.inner or (columns == 2 and grid.half or grid.third)
+  local column = (index - 1) % columns
+  return column * (width + grid.gap), (math.floor((index - 1) / columns) + offset) * grid.step, width, grid.row_h, grid.caption
+end
+
+local function center_modal(frame, rect, width, height)
+  local top = frame.modal_top + round4(math.max(0, frame.modal_avail_height - height) * 0.5)
+  return set_rect(rect, round4((frame.width - width) * 0.5), top, width, height)
+end
+
+function Layout.new_color_frame(count)
+  local rect, cards = Layout.new_rect, {}
+  for index = 1, count do cards[index] = rect() end
+  return {
+    panel = rect(), title = rect(), hint = rect(), status = rect(),
+    cards = cards, swatch = rect(), button = rect(),
+  }
+end
+
+function Layout.color_grid(frame, out)
+  local scale = frame.scale
+  local pad = s4(32, scale, 16)
+  local title = s4(52, scale, font(Tokens.FONT_SIZE.TITLE, scale) + 8)
+  local caption = font(Tokens.FONT_SIZE.CAPTION, scale)
+  local hint, status = s4(36, scale, caption + 6), s4(36, scale, caption + 8)
+  local gap, cell_gap, inset = s4(16, scale, 8), s4(12, scale, 8), s4(8, scale, 4)
+  local width = math.min(floor4(frame.modal_avail_width), round4(1080 * scale))
+  local inner = width - pad * 2
+  local columns = frame.is_portrait and 3 or 4
+  local rows = math.ceil(#out.cards / columns)
+  local fixed = pad * 2 + title + hint + gap * 2 + status + (rows - 1) * cell_gap
+  local cell_h = math.min(s4(76, scale, 48), math.max(48, floor4((frame.modal_avail_height - fixed) / rows)))
+  local cell_w = floor4((inner - cell_gap * (columns - 1)) / columns)
+  local height = fixed + rows * cell_h
+  center_modal(frame, out.panel, width, height)
+  set_rect(out.title, pad, pad, inner, title)
+  set_rect(out.hint, pad, pad + title, inner, hint)
+  set_rect(out.status, pad, height - pad - status, inner, status)
+  local top = pad + title + hint + gap
+  for index, card in ipairs(out.cards) do
+    local column, row = (index - 1) % columns, math.floor((index - 1) / columns)
+    set_rect(card, pad + column * (cell_w + cell_gap), top + row * (cell_h + cell_gap), cell_w, cell_h)
+  end
+  local inside = cell_h - inset * 2
+  local size = math.max(20, math.min(round4(44 * scale), inside))
+  local button_h = math.max(32, math.min(round4(48 * scale), inside))
+  local button_x = inset + size + s4(8, scale, 4)
+  set_rect(out.swatch, inset, (cell_h - size) / 2, size, size)
+  set_rect(out.button, button_x, (cell_h - button_h) / 2, cell_w - inset - button_x, button_h)
+end
+
+local function board_rows(frame, grid, capacity)
+  local scale, portrait = frame.scale, frame.is_portrait
+  local pad, stretch = s4(28, scale, 16), Tokens.STRETCH.MODAL_PANEL
+  grid.inset_x, grid.inset_top = math.max(pad, stretch.left), math.max(pad, stretch.top)
+  grid.tf, grid.sf = font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
+  grid.btf, grid.ptf = font(Tokens.FONT_SIZE.SUBTITLE, scale), font(Tokens.FONT_SIZE.BODY, scale)
+  grid.th, grid.h24, grid.g12 = s4(48, scale, grid.tf + 2), s4(32, scale, grid.sf + 2), s4(12, scale, 4)
+  grid.bth, grid.bgap = s4(40, scale, grid.btf + 2), s4(16, scale, 8)
+  grid.pth, grid.pcgap, grid.pch = s4(36, scale, grid.ptf + 2), s4(6, scale, 4), s4(52, scale, grid.sf + 4)
+  local platforms = portrait and (grid.pch * 2 + grid.g12) or grid.pch
+  local fixed = grid.inset_top + math.max(pad, stretch.bottom) + grid.th + grid.h24 + grid.g12 * 2
+    + grid.pth + grid.pcgap + platforms
+  local available = frame.modal_avail_height - fixed
+  local limit = portrait and math.floor((available - grid.bgap) * 0.5) or available
+  local chrome = grid.g12 * 2 + grid.bth + grid.h24
+  local block = limit - chrome
+  local gap = s4(2, scale, 2)
+  local fitting = math.max(1, math.min(capacity, math.floor((block + gap) / (grid.sf + gap))))
+  grid.rh = math.min(s4(32, scale, grid.sf + 4), math.max(grid.sf, math.floor((block - (fitting - 1) * gap) / fitting)))
+  grid.step = grid.rh + gap
+  grid.board_h = chrome + fitting * grid.step - gap
+  grid.boards_h = portrait and (grid.board_h * 2 + grid.bgap) or grid.board_h
+  return fitting, fixed + grid.boards_h
+end
+
+function Layout.leaderboard_grid(frame, grid, modal, capacity, tabs, has_panel)
+  local count, height = board_rows(frame, grid, capacity)
+  local scale, portrait = frame.scale, frame.is_portrait
+  local width = math.min(floor4(frame.modal_avail_width), round4((portrait and 1080 or 1360) * scale))
+  center_modal(frame, modal, width, height)
+  local inner = width - grid.inset_x * 2
+  local left = (has_panel and 0 or modal.x) + grid.inset_x
+  local top = (has_panel and 0 or modal.y) + grid.inset_top
+  local gap = s4(8, scale, 4)
+  grid.left, grid.top, grid.inner, grid.gap = left, top, inner, gap
+  grid.title_w = floor4(inner / 4)
+  grid.tab_w = floor4((inner - grid.title_w - gap * tabs) / tabs)
+  grid.subtitle_y = top + grid.th
+  grid.boards_y = grid.subtitle_y + grid.h24 + grid.g12
+  grid.board_w = portrait and inner or floor4((inner - grid.bgap) / 2)
+  grid.rank_w, grid.value_w = s4(68, scale, 40), s4(104, scale, 64)
+  grid.board_inner = grid.board_w - grid.g12 * 2
+  grid.player_w = math.max(1, grid.board_inner - grid.rank_w - grid.value_w - gap * 2)
+  grid.platform_title_y = grid.boards_y + grid.boards_h + grid.g12
+  grid.platform_y = grid.platform_title_y + grid.pth + grid.pcgap
+  grid.platform_w = portrait and inner or floor4((inner - grid.g12) / 2)
+  local platform_inner = grid.platform_w - grid.g12 * 2
+  grid.name_w = math.min(s4(112, scale, 64), math.max(48, floor4(platform_inner * 0.42)))
+  grid.source_w = math.max(1, platform_inner - grid.name_w - gap)
+  grid.portrait = portrait
+  return count
+end
+
+function Layout.board_card(grid, index, platform)
+  local width = platform and grid.platform_w or grid.board_w
+  local height = platform and grid.pch or grid.board_h
+  local gap = platform and grid.g12 or grid.bgap
+  local top = platform and grid.platform_y or grid.boards_y
+  if grid.portrait then return grid.left, top + (index - 1) * (height + gap), width, height end
+  return grid.left + (index - 1) * (width + gap), top, width, height
 end
 
 ---@class ClientReviveLayout
