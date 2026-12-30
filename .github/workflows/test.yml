@@ -26,118 +26,6 @@ env:
   VERIFY_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'push' || github.event_name }}
 
 jobs:
-  scope:
-    name: scope
-    runs-on: ubuntu-latest
-    outputs:
-      tier: ${{ steps.route.outputs.tier }}
-      scope: ${{ steps.route.outputs.scope }}
-      run_unit: ${{ steps.route.outputs.run_unit }}
-      native_mode: ${{ steps.route.outputs.native_mode }}
-      unit_shards: ${{ steps.route.outputs.unit_shards }}
-      unit_shard_count: ${{ steps.route.outputs.unit_shard_count }}
-      reason: ${{ steps.route.outputs.reason }}
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: 计算四级变更范围（Fail-Closed 分类兜底 T3，内部写入失败显式失败）
-        id: route
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & ./.github/scripts/ci-scope.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  static-and-native:
-    name: static-and-native
-    needs: [scope]
-    runs-on: windows-latest
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: 装配预构建工具链
-        uses: ./.github/actions/setup-ci-toolchain
-        with:
-          token: ${{ github.token }}
-
-      - name: 缓存 Luacheck 静态文件哈希缓存
-        if: github.event_name == 'pull_request' && needs.scope.outputs.native_mode != 'docs-contract'
-        uses: actions/cache@v4
-        with:
-          path: .toolcache/luacheck-lint-cache.lua
-          key: ${{ runner.os }}-luacheck-1.2.0-1-${{ hashFiles('.luacheckrc') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-luacheck-1.2.0-1-${{ hashFiles('.luacheckrc') }}-
-            ${{ runner.os }}-luacheck-1.2.0-1-
-
-      - name: 运行 T0 工程配置契约与配置语法检查
-        if: needs.scope.outputs.native_mode == 'docs-contract'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native/repo_contracts_test.lua --filter=工程
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native/lint_test.lua --filter=配置文件语法契约
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 运行 EmmyLua 门禁（T1/T2/T3）
-        if: needs.scope.outputs.native_mode != 'docs-contract'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua emmylua
-
-      - name: 运行原生门禁（不含 slow）
-        if: needs.scope.outputs.native_mode == 'native-only'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test fast --no-cache --compact -- tests/native
-
-      - name: 运行原生静态、契约与 slow transport 测试
-        if: needs.scope.outputs.native_mode == 'native-with-slow'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test native --jobs 2 --shard-timeout 120 --no-cache --compact
-
-  unit:
-    name: unit (${{ needs.scope.outputs.scope }} ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }})
-    needs: [scope]
-    if: needs.scope.outputs.run_unit == 'true'
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.scope.outputs.unit_shards) }}
-    steps:
-      - name: 检出仓库
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: 装配预构建工具链
-        uses: ./.github/actions/setup-ci-toolchain
-        with:
-          token: ${{ github.token }}
-
-      - name: 运行第 ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }} 路玩法单元测试分片
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          lua tools/cli.lua test unit --scope ${{ needs.scope.outputs.scope }} --shard ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }} --jobs 2 --no-cache --compact
-
   plan:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -223,7 +111,7 @@ jobs:
   gate:
     name: gate
     runs-on: windows-latest
-    needs: [scope, static-and-native, unit, plan, rules, agnesse, fixed, special, deep]
+    needs: [plan, rules, agnesse, fixed, special, deep]
     if: always()
     timeout-minutes: 15
     permissions:
@@ -231,65 +119,6 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      - name: 校验四级路由声明与上游 Job 结果严格一致
-        shell: pwsh
-        env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          STATIC_AND_NATIVE_RESULT: ${{ needs.static-and-native.result }}
-          UNIT_RESULT: ${{ needs.unit.result }}
-          RUN_UNIT: ${{ needs.scope.outputs.run_unit }}
-          TIER: ${{ needs.scope.outputs.tier }}
-          ROUTE_SCOPE: ${{ needs.scope.outputs.scope }}
-          NATIVE_MODE: ${{ needs.scope.outputs.native_mode }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Write-Host "tier: $env:TIER, scope: $env:ROUTE_SCOPE, native_mode: $env:NATIVE_MODE, run_unit: $env:RUN_UNIT, unit: $env:UNIT_RESULT"
-          $expected = switch -CaseSensitive ($env:TIER) {
-            'T0'  { @{ scope = 'docs';   runUnit = 'false'; nativeMode = 'docs-contract';    unitResult = 'skipped' } }
-            'T1'  { @{ scope = 'tools';  runUnit = 'false'; nativeMode = 'native-with-slow'; unitResult = 'skipped' } }
-            'T2a' { @{ scope = 'client'; runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T2b' { @{ scope = 'gate';   runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T2c' { @{ scope = 'arena';  runUnit = 'true';  nativeMode = 'native-only';      unitResult = 'success' } }
-            'T3'  { @{ scope = 'full';   runUnit = 'true';  nativeMode = 'native-with-slow'; unitResult = 'success' } }
-            default { $null }
-          }
-          $ok = $true
-          if ($env:SCOPE_RESULT -cne 'success') {
-            Write-Host "scope Job 未成功（$env:SCOPE_RESULT）"
-            $ok = $false
-          }
-          if ($env:STATIC_AND_NATIVE_RESULT -cne 'success') {
-            Write-Host "static-and-native Job 未成功（$env:STATIC_AND_NATIVE_RESULT）"
-            $ok = $false
-          }
-          if ($null -eq $expected) {
-            Write-Host "tier 输出缺失或非法（Fail-Closed）: $env:TIER"
-            $ok = $false
-          } else {
-            if ($env:ROUTE_SCOPE -cne $expected.scope) {
-              Write-Host "scope 与 tier 不匹配：tier=$env:TIER scope=$env:ROUTE_SCOPE（期望 $($expected.scope)）"
-              $ok = $false
-            }
-            if ($env:RUN_UNIT -cne $expected.runUnit) {
-              Write-Host "run_unit 与 tier 不匹配：tier=$env:TIER run_unit=$env:RUN_UNIT"
-              $ok = $false
-            }
-            if ($env:NATIVE_MODE -cne $expected.nativeMode) {
-              Write-Host "native_mode 与 tier 不匹配：tier=$env:TIER native_mode=$env:NATIVE_MODE"
-              $ok = $false
-            }
-            if ($env:UNIT_RESULT -cne $expected.unitResult) {
-              Write-Host "unit 结果与 tier 不匹配：tier=$env:TIER unit_result=$env:UNIT_RESULT（期望 $($expected.unitResult)）"
-              $ok = $false
-            }
-          }
-          if (-not $ok) {
-            Write-Host "gate 判定失败"
-            exit 1
-          }
-          Write-Host "旧路由校验通过，继续核对逐项证据"
-          exit 0
-
       - name: 仅接受主线基线或管理员独立审定的引导版本
         id: trusted
         shell: pwsh

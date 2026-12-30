@@ -1,6 +1,6 @@
 # AgNesse 业务规格
 
-本页记录 #196 的独立入口及 #201 的扩域。它实现[目标测试金字塔](testing-pyramid.md)的可执行业务规格，#202 通过[分阶段 CI](verification-plan.md)接入，**不改变 `tools/cli.lua` 或 Lua 用例计数**。Lua 验证仍遵循 `AGENTS.md`；旧守卫暂时保留，等价断言和退出条件见[覆盖对照](transaction-spec-coverage.md)。
+本页记录 [L2 业务规格](testing-pyramid.md) 的独立入口。提交前按计划执行，CI 由 [Stage 1](verification-plan.md) 执行，Stage 3 独立核对。当前 6 页 / 89 断言，**不计入 Lua 用例数**。#203 补齐挂起付款恢复后的订单落档顺序，旧用例收敛边界与变异证据见[覆盖对照](transaction-spec-coverage.md)。
 
 ## 安装与运行
 
@@ -47,7 +47,7 @@ Linux 使用同一入口，把 `python` 换成 `python3`，并令 `JAVA_HOME` �
 | 先写规格页和探针，再接入夹具 | 缺失 Slim 进程／缺失 `Probe` 的运行确认为红；接入后购买页 12 个断言通过。同进程顺序复用、两个进程并行运行时，各跑两份购买页，全部通过。 |
 | 验证拒绝路径与缩减 | 零测试套件的上游 CLI 实际返回 `0`，本入口拒绝；删除、禁用、缺断言、Lua 异常/退出、Slim 中断，以及两种缩减均有回归探针。 |
 | 复现实装并收集原始证据 | Windows 使用全新安装目录和 Gradle 缓存起跑（首次 Maven TLS 失败，重试成功）；WSL Ubuntu 24.04 另行构建并通过 `run`、`capabilities` 和 `mutate`。 |
-| 定向变异并保留旧门禁 | 新规格因指定标识失败，原工作树的购买实现哈希未变；现行 CI 未接线，不移除旧守卫。 |
+| 定向变异并保留旧门禁 | 新规格因指定标识失败，原工作树的购买实现哈希未变；#196 时 CI 尚未接线，当时保留旧守卫。 |
 | 全量 Lua 对账 | `lua tools/cli.lua test full --no-cache --compact` 与 `busted --run=full` 各 886 个成功，零失败、错误或待决；`lua tools/cli.lua emmylua` 通过。锁版上游 Python Slim 另有 22 项单测通过。 |
 
 `--out evidence/agnesse` 保留原始 JSON 和 JVM/Slim 日志；重点看 `ReviveShop.json`、`Bridge.Failures.Shrink.json`、`isolation-sequential.json`、`isolation-parallel.json`、`mutation-baseline.json` 与 `mutation-paid-queue.json`。这是本地离线证据，不是实机回执，不证明完整并发状态空间或 GHA 托管环境的可用性。

@@ -94,8 +94,8 @@ function M.validate(plan, paths, event)
 end
 
 local transport = {
-  ci_gate_contract_test = true, ci_scope_test = true, cli_test = true, runner_assert_contract_test = true,
-  seam_test = true, shard_runner_test = true, test_cache_test = true,
+  ci_scope_test = true, cli_test = true, runner_assert_contract_test = true,
+  seam_test = true, shard_runner_test = true,
 }
 
 local function discover(root, directory, visit)

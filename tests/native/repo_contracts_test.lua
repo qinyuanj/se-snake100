@@ -1193,24 +1193,22 @@ describe("repo mechanical contracts", function()
     local test_mod = require("tools.test")
     local lanes = {}
     for _, l in ipairs(test_mod.LANES) do lanes[l.name] = true end
-    assert.is_true(lanes.quick == true, "tools.test.LANES 缺少 quick 车道")
+    assert.is_nil(lanes.quick, "提交前档位只由统一验证计划负责")
     assert.is_true(lanes.native == true, "tools.test.LANES 缺少 native 车道")
     assert.is_true(lanes.unit == true, "tools.test.LANES 缺少 unit 车道")
     assert.is_true(lanes.integration == true, "tools.test.LANES 缺少 integration 车道")
     local usage = test_mod.usage()
-    assert.is_not_nil(usage:find("quick|fast|full|native|unit|integration", 1, true), "usage 用法行需列出全部车道: " .. usage)
-    assert.is_not_nil(usage:find("quick", 1, true))
+    assert.is_not_nil(usage:find("fast|full|native|unit|integration", 1, true), "usage 用法行需列出全部车道: " .. usage)
+    assert.is_nil(usage:find("quick", 1, true))
     assert.is_not_nil(usage:find("native", 1, true))
     assert.is_not_nil(usage:find("unit", 1, true))
     assert.is_not_nil(usage:find("integration", 1, true))
   end)
-  it("CI 工作流契约：test.yml 四级 scope 路由、三档原生门禁、弹性 unit 矩阵与 gate 汇聚且工具链单一真源", function()
-    local ci_scope = require("tools.ci_scope")
+  it("CI 工作流契约：四阶段共用计划、工具链与唯一 gate，不恢复并行门禁", function()
     local wf = read_text(".github/workflows/test.yml")
     local action_path = ".github/actions/setup-ci-toolchain/action.yml"
     local act = read_text(action_path)
-    local scope_script_path = ".github/scripts/ci-scope.ps1"
-    local scope_ps1 = read_text(scope_script_path)
+    local lane_action = read_text(".github/actions/verify-lane/action.yml")
 
     local function count_sub(hay, needle)
       local n, pos = 0, 1
@@ -1223,18 +1221,18 @@ describe("repo mechanical contracts", function()
       return n
     end
 
-    for _, raw in ipairs({ wf, act, scope_ps1 }) do
+    for _, raw in ipairs({ wf, act, lane_action }) do
       assert.is_true(raw:sub(1, 3) ~= UTF8_BOM, "CI 配置文件不得含 UTF-8 BOM")
       assert.is_nil(raw:find("\r", 1, true), "CI 配置文件必须使用 LF 换行")
       assert.are.equal("\n", raw:sub(-1), "CI 配置文件末尾必须有换行")
       assert.is_nil(raw:find("[ \t]\n"), "CI 配置文件不得有行尾空白")
     end
 
-    -- 防回流守卫：严禁 $${ 双美元误展开和 set +e 静默吞错。
-    assert.is_nil(wf:find("$${", 1, true), "test.yml 严禁出现 $${（bash 会展开 $$ 为 PID）")
-    assert.is_nil(wf:find("set +e", 1, true), "test.yml 严禁使用 set +e 静默吞掉写入错误")
-    assert.is_nil(scope_ps1:find("$${", 1, true), "ci-scope.ps1 严禁出现 $${")
-    assert.is_nil(scope_ps1:find("set +e", 1, true), "ci-scope.ps1 严禁使用 set +e")
+    for _, raw in ipairs({ wf, lane_action }) do
+      for _, forbidden in ipairs({ "actions/cache@", "needs.scope.", "ci-scope.ps1", "continue-on-error", "set +e", "$${" }) do
+        assert.is_nil(raw:find(forbidden, 1, true), forbidden)
+      end
+    end
 
     assert.is_true(wf:sub(1, #"name: test\n") == "name: test\n")
     assert.are.equal(0, count_sub(wf, "paths-ignore"), "严禁保留 paths-ignore 跳过必需检查")
@@ -1244,17 +1242,11 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(wf:find("group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}", 1, true))
     assert.is_not_nil(wf:find("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 1, true))
 
-    assert.are.equal(10, count_sub(wf, "runs-on:"), "旧保护、六条验证车道和唯一 gate")
-    assert.is_not_nil(wf:find("\n  scope:\n    name: scope\n    runs-on: ubuntu-latest", 1, true))
-    assert.is_not_nil(wf:find("\n  static-and-native:\n", 1, true))
-    assert.is_not_nil(wf:find("name: static-and-native\n    needs: [scope]\n    runs-on: windows-latest", 1, true))
-    assert.is_not_nil(wf:find("\n  unit:\n", 1, true))
-    assert.is_not_nil(wf:find("needs: [scope]\n    if: needs.scope.outputs.run_unit == 'true'", 1, true))
-    assert.is_not_nil(wf:find("name: unit (${{ needs.scope.outputs.scope }} ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }})", 1, true))
-    assert.is_not_nil(wf:find("fail-fast: false", 1, true))
-    assert.is_not_nil(wf:find("shard: ${{ fromJSON(needs.scope.outputs.unit_shards) }}", 1, true))
+    assert.are.equal(7, count_sub(wf, "runs-on:"), "六条验证车道和唯一 gate")
+    assert.are.equal(5, count_sub(wf, "steps: *verify"))
+    assert.are.equal(1, count_sub(wf, "uses: ./.github/actions/verify-lane"))
     assert.are.equal(1, count_sub(wf, "\n    name: gate\n"))
-    assert.is_not_nil(wf:find("\n  gate:\n    name: gate\n    runs-on: windows-latest\n    needs: [scope, static-and-native, unit, plan, rules, agnesse, fixed, special, deep]\n    if: always()", 1, true))
+    assert.is_not_nil(wf:find("\n  gate:\n    name: gate\n    runs-on: windows-latest\n    needs: [plan, rules, agnesse, fixed, special, deep]\n    if: always()", 1, true))
     assert.is_not_nil(wf:find("  schedule:\n    - cron:", 1, true))
     assert.is_not_nil(wf:find("needs: [plan, rules, agnesse, fixed, special]", 1, true))
     for _, lane in ipairs({ "rules", "agnesse", "fixed", "special" }) do
@@ -1264,23 +1256,11 @@ describe("repo mechanical contracts", function()
     end
     assert.is_nil(wf:find("test-full", 1, true))
     assert.is_nil(wf:lower():find("tlc", 1, true))
-    assert.is_nil(wf:find("continue-on-error", 1, true))
-
-    -- 路由 7 键单一真源核对：ci_scope.OUTPUT_KEYS 全部在 scope.outputs 与 ci-scope.ps1 中声明。
-    local scope_start = assert(wf:find("\n  scope:\n", 1, true))
-    local static_start = assert(wf:find("\n  static-and-native:\n", 1, true))
-    local scope_block = wf:sub(scope_start, static_start)
-    for _, key in ipairs(ci_scope.OUTPUT_KEYS) do
-      assert.is_not_nil(scope_block:find(key .. ": ${{ steps.route.outputs." .. key .. " }}", 1, true), "scope.outputs 缺少键 " .. key)
-      assert.is_not_nil(scope_ps1:find('"' .. key .. '"', 1, true), "ci-scope.ps1 缺少键 " .. key)
-    end
-
     assert.are.equal(count_sub(wf, "actions/checkout@v7"), count_sub(wf, "persist-credentials: false"))
-    assert.are.equal(2, count_sub(wf, "uses: ./.github/actions/setup-ci-toolchain"))
+    assert.are.equal(1, count_sub(lane_action, "uses: ./.github/actions/setup-ci-toolchain"))
     assert.is_not_nil(wf:find("python-version: '3.12.10'", 1, true))
-    local lane_action = read_text(".github/actions/verify-lane/action.yml")
     for _, token in ipairs({ "java-version: '21.0.13+1.2'", "SE_AGNESSE_CACHE", "tools/agnesse/run.py install",
-      "python -m tools.verify_ci lane", "actions/upload-artifact@", "if: always()", "if-no-files-found: error" }) do
+      "git diff --name-only --no-renames -z", "--files-nul", "--github-output", "python -m tools.verify_ci lane", "actions/upload-artifact@", "if: always()", "if-no-files-found: error" }) do
       assert.is_not_nil(lane_action:find(token, 1, true), token)
     end
     local sha = "38565382384631F419BCC2C55CB97A43D0780F6658D1EFC7EEDAD3039BBCC792"
@@ -1297,40 +1277,19 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(act:find(token, 1, true), "复合 Action 缺少 " .. token)
     end
 
-    assert.is_not_nil(wf:find("& ./.github/scripts/ci-scope.ps1", 1, true), "scope Job 必须调用 .github/scripts/ci-scope.ps1")
-    for _, token in ipairs({ "--paginate", "--slurp", "previous_filename", "changed_files", "--files-nul", "GITHUB_OUTPUT", "tools/ci_scope.lua" }) do
-      assert.is_not_nil(scope_ps1:find(token, 1, true), "ci-scope.ps1 缺少 " .. token)
-    end
-    assert.is_nil(wf:find("$${", 1, true), "工作流脚本严禁写 $${VAR}")
-    assert.is_not_nil(wf:find("docs-contract", 1, true))
-    assert.is_not_nil(wf:find("native-only", 1, true))
-    assert.is_not_nil(wf:find("native-with-slow", 1, true))
-    assert.is_not_nil(wf:find("lua tools/cli.lua emmylua", 1, true))
-    assert.is_not_nil(wf:find("lua tools/cli.lua test native --jobs 2 --shard-timeout 120 --no-cache --compact", 1, true))
-    assert.is_not_nil(wf:find("lua tools/cli.lua test fast --no-cache --compact -- tests/native\n", 1, true))
-    assert.is_not_nil(wf:find("tests/native/repo_contracts_test.lua --filter=工程", 1, true))
-    assert.is_not_nil(wf:find("tests/native/lint_test.lua --filter=配置文件语法契约", 1, true))
-    assert.is_not_nil(wf:find("lua tools/cli.lua test unit --scope ${{ needs.scope.outputs.scope }} --shard ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }} --jobs 2 --no-cache --compact", 1, true))
-
-    assert.is_not_nil(wf:find("uses: actions/cache@v4", 1, true))
-    assert.are.equal(1, count_sub(wf, "actions/cache@"), "只缓存 Luacheck 静态文件哈希缓存")
-    assert.is_not_nil(wf:find("path: .toolcache/luacheck-lint-cache.lua", 1, true))
-    assert.is_not_nil(wf:find("key: ${{ runner.os }}-luacheck-1.2.0-1-${{ hashFiles('.luacheckrc') }}-${{ github.sha }}", 1, true))
-    assert.is_not_nil(wf:find("restore-keys:", 1, true))
-    assert.is_nil(wf:find("test-cache", 1, true), "行为测试跳过缓存绝不入 CI 缓存")
-
     local gate_start = assert(wf:find("\n  gate:\n", 1, true))
     local gate_block = wf:sub(gate_start + 1)
     for _, token in ipairs({
-      "needs.scope.result", "needs.static-and-native.result", "needs.unit.result",
-      "needs.scope.outputs.run_unit", "needs.scope.outputs.tier",
-      "needs.scope.outputs.scope", "needs.scope.outputs.native_mode",
+      "Test-Path -LiteralPath trusted/tools/verification_gate.py -PathType Leaf", "throw '主线尚无核验器",
+      "git -C ../candidate diff --name-only --no-renames -z", "--candidate-root ../candidate", "--files-nul changes.nul",
       "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER", "ref: ${{ steps.trusted.outputs.sha }}",
       "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
       "git -C ../candidate rev-parse HEAD:.github/workflows/test.yml", "git rev-parse HEAD:.github/workflows/test.yml",
-      "'T0'", "'T1'", "'T2a'", "'T2b'", "'T2c'", "'T3'",
     }) do
       assert.is_not_nil(gate_block:find(token, 1, true), "gate 缺少 " .. token)
+    end
+    for _, job in ipairs({ "plan", "rules", "agnesse", "fixed", "special", "deep" }) do
+      assert.is_not_nil(gate_block:find("needs." .. job .. ".result", 1, true), job)
     end
     assert.is_nil(gate_block:find("uses: ./candidate/", 1, true))
   end)
@@ -2676,7 +2635,7 @@ describe("repo mechanical contracts", function()
     end
   end)
 
-  it("测试金字塔机械守卫（G1–G5）：单测零子进程、零跨端、零满房双端宿主、零源码目录扫描与耗时棘轮基线", function()
+  it("L1 测试金字塔机械守卫（G1–G5）：单测零子进程、零跨端、零满房双端宿主、零源码目录扫描与耗时棘轮基线", function()
     local ci_scope = require("tools.ci_scope")
     local test_mod = require("tools.test")
     local graph = ci_scope.new_graph(".")

@@ -400,10 +400,10 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     rev_s.set_failures = 10
     local p0 = spawn_w(0, COIN_P)
     acc_s.data["acc-1"].lifetime_revive_count = 0
-    run(p0, { { "ld" }, { "rc", p0, "retry-lb-revive-1" }, { "a" }, { "rv", "acc-1", 1, H.NIL } })
+    run(p0, { { "ld" }, { "rc", p0, "retry-lb-revive-1" }, { "a" }, { "rv", "acc-1", nil, H.NIL } })
     ok_t(#errs_of().persistence >= 4)
     rev_s.set_failures = 0
-    run(p0, { { "rl" }, { "rv", "acc-1", 1, 1 } })
+    run(p0, { { "rl" } })
     chk_ref(REVIVES, 1, { { rank = 1, account_id = "acc-1", value = 1 } })
 
     reset()

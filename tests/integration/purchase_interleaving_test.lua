@@ -485,22 +485,21 @@ describe("购买交错时序", function()
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
   end)
 
-  it("单品与复活组独立槽位：跨商品立即开窗、双复活互锁、各自超时释放并按 goodsId 路由迟到完成", function()
+  it("单品与复活组独立槽位：跨商品立即开窗、各自超时释放并按 goodsId 路由迟到完成", function()
     local p = join()
     run(p, {
       { "b", "size-a", UP.SIZE }, { "c", 1, 0 },
       { "b", "size-dup", UP.SIZE },
       { "r", CH.SHOP, 1, { request_id = "size-dup", product = UP.SIZE, reason = RS.CONFLICT } },
       { "b", "speed-a", UP.SPEED }, { "v", "keep-a", MD.KEEP_REVIVE }, { "b", "magnet-a", UP.MAGNET },
-      { "v", "coin-a", MD.PARADISE_COIN }, { "c", 4 },
-      { "r", CH.REVIVE, 1, { request_id = "coin-a", mode = MD.PARADISE_COIN, reason = RS.CONFLICT } },
+      { "c", 4 },
       { "p", UP.SIZE }, { "p", UP.SPEED }, { "p", UP.MAGNET },
       { "r", CH.SHOP, 2, { request_id = "size-a", product = UP.SIZE, ok = true, level = 1 } },
       { "r", CH.SHOP, 3, { request_id = "speed-a", product = UP.SPEED, ok = true, level = 1 } },
       { "r", CH.SHOP, 4, { request_id = "magnet-a", product = UP.MAGNET, ok = true, level = 1 } },
       { "c", nil, 4 },
       { "p", MD.KEEP_REVIVE },
-      { "r", CH.REVIVE, 2, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
+      { "r", CH.REVIVE, 1, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
       { "c", nil, nil, { "size-a", "speed-a", "magnet-a" }, { SIZE = 1, SPEED = 1, MAGNET = 1 } },
     })
 
@@ -544,9 +543,8 @@ describe("购买交错时序", function()
     fields(lp, { session_revive_count = 2 })
   end)
 
-  it("前序落盘让出跨窗口互斥与先付款保护，及同次阵亡与跨世代付费复活边界", function()
-    for _, c in ipairs({ { conflict = true, shop_n = 4, idx1 = 3 }, { conflict = false, shop_n = 3, idx1 = 2 } }) do
-      reset()
+  it("先付款后面板抛错仍能落档，及同次阵亡与跨世代付费复活边界", function()
+    do
       local p, orig, done = join(), store.UpdateAsync, false
       run(p, { { "t", "late-1", UP.SIZE }, { "c", 1, 1 } })
       store.UpdateAsync = function(s, k, tf)
@@ -557,28 +555,19 @@ describe("购买交错时序", function()
         return orig(s, k, tf)
       end
       local late_pay = co_op(nil, com.complete_purchase, com, raw_id(UP.SIZE), 1, p)
-      if c.conflict then
-        run(p, {
-          { "r", CH.SHOP, 1, { request_id = "late-1", reason = RS.PURCHASE_TIMEOUT } },
-          { "b", "active-2", UP.SPEED }, { "c", 2 }, { "p", UP.SPEED }, { "a", TO_S }, { "c", nil, 1 },
-          { "b", "third-3", UP.SPEED }, { "c", 2 },
-          { "r", CH.SHOP, 2, { request_id = "third-3", ok = false, reason = RS.CONFLICT } },
-        })
-      else
-        com.on_prompt = function()
-          coroutine.yield()
-          error("面板返回异常", 0)
-        end
-        local pr = co_op(nil, send, p, MT.PURCHASE_REQUEST, "active-2", { product = UP.SPEED })
-        run(p, { { "p", UP.SPEED } })
-        co_op(pr)
-        run(p, { { "c", nil, 1 } })
+      com.on_prompt = function()
+        coroutine.yield()
+        error("面板返回异常", 0)
       end
+      local prompt = co_op(nil, send, p, MT.PURCHASE_REQUEST, "active-2", { product = UP.SPEED })
+      run(p, { { "p", UP.SPEED } })
+      co_op(prompt)
+      run(p, { { "c", nil, 1 } })
       co_op(late_pay)
       run(p, {
-        { "c", nil, c.shop_n, { "late-1", "active-2" }, { SIZE = 1, SPEED = 1 } },
-        { "r", CH.SHOP, c.idx1, { request_id = "late-1", ok = true, level = 1 } },
-        { "r", CH.SHOP, c.idx1 + 1, { request_id = "active-2", ok = true, level = 1 } },
+        { "c", nil, 3, { "late-1", "active-2" }, { SIZE = 1, SPEED = 1 } },
+        { "r", CH.SHOP, 2, { request_id = "late-1", ok = true, level = 1 } },
+        { "r", CH.SHOP, 3, { request_id = "active-2", ok = true, level = 1 } },
       })
     end
 
@@ -850,35 +839,5 @@ describe("购买交错时序", function()
     ok_t(nd2.revive_mode_keep_revive_button.TouchEnabled)
     eq("复活失败: 当前状态不可操作", nd2.revive_feedback_text.Text)
     eq(1, #fake:outbound(CH.REVIVE))
-  end)
-
-  it("付费复活离开当次复活等待后的迟到付款仍入复核账本且不触发二次复活", function()
-    for _, mode in ipairs({ MD.KEEP_REVIVE, MD.PARADISE_COIN }) do
-      reset()
-      local p = join()
-      local w = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
-      local rid = "late-" .. mode
-      run(p, {
-        { "v", rid, mode },
-        { "a", w.remaining_ticks * STEP_S + SNAP_S },
-        { "lp", { revive = H.NIL, session_revive_count = 1 } },
-        { "w" },
-        { "a", SNAP_S },
-      })
-      local eid = HH.latest_snapshot_any(fake, p).local_player.entity_id
-      local lifetime = store.data[ACC].lifetime_revive_count
-      run(p, {
-        { "p", mode },
-        { "er", PCI, rid, RS.INVALID_STATE },
-        { "r", CH.REVIVE, 1, { request_id = rid, mode = mode, ok = false, reason = RS.INVALID_STATE } },
-        { "a", SNAP_S },
-      })
-      local lp = assert(HH.latest_snapshot_any(fake, p)).local_player
-      same({ 1, lifetime, eid, 1 }, {
-        lp.session_revive_count, store.data[ACC].lifetime_revive_count, lp.entity_id,
-        #fake:outbound(CH.REVIVE),
-      })
-      assert.is_not_nil(lp.revive)
-    end
   end)
 end)

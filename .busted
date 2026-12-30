@@ -1,5 +1,3 @@
--- quick/fast 仅跑 L1–L3 轻量测试（tests/native 与 tests/unit/snake）；
--- integration 专跑跨模块宿主与整房集成；full 与裸 busted 覆盖全部离线车道。
 -- recursive=false 防止 tests/native 吞掉 slow 车道。
 return {
   _all = {
