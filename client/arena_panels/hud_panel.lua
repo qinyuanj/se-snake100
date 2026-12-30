@@ -44,12 +44,14 @@ PanelBase.bind_runtime(HudPanel)
 
 local project
 
-local function write_status(entry, def, value)
+local function write_status(entry, def, value, pool_ticks)
   if def.mud then
-    local slowed = value == true
-    entry.active, entry.remaining_ticks, entry.remaining_s = slowed, nil, nil
-    entry.text = slowed and MUD_SLOWED_TEXT or EMPTY_TEXT
-    return
+    if value ~= true or not pool_ticks then
+      entry.active, entry.remaining_ticks, entry.remaining_s = value == true, nil, nil
+      entry.text = entry.active and MUD_SLOWED_TEXT or EMPTY_TEXT
+      return
+    end
+    value = pool_ticks
   end
   local rem = (value or 0) > 0 and value or 0
   entry.active, entry.remaining_ticks, entry.remaining_s = rem > 0, rem, rem / TICK_RATE
@@ -305,15 +307,11 @@ function HudPanel:Update(source)
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
   b.held_skill_icon = skills[skill] and skills[skill].icon or nil
 
-  local mask = 0
+  local mask, pool_ticks = 0, type(source) == "table" and source.local_mud_pool_ticks
   for i = 1, #STATUS_ROWS do
     local def, entry = STATUS_ROWS[i], m.status[i]
     local prev_active, prev_text = entry.active, entry.text
-    if def.mud then
-      write_status(entry, def, sb[def.field] == true)
-    else
-      write_status(entry, def, sb[def.field] or 0)
-    end
+    write_status(entry, def, sb[def.field], pool_ticks)
     if entry.active ~= prev_active or entry.text ~= prev_text then changed = true end
     if entry.active then mask = mask | (1 << (i - 1)) end
   end
