@@ -23,6 +23,11 @@ local function projection(history, indices)
   end
 end
 
+local function failed_value(trace)
+  local observation = trace.observations[#trace.observations]
+  return observation[trace.events[observation.event].field]
+end
+
 local function attempt(trace, execute, indices, omit, edited)
   local events = {}
   for position, index in ipairs(indices) do
@@ -38,7 +43,8 @@ local function attempt(trace, execute, indices, omit, edited)
   end
   local spec = { seed = trace.seed, initial = trace.initial, events = events }
   local ok, result = pcall(execute, spec, nil, projection(trace.observations, indices))
-  if ok and result.failure_id == trace.failure_id and #result.choices <= #trace.choices then
+  if ok and result.failure_id == trace.failure_id and #result.choices <= #trace.choices
+    and failed_value(result) == failed_value(trace) then
     return result
   end
 end
