@@ -1,4 +1,12 @@
 {
+  "paid-revive-exclusive": { "domain": "paid-revive", "path": "specs/dst/paid-revive-exclusive.json", "assertions": 7 },
+  "paid-revive-old-generation": { "domain": "paid-revive", "path": "specs/dst/paid-revive-old-generation.json", "assertions": 8 },
+  "paid-revive-old-session": { "domain": "paid-revive", "path": "specs/dst/paid-revive-old-session.json", "assertions": 12 },
+  "callback-first": { "domain": "persistence", "path": "specs/dst/callback-first.json", "assertions": 6 },
+  "disconnect-first": { "domain": "persistence", "path": "specs/dst/disconnect-first.json", "assertions": 4 },
+  "leaderboard-retry": { "domain": "persistence", "path": "specs/dst/leaderboard-retry.json", "assertions": 11 },
+  "account-before": { "domain": "persistence", "path": "specs/dst/account-before.json", "assertions": 9 },
+  "account-unknown": { "domain": "persistence", "path": "specs/dst/account-unknown.json", "assertions": 11 },
   "late-callback": { "domain": "revive-shop", "path": "specs/dst/late-callback.json", "assertions": 1 },
   "unknown-retry": { "domain": "revive-shop", "path": "specs/dst/unknown-retry.json", "assertions": 1 }
 }

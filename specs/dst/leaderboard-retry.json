@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "seed": 20103,
+  "initial": { "account_id": "regression", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "keep_revive" },
+    { "at_ms": 1, "op": "store", "outcome": "UNKNOWN" },
+    { "at_ms": 2, "op": "fail_projection", "attempts": 4 },
+    { "at_ms": 3, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 4, "op": "pay", "product": "keep_revive" },
+    { "at_ms": 205, "op": "expect", "id": "source-once", "field": "lifetime", "value": 7 },
+    { "at_ms": 206, "op": "expect", "id": "source-key", "field": "deltas", "value": 1 },
+    { "at_ms": 207, "op": "expect", "id": "failed", "field": "projection_writes", "value": 4 },
+    { "at_ms": 208, "op": "expect", "id": "not-published", "field": "ranked", "value": false },
+    { "at_ms": 209, "op": "disconnect" },
+    { "at_ms": 210, "op": "retry_board" },
+    { "at_ms": 211, "op": "expect", "id": "offline", "field": "board_retry", "value": true },
+    { "at_ms": 212, "op": "expect", "id": "published", "field": "score", "value": 7 },
+    { "at_ms": 213, "op": "reconnect" },
+    { "at_ms": 214, "op": "retry_board" },
+    { "at_ms": 215, "op": "expect", "id": "once", "field": "lifetime", "value": 7 },
+    { "at_ms": 216, "op": "expect", "id": "original-key", "field": "delta_published", "value": true },
+    { "at_ms": 217, "op": "expect", "id": "one-version", "field": "board_version", "value": 1 },
+    { "at_ms": 218, "op": "expect", "id": "no-extra-write", "field": "projection_writes", "value": 5 },
+    { "at_ms": 219, "op": "expect", "id": "one-delta", "field": "deltas", "value": 1 }
+  ],
+  "choices": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+}
