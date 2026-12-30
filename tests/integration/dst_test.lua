@@ -8,6 +8,54 @@ local function scenario(events, choices, seed)
 end
 
 describe("交易确定性模拟", function()
+  it("断言失败绑定业务标识而非步号，回放拒绝同标识但观察已漂移的轨迹", function()
+    local spec = scenario({
+      { at_ms = 0, op = "buy", product = "SIZE", drop = true },
+      { at_ms = 1, op = "expect", id = "before", field = "SIZE", value = 0 },
+      { at_ms = 2, op = "expect", id = "opened", field = "panels", value = 1 },
+    })
+    local original = Dst.run(spec)
+    assert.are.same({ 1, 197, "same-account", 2, "expect:opened:panels" }, {
+      original.version, original.seed, original.initial.account_id, original.assertions, original.failure_id,
+    })
+    assert.are.same(original, Dst.replay(original))
+    table.remove(spec.events, 2)
+    assert.are.equal(original.failure_id, Dst.run(spec).failure_id)
+    assert.are.equal(3, #original.events)
+    original.observations[1].panels = 9
+    assert.has_error(function() Dst.replay(original) end, "调度轨迹不一致: observations")
+  end)
+
+  it("同名账号的两个场景逐步交错与逆序独跑，时钟、随机流、宿主和档案均隔离", function()
+    local function purchase(seed, product, delay)
+      return scenario({
+        { at_ms = 0, op = "buy", product = product },
+        { at_ms = 1, op = "pay", product = product, delay_ms = delay },
+        { at_ms = 50, op = "observe" },
+      }, nil, seed)
+    end
+    local left, right = purchase(197, "SIZE", 10), purchase(199, "SPEED", 20)
+    local interleaved = {}
+    local function spawn(spec)
+      return coroutine.wrap(function()
+        return Dst.run(spec, function(step)
+          interleaved[#interleaved + 1] = spec.seed .. ":" .. step
+          coroutine.yield()
+        end)
+      end)
+    end
+    local first, second = spawn(left), spawn(right)
+    for _ = 1, 4 do first(); second() end
+    assert.are.same({ "197:1", "199:1", "197:2", "199:2", "197:3", "199:3", "197:4", "199:4" }, interleaved)
+    local actual_left, actual_right = first(), second()
+    assert.are.same(Dst.run(right), actual_right)
+    assert.are.same(Dst.run(left), actual_left)
+    assert.are_not.equal(actual_left.nonce, actual_right.nonce)
+    assert.are_not.equal(actual_left.observations[1].request_id, actual_right.observations[1].request_id)
+    local size, speed = actual_left.observations[3], actual_right.observations[3]
+    assert.are.same({ 11, 1, 0, 21, 0, 1 }, { size.at_ms, size.SIZE, size.SPEED, speed.at_ms, speed.SIZE, speed.SPEED })
+  end)
+
   it("虚拟心跳越过支付窗口，保留同一步内超时和迟到成功两条回执", function()
     local trace = Dst.run(scenario({
       { at_ms = 0, op = "buy", product = "SIZE" },
