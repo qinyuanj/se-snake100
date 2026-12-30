@@ -282,6 +282,20 @@ local function sync_out_list(
   return write_idx
 end
 
+local function covering_mud_ticks(snake, placed)
+  if not snake.buffs.mud_slowed then return nil end
+  local remaining = 0
+  for index = 1, #placed do
+    local pool = placed[index]
+    if pool.kind == Protocol.PLACED_KINDS.MUD_SWAMP and pool.owner_id ~= snake.entity_id
+      and pool.activation_ticks == 0 and pool.remaining_ticks > remaining then
+      local dx, dy = snake.x_m - pool.x_m, snake.y_m - pool.y_m
+      if dx * dx + dy * dy <= pool.radius_m * pool.radius_m then remaining = pool.remaining_ticks end
+    end
+  end
+  return remaining > 0 and remaining or nil
+end
+
 local function update_local_entity_id(self)
   local current, local_entity_id = self._curr, nil
   if current ~= nil then
@@ -297,6 +311,8 @@ local function update_local_entity_id(self)
     end
   end
   self._local_entity_id = local_entity_id
+  local snake = current and current.snake_by_id[local_entity_id]
+  self._view_backing.local_mud_pool_ticks = snake and covering_mud_ticks(snake, current.placed)
 end
 
 local function ring_slot(self, offset)
@@ -590,6 +606,8 @@ function Projection:receive_normalized_message(msg)
   end
   local target = assert(self._ring[slot_idx])
   target.tick, target.seq, target.snakes, target.pickups = msg.tick, msg.seq, msg.snakes, msg.pickups
+  if current then current.placed = nil end
+  target.placed = msg.placed
   index_by_id(msg.snakes, target.snake_by_id)
   index_by_id(msg.pickups, target.pickup_by_id)
   if current == nil then

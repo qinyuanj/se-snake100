@@ -1,7 +1,4 @@
 -- EggyUI HUD 面板：Init 经注入工厂创建并缓存节点句柄，运行期只原地更新文本与布局字段。
---
--- 信息密度：左侧冷暗主卡展开 5 行（积分、蛇身节、速度、体型、吸收）+ 下方 6 行状态卡（无激活时整卡隐藏）；
--- 右下自绘圆形技能施放按钮仅在 HUD 且权威快照持有技能时显示，原地切换 10 技能图标与名称。
 local Kernel = require("common.arena_rules.api")
 local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
@@ -15,7 +12,7 @@ local scaled_font = Layout.Util.scaled_font
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
 local PULSE_DURATION_S = 0.22
 local PULSE_INDEX = { score = 1, segments = 2, speed = 3, size = 4, magnet = 5, skill = 6 }
-local REQUIRED_METHODS = { "create_label", "create_image" }
+local REQUIRED_METHODS = { "create_label", "create_image", "create_container" }
 local STAT_ROWS = {
   { id = "score", label = "积分" }, { id = "segments", label = "蛇身节" },
   { id = "speed", label = "速度", accent = true }, { id = "size", label = "体型", accent = true },
@@ -38,9 +35,8 @@ local EMPTY_BUFFS = {
 ---@field _m table
 ---@field _revision SpokeState
 ---@field _visible SpokeState
----@field _sl table
 ---@field _stat_rows table[]
----@field _status_rows table[]
+---@field _badges table[]
 ---@field _skill_cast_nodes ClientPanelNode[]
 local HudPanel = {}
 HudPanel.__index = HudPanel
@@ -48,12 +44,14 @@ PanelBase.bind_runtime(HudPanel)
 
 local project
 
-local function write_status(entry, def, value)
+local function write_status(entry, def, value, pool_ticks)
   if def.mud then
-    local slowed = value == true
-    entry.active, entry.remaining_ticks, entry.remaining_s = slowed, nil, nil
-    entry.text = slowed and MUD_SLOWED_TEXT or EMPTY_TEXT
-    return
+    if value ~= true or not pool_ticks then
+      entry.active, entry.remaining_ticks, entry.remaining_s = value == true, nil, nil
+      entry.text = entry.active and MUD_SLOWED_TEXT or EMPTY_TEXT
+      return
+    end
+    value = pool_ticks
   end
   local rem = (value or 0) > 0 and value or 0
   entry.active, entry.remaining_ticks, entry.remaining_s = rem > 0, rem, rem / TICK_RATE
@@ -81,7 +79,7 @@ function HudPanel.new(factory, options)
     _m = { backing = backing, attr = attr, status = st, mask = 0, pulse_rem = { 0, 0, 0, 0, 0, 0 }, pulse_mask = 0,
       on_cast_skill = on_cast },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _visible = Spoke.State.new(),
-    _sl = { ready = false }, _stat_rows = {}, _stat_vis = {}, _status_rows = {}, _skill_cast_nodes = {},
+    _stat_rows = {}, _stat_vis = {}, _badges = {}, _skill_cast_nodes = {},
     _skill_cast_pressed = false,
   }, HudPanel)
 end
@@ -133,18 +131,18 @@ function HudPanel:Init()
   local C, F, Z, cl = Tokens.COLOR, Tokens.FONT_SIZE, Tokens.Z, PanelBase.create_label
   local ZC = Z.HUD_CONTENT
 
-  local function bg(name)
-    local opts = PanelBase.card_opts(nil, C.HUD_SURFACE, Z.HUD_BG, Tokens.STRETCH.HUD_CARD, Tokens.OPACITY.HUD_SURFACE)
-    return PanelBase.create_image(self, name, opts, "direct")
-  end
-  local card_bg, status_bg = bg("hud_card_bg"), bg("hud_status_bg")
+  local opts = PanelBase.card_opts(nil, C.HUD_SURFACE, Z.HUD_BG, Tokens.STRETCH.HUD_CARD, Tokens.OPACITY.HUD_SURFACE)
+  local card_bg = PanelBase.create_image(self, "hud_card_bg", opts, "direct")
+  local status_bg = PanelBase.create_container(self, "hud_status_bg", { z_order = Z.HUD_BG }, "direct")
+  PanelBase.init_field(self, status_bg, "set_disabled", true)
   local sv = { card_bg }
   self._card_bg, self._status_bg, self._stat_vis = card_bg, status_bg, sv
   for i, key in ipairs(STAT_ROWS) do
     local p, vc = "stat_" .. key.id, key.accent and C.HUD_ACCENT or C.HUD_TEXT
     self._stat_rows[i] = {
       caption = cl(self, p .. "_caption", card_bg, C.HUD_LABEL, false, F.CAPTION, "left", ZC, key.label, "direct", sv),
-      value = cl(self, p .. "_value", card_bg, vc, true, F.BODY, "right", ZC, EMPTY_TEXT, "direct_text", sv),
+      value = cl(self, p .. "_value", card_bg, vc, true, key.accent and F.CAPTION or F.HEADING,
+        "right", ZC, EMPTY_TEXT, "direct_text", sv),
     }
   end
   local sk_btn = PanelBase.create_image(self, "skill_cast_button", {
@@ -191,14 +189,17 @@ function HudPanel:Init()
     error("UI 工厂绑定技能按钮抬起态失败: skill_cast_button", 2)
   end
 
-  for i, key in ipairs(STATUS_ROWS) do
-    local p, img = "status_" .. key.id, key.icon or EMPTY_TEXT
-    local icon = PanelBase.create_image(self, p .. "_icon", { parent = status_bg, image = img, z_order = ZC }, "direct")
-    if icon.set_image ~= nil then icon:set_image(img) end
-    self._status_rows[i] = {
-      icon = icon, icon_image = img,
-      name = cl(self, p .. "_name", status_bg, C.HUD_LABEL, false, F.CAPTION, "left", ZC, key.label, "direct"),
-      time = cl(self, p .. "_time", status_bg, C.HUD_TEXT, true, F.CAPTION, "right", ZC, EMPTY_TEXT, "direct_text"),
+  for index, key in ipairs(STATUS_ROWS) do
+    local prefix = "status_" .. key.id
+    local style = PanelBase.card_opts(status_bg, C.HUD_SURFACE, Z.HUD_BG, Tokens.STRETCH.SUB_CARD, Tokens.OPACITY.HUD_SURFACE)
+    local badge = PanelBase.create_image(self, prefix .. "_badge", style, "direct")
+    local icon = key.icon and PanelBase.create_image(self, prefix .. "_icon", {
+      parent = badge, image = key.icon, color = C.TINT_WHITE, z_order = ZC,
+    }, "direct")
+    self._badges[index] = {
+      background = badge, icon = icon,
+      name = cl(self, prefix .. "_name", badge, C.HUD_TEXT, false, F.CAPTION, "center", ZC, key.label, "direct"),
+      time = cl(self, prefix .. "_time", badge, C.HUD_ACCENT, true, F.CAPTION, "center", ZC, EMPTY_TEXT, "direct_text"),
     }
   end
   self._initialized = true
@@ -206,22 +207,20 @@ function HudPanel:Init()
 end
 
 local function layout_nodes(self, _, sh)
-  local f, sl = self._frame, self._sl
-  Layout.hud_grid(f, sl)
+  local f = self._frame
   local cap_f = scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
-  local val_f = scaled_font(Tokens.FONT_SIZE.BODY, f.scale, Layout.MIN_FONT_SIZE)
   PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
-  for i = 1, #self._stat_rows do
-    local row, ry = self._stat_rows[i], Layout.row_top(f.hud_pad, sl.stat_step, i)
-    place(self, row.caption, f.hud_pad, ry, sl.caption_w, f.hud_row_height, cap_f)
-    place(self, row.value, sl.value_x, ry, sl.value_w, f.hud_row_height, val_f)
+  for index, row in ipairs(self._stat_rows) do
+    local left, top, label_w, value_x, value_w, height, caption, value = Layout.hud_stat(f, index)
+    place(self, row.caption, left, top, label_w, height, caption)
+    place(self, row.value, value_x, top, value_w, height, value)
   end
-  for i = 1, #self._status_rows do
-    local row = self._status_rows[i]
-    local ry, icon_y = Layout.status_row(sl, i)
-    place(self, row.icon, sl.pad, icon_y, sl.icon, sl.icon)
-    place(self, row.name, sl.name_x, ry, sl.name_w, sl.row_h, cap_f)
-    place(self, row.time, sl.time_x, ry, sl.time_w, sl.row_h, cap_f)
+  PanelBase.place_rect(self, self._status_bg, f.hud_status, nil, sh)
+  for index, badge in ipairs(self._badges) do
+    place(self, badge.background, Layout.hud_badge(f, index))
+    if badge.icon then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
+    PanelBase.place_rect(self, badge.name, badge.icon and f.badge_name or f.badge_protection_name, cap_f)
+    PanelBase.place_rect(self, badge.time, f.badge_time, cap_f)
   end
   local sn = self._skill_cast_nodes
   PanelBase.place_rect(self, sn[1], f.skill_button, nil, sh)
@@ -233,25 +232,7 @@ project = function(self, width, height, visible, mask)
   if width == nil then
     width, height, visible, mask = self._width:now(), self._height:now(), self._visible:now() == true, self._m.mask
   end
-  local layout_changed = self._layout_width ~= width or self._layout_height ~= height
-  PanelBase.apply_layout(self, width, height, layout_nodes)
-  local sl = self._sl
-  if sl.ready and (layout_changed or sl.mask ~= mask) then
-    local active = 0
-    for i = 1, #self._status_rows do
-      local row = self._status_rows[i]
-      if mask & (1 << (i - 1)) ~= 0 then
-        active = active + 1
-        local ry, icon_y = Layout.status_row(sl, active)
-        place(self, row.icon, sl.pad, icon_y)
-        place(self, row.name, sl.name_x, ry)
-        place(self, row.time, sl.time_x, ry)
-      end
-    end
-    local status = self._frame.hud_status
-    place(self, self._status_bg, status.x, status.y, status.w, Layout.status_height(sl, active), nil, self._layout_height)
-    sl.mask = mask
-  end
+  local reflow = PanelBase.apply_layout(self, width, height, layout_nodes) or self._badge_mask ~= mask
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
   local spec, skill_shown = skills[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
@@ -275,16 +256,22 @@ project = function(self, width, height, visible, mask)
     end
   end
 
-  local shown_mask = visible and mask or 0
-  expect(self, self._status_bg, "set_visible", visible and shown_mask ~= 0)
-  for i = 1, #self._status_rows do
-    local row, entry = self._status_rows[i], self._m.status[i]
-    local row_shown = visible and (shown_mask & (1 << (i - 1)) ~= 0)
-    expect(self, row.name, "set_visible", row_shown)
-    expect(self, row.time, "set_visible", row_shown)
-    expect(self, row.icon, "set_visible", row_shown and row.icon_image ~= EMPTY_TEXT)
-    expect(self, row.time, "set_text", entry.active and entry.text or EMPTY_TEXT)
+  local active = 0
+  expect(self, self._status_bg, "set_visible", visible and mask ~= 0)
+  for index, badge in ipairs(self._badges) do
+    local entry = self._m.status[index]
+    local shown = visible and entry.active
+    if reflow and entry.active and self._layout_width then
+      active = active + 1
+      place(self, badge.background, Layout.hud_badge(self._frame, active))
+    end
+    expect(self, badge.background, "set_visible", shown)
+    expect(self, badge.name, "set_visible", shown)
+    expect(self, badge.time, "set_visible", shown)
+    if badge.icon then expect(self, badge.icon, "set_visible", shown) end
+    expect(self, badge.time, "set_text", entry.active and entry.text or EMPTY_TEXT)
   end
+  self._badge_mask = mask
   PanelBase.project_snake_stats(self, view, stat_rows[1].value, stat_rows[2].value,
     stat_rows[3].value, stat_rows[4].value, stat_rows[5].value)
   local pmask, C = self._m.pulse_mask, Tokens.COLOR
@@ -320,15 +307,11 @@ function HudPanel:Update(source)
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
   b.held_skill_icon = skills[skill] and skills[skill].icon or nil
 
-  local mask = 0
+  local mask, pool_ticks = 0, type(source) == "table" and source.local_mud_pool_ticks
   for i = 1, #STATUS_ROWS do
     local def, entry = STATUS_ROWS[i], m.status[i]
     local prev_active, prev_text = entry.active, entry.text
-    if def.mud then
-      write_status(entry, def, sb[def.field] == true)
-    else
-      write_status(entry, def, sb[def.field] or 0)
-    end
+    write_status(entry, def, sb[def.field], pool_ticks)
     if entry.active ~= prev_active or entry.text ~= prev_text then changed = true end
     if entry.active then mask = mask | (1 << (i - 1)) end
   end
