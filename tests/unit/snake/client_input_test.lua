@@ -63,6 +63,17 @@ local function run_dir(steps)
 end
 
 describe("client.gate Input 输入采集与节流", function()
+  it("请求标识从宿主随机流取两个九位数，保留会话序号与指令序号", function()
+    local draws = { 100000000, 999999999 }
+    local input = ClientApp.Input.new({}, function(lower, upper)
+      assert.are.same({ 100000000, 999999999 }, { lower, upper })
+      return table.remove(draws, 1)
+    end)
+    local ok, err, msg = input:purchase_request("SIZE")
+    assert.is_true(ok, err)
+    assert.matches("^c100000000999999999%-%d+%-purchase%-1$", msg.request_id)
+  end)
+
   it("方向归一化、死区归零、非法值拦截与限频节流合并", function()
     local d = math.sqrt(0.5)
     run_dir({
