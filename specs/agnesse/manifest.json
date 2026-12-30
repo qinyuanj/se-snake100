@@ -29,7 +29,7 @@
     "ReviveShop.PurchasePaidQueue": {
       "domain": "revive-shop",
       "tag": "purchase-paid-queue",
-      "min_assertions": 12
+      "min_assertions": 13
     }
   }
 }

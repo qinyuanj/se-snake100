@@ -79,6 +79,10 @@ function Purchase:saved_level(product)
   return assert(self.store.data[ACCOUNT].permanent_levels[product], "未知永久强化")
 end
 
+function Purchase:saved_orders()
+  return table.concat(self.store.data[ACCOUNT].processed_request_order, ",")
+end
+
 return function()
   math.randomseed(114, 88)
   local fake = Helpers.new_fake_host()

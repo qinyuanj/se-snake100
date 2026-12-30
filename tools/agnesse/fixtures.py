@@ -49,6 +49,9 @@ class Purchase(LuaFixture):
     def saved_level(self, product):
         return self._call("saved_level", product)
 
+    def saved_orders(self):
+        return self._call("saved_orders")
+
 
 class Transaction(LuaFixture):
     def __init__(self):

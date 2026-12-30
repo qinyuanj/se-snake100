@@ -30,6 +30,7 @@
 | check | receipt at; | 4 | B:true:1 |
 | check | payment panels | 2 |
 | check | receipt count | 4 |
+| check | saved orders | A,B |
 | check | saved level; | SIZE | 1 |
 | check | saved level; | SPEED | 1 |
 
