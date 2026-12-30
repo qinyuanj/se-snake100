@@ -501,78 +501,56 @@ function Layout.color_grid(frame, out)
   set_rect(out.button, button_x, (cell_h - button_h) / 2, cell_w - inset - button_x, button_h)
 end
 
-local function board_rows(frame, grid, capacity)
-  local scale, portrait = frame.scale, frame.is_portrait
-  local pad, stretch = s4(28, scale, 16), Tokens.STRETCH.MODAL_PANEL
-  grid.inset_x, grid.inset_top = math.max(pad, stretch.left), math.max(pad, stretch.top)
-  grid.tf, grid.sf = font(Tokens.FONT_SIZE.TITLE, scale), font(Tokens.FONT_SIZE.CAPTION, scale)
-  grid.btf, grid.ptf = font(Tokens.FONT_SIZE.SUBTITLE, scale), font(Tokens.FONT_SIZE.BODY, scale)
-  grid.th, grid.h24, grid.g12 = s4(48, scale, grid.tf + 2), s4(32, scale, grid.sf + 2), s4(12, scale, 4)
-  grid.bth, grid.bgap = s4(40, scale, grid.btf + 2), s4(16, scale, 8)
-  grid.pth, grid.pcgap, grid.pch = s4(36, scale, grid.ptf + 2), s4(6, scale, 4), s4(52, scale, grid.sf + 4)
-  local platforms = portrait and (grid.pch * 2 + grid.g12) or grid.pch
-  local fixed = grid.inset_top + math.max(pad, stretch.bottom) + grid.th + grid.h24 + grid.g12 * 2
-    + grid.pth + grid.pcgap + platforms
-  local available = frame.modal_avail_height - fixed
-  local limit = portrait and math.floor((available - grid.bgap) * 0.5) or available
-  local chrome = grid.g12 * 2 + grid.bth + grid.h24
-  local block = limit - chrome
-  local gap = s4(2, scale, 2)
-  local fitting = math.max(1, math.min(capacity, math.floor((block + gap) / (grid.sf + gap))))
-  grid.rh = math.min(s4(32, scale, grid.sf + 4), math.max(grid.sf, math.floor((block - (fitting - 1) * gap) / fitting)))
-  grid.step = grid.rh + gap
-  grid.board_h = chrome + fitting * grid.step - gap
-  grid.boards_h = portrait and (grid.board_h * 2 + grid.bgap) or grid.board_h
-  return fitting, fixed + grid.boards_h
+local BOARD_WIDTH_RATIO, BOARD_HEIGHT_RATIO, BOARD_MAX_WIDTH = 0.36, 0.47, 680
+local BOARD_LIMITS = require("common.arena_messages.api").Protocol.LIMITS
+local SELF_RANK_CHARS, SELF_VALUE_CHARS = 5 + #tostring(BOARD_LIMITS.MAX_RANK), #tostring(BOARD_LIMITS.MAX_SCORE)
+
+local function battle_board(frame, rect, gap)
+  local right, top = frame.width - frame.margin, frame.leaderboard_toggle.y
+  local width = floor4(math.min(frame.width * BOARD_WIDTH_RATIO, BOARD_MAX_WIDTH * frame.scale,
+    right - Layout.rect_right(frame.scene_core) - gap))
+  local left, bottom = right - width, frame.height - frame.bottom_margin
+  local skill, caption = frame.skill_button, frame.skill_button_caption
+  if Layout.rect_right(skill) > left then bottom = math.min(bottom, skill.y) end
+  if Layout.rect_right(caption) > left then bottom = math.min(bottom, caption.y) end
+  if Layout.rect_right(frame.joystick) > left then bottom = math.min(bottom, frame.joystick.y) end
+  set_rect(rect, left, top, width, floor4(math.min(frame.height * BOARD_HEIGHT_RATIO, bottom - top - gap)))
 end
 
-function Layout.leaderboard_grid(frame, grid, modal, capacity, tabs, has_panel)
-  local count, height = board_rows(frame, grid, capacity)
-  local scale, portrait = frame.scale, frame.is_portrait
-  local width = math.min(floor4(frame.modal_avail_width), round4((portrait and 1080 or 1360) * scale))
-  center_modal(frame, modal, width, height)
-  local inner = width - grid.inset_x * 2
-  local left = (has_panel and 0 or modal.x) + grid.inset_x
-  local top = (has_panel and 0 or modal.y) + grid.inset_top
-  local gap = s4(8, scale, 4)
-  grid.left, grid.top, grid.inner, grid.gap = left, top, inner, gap
-  grid.title_w = floor4(inner / 4)
-  grid.tab_start = left + grid.title_w + gap
-  grid.tab_w = floor4((inner - grid.title_w - gap * tabs) / tabs)
-  grid.subtitle_y = top + grid.th
-  grid.boards_y = grid.subtitle_y + grid.h24 + grid.g12
-  grid.board_w = portrait and inner or floor4((inner - grid.bgap) / 2)
-  grid.rank_w, grid.value_w = s4(68, scale, 40), s4(104, scale, 64)
-  grid.board_inner = grid.board_w - grid.g12 * 2
-  grid.player_w = math.max(1, grid.board_inner - grid.rank_w - grid.value_w - gap * 2)
-  grid.platform_title_y = grid.boards_y + grid.boards_h + grid.g12
-  grid.platform_y = grid.platform_title_y + grid.pth + grid.pcgap
-  grid.platform_w = portrait and inner or floor4((inner - grid.g12) / 2)
-  local platform_inner = grid.platform_w - grid.g12 * 2
-  grid.name_w = math.min(s4(112, scale, 64), math.max(48, floor4(platform_inner * 0.42)))
-  grid.source_w = math.max(1, platform_inner - grid.name_w - gap)
-  grid.portrait = portrait
-  return count
-end
-
-function Layout.board_card(grid, index, platform)
-  local width = platform and grid.platform_w or grid.board_w
-  local height = platform and grid.pch or grid.board_h
-  local gap = platform and grid.g12 or grid.bgap
-  local top = platform and grid.platform_y or grid.boards_y
-  if grid.portrait then return grid.left, top + (index - 1) * (height + gap), width, height end
-  return grid.left + (index - 1) * (width + gap), top, width, height
-end
-
-function Layout.board_columns(grid, left, top)
-  local rank, title = left + grid.g12, top + grid.g12
-  local header = title + grid.bth
-  return rank, rank + grid.rank_w + grid.gap, rank + grid.board_inner - grid.value_w, title, header, header + grid.h24
-end
-
-function Layout.platform_columns(grid, left)
-  local title = left + grid.g12
-  return title, title + grid.name_w + grid.gap
+function Layout.leaderboard_grid(frame, grid, rect, battle)
+  local scale, gap = frame.scale, s4(8, frame.scale, 4)
+  if battle then
+    battle_board(frame, rect, gap)
+  else
+    Layout.modal_frame(frame, 1360, 808, rect)
+  end
+  local pad = battle and s4(16, scale, 8) or Tokens.STRETCH.MODAL_PANEL.left
+  local inner = rect.w - pad * 2
+  local small = font(Tokens.FONT_SIZE.CAPTION, scale)
+  local title = font(battle and Tokens.FONT_SIZE.SUBTITLE or Tokens.FONT_SIZE.TITLE, scale)
+  local height = s4(battle and 44 or 56, scale, 32)
+  local close = math.max(height, small * 2 + gap)
+  local tabs = battle and 2 or 4
+  if battle and inner <= small * 14 then title = small end
+  local wrap = inner < title * 3 + close + gap + tabs * (small * 3 + 16 + gap)
+  local start = wrap and pad or pad + title * 3 + gap
+  local stop = wrap and rect.w - pad or rect.w - pad - close - gap
+  grid.tf, grid.sf, grid.th = title, small, height
+  grid.left, grid.inner, grid.gap, grid.close = pad, inner, gap, close
+  grid.tab_start, grid.tab_w = start, floor4((stop - start - (tabs - 1) * gap) / tabs)
+  grid.tab_y = wrap and pad + height + gap or pad
+  grid.body_y = grid.tab_y + height + gap
+  grid.rh = s4(40, scale, 24)
+  grid.stack_self = inner - gap * 2 < (SELF_RANK_CHARS + SELF_VALUE_CHARS) * small
+  grid.self_h = grid.stack_self and (small * 2 + gap * 2) or s4(52, scale, 32)
+  grid.self_value_w = grid.stack_self and (inner - gap * 2) or SELF_VALUE_CHARS * small
+  grid.self_rank_w = grid.stack_self and grid.self_value_w or inner - gap * 2 - grid.self_value_w
+  grid.self_y = rect.h - pad - grid.self_h
+  grid.podium_w = floor4((inner - gap * 2) / 3)
+  grid.podium_h = math.min(s4(140, scale, small * 3 + gap), grid.self_y - grid.body_y - grid.rh - gap * 2)
+  grid.rank_w = small * 3
+  grid.value_w = small * 6
+  grid.player_w = inner - grid.rank_w - grid.value_w - gap * 2
 end
 
 ---@class ClientReviveLayout
