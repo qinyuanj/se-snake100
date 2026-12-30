@@ -26,7 +26,7 @@ local function impact(path, flags)
   end
 end
 
-function M.plan(paths, event)
+function M.plan(paths, event, root)
   assert(type(paths) == "table", "缺少改动集")
   local count = 0
   for index, path in pairs(paths) do
@@ -37,7 +37,7 @@ function M.plan(paths, event)
       and not wrapped:find("//", 1, true) and not wrapped:find("/%.%.?/"), "非法仓库路径：" .. path)
   end
   assert(count == #paths, "改动集不可有空洞")
-  local route = scope.classify(event or "pull_request", paths)
+  local route = scope.classify(event or "pull_request", paths, { root = root })
   local domain, flags, shared = route.scope, {}, #paths > 0
   for _, path in ipairs(paths) do
     shared = shared and path:match("^common/") ~= nil
@@ -73,6 +73,7 @@ function M.plan(paths, event)
   add("matrix", "L4", flags.matrix, "布局、画幅或素材")
   add("pointer", "L4", flags.pointer, "输入或窗口交互，需人工签核")
   return { version = 1, domain = domain, route = route, items = items, paths = paths, profiles = profiles,
+    dst_budget = event == "schedule" and 1024 or 64,
     cold = event ~= nil and event ~= "pull_request" }
 end
 
@@ -97,9 +98,9 @@ local transport = {
   seam_test = true, shard_runner_test = true, test_cache_test = true,
 }
 
-local function discover(directory, visit)
+local function discover(root, directory, visit)
   local count = 0
-  for name in require("lfs").dir(directory) do
+  for name in require("lfs").dir(root .. "/" .. directory) do
     if name:match("_test%.lua$") then
       visit(directory .. "/" .. name, name:sub(1, -5))
       count = count + 1
@@ -108,9 +109,9 @@ local function discover(directory, visit)
   assert(count > 0, "没有找到测试：" .. directory)
 end
 
-local function manifest(group, path)
+local function manifest(root, group, path)
   group.paths[path] = true
-  local file = assert(io.open(path, "rb"))
+  local file = assert(io.open(root .. "/" .. path, "rb"))
   local text = file:read("a")
   file:close()
   return assert(require("dkjson").decode(text))
@@ -118,7 +119,7 @@ end
 
 local function specifications(files, graph)
   files.agnesse = graph.closure("tools/agnesse/worker.lua")
-  local pages = manifest(files.agnesse, "specs/agnesse/manifest.json")
+  local pages = manifest(graph.root, files.agnesse, "specs/agnesse/manifest.json")
   assert(next(pages.pages), "规格清单为空")
   files.agnesse.cases = 0
   files.agnesse.paths["specs/agnesse/" .. pages.suite .. ".md"] = true
@@ -128,7 +129,7 @@ local function specifications(files, graph)
     files.agnesse.cases = files.agnesse.cases + 1
   end
   files.fixed = graph.closure("tools/dst.lua")
-  local seeds = manifest(files.fixed, "specs/dst/manifest.json")
+  local seeds = manifest(graph.root, files.fixed, "specs/dst/manifest.json")
   assert(next(seeds), "固定回归清单为空")
   files.fixed.cases = 0
   for _, seed in pairs(seeds) do
@@ -138,27 +139,28 @@ local function specifications(files, graph)
   end
 end
 
-function M.resolve(paths, event)
-  local plan = M.plan(paths, event)
-  local graph, required = scope.new_graph("."), {}
+function M.resolve(paths, event, root)
+  root = root or "."
+  local plan = M.plan(paths, event, root)
+  local graph, required = scope.new_graph(root), {}
   for _, item in ipairs(plan.items) do required[item.id] = item.required end
   local files = { static = {}, unit = {}, transport = {}, integration = {} }
   for _, name in ipairs({ "lint", "repo_contracts", "ui_contract_guard" }) do
     files.static["tests/native/" .. name .. "_test.lua"] = true
   end
   if required.transport then
-    discover("tests/native/slow", function(path) files.transport[path] = true end)
-    discover("tests/native", function(path, name)
+    discover(root, "tests/native/slow", function(path) files.transport[path] = true end)
+    discover(root, "tests/native", function(path, name)
       if transport[name] then files.transport[path] = true
       elseif not files.static[path] then files.unit[path] = graph.closure(path) end
     end)
   end
   if required.integration then
     local target = plan.route.scope
-    discover("tests/integration", function(path)
+    discover(root, "tests/integration", function(path)
       if target == "full" or scope.matches_scope(graph.closure(path), target) then files.integration[path] = true end
     end)
-    discover("tests/unit/snake", function(path)
+    discover(root, "tests/unit/snake", function(path)
       local closure = graph.closure(path)
       if scope.matches_scope(closure, target) then files.unit[path] = closure end
     end)
@@ -173,7 +175,7 @@ end
 if arg and arg[0] and arg[0]:gsub("\\", "/"):match("tools/verification%.lua$") then
   local json = require("dkjson")
   local input = assert(json.decode(io.read("*a")))
-  local files, plan = M.resolve(input.paths, input.event)
+  local files, plan = M.resolve(input.paths, input.event, input.root)
   local versions = { _VERSION, require("luassert")._VERSION, json.version, require("lfs")._VERSION,
     require("luacheck")._VERSION }
   io.write(json.encode({ plan = plan, files = files, versions = versions }))

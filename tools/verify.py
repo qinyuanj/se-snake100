@@ -7,7 +7,10 @@ import shutil
 import sys
 import time
 
-from verification_runner import Check, digest, execute, inventory, invoke, snapshot_inputs
+if __package__:
+    from .verification_runner import Check, digest, execute, inventory, invoke, snapshot_inputs
+else:
+    from verification_runner import Check, digest, execute, inventory, invoke, snapshot_inputs
 
 
 def arguments():
@@ -55,7 +58,7 @@ def changed(opts, deadline):
     return git(*diff, "HEAD") + others
 
 
-def validate(document, paths):
+def validate(document, paths, root=Path(".")):
     plan = document["plan"]
     items = plan["items"]
     identifiers = {"static", "unit", "agnesse", "fixed", "integration", "dst", "load", "transport",
@@ -82,7 +85,7 @@ def validate(document, paths):
             if type(entries["cases"]) is not int or entries["cases"] <= 0:
                 raise ValueError(f"规格清单为空：{group}")
             targets = entries["paths"]
-        if not targets or not all(Path(name).is_file() for name in targets):
+        if not targets or not all((root / name).is_file() for name in targets):
             raise ValueError(f"必跑文件缺失：{group}")
 
 

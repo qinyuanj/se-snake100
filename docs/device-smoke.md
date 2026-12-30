@@ -32,6 +32,7 @@ lua tools/cli.lua smoke --fast --apply --expect-mode prod --editor-instance $ins
 lua tools/cli.lua smoke --tier quick --expect-mode prod --release-check --editor-instance $instance
 lua tools/cli.lua smoke --tier core --expect-mode dev --editor-instance $instance
 lua tools/cli.lua smoke --tier matrix --expect-mode prod --scenes color,hud,leaderboard --viewports 4x3,1280x720 --editor-instance $instance
+lua tools/cli.lua smoke --tier pointer --expect-mode dev --editor-instance $instance
 ```
 
 `quick` 覆盖主链路，按需用 `--release-check` 复核真实商品目录；`core` 覆盖玩法和效果；`matrix` 逐画幅逐场景，不用一个会话重复填多轮。`pointer` 只由人工在独占前台时触发，随后由独立授权人复核；未执行、跳过或不能核对会话不得签收。不能以开发构建代替要求生产构建的计划。
@@ -53,6 +54,31 @@ assert(ok, reason)
 - verifier 本身及其 `require` 依赖从受保护的检出加载，`candidate_root` 是仅包含常规文件和目录的隔离候选检出，不接受符号链接或特殊文件。`smoke_args` 是验证计划规定的参数数组（显式 `--expect-mode`）；`environment` 由可信计划提供 `map_id`、`editor_cli`、`sdk_version`、非矩阵的 `viewport`（例如 `4:3/1185x889`）。
 - `authority` **只能**由可信 runner 或受保护的独立复核记录构造：`kind = "run" | "review"`、不可由 PR 伪造的 `id`、经过平台确认的 `actor` 与 PR `submitter`、`receipt_sha256`（原始回执字节）、按运行顺序的 `sessions`。`pointer` 只接受 `review`。核验器拒绝同账号、错误摘要或错配会话，但不替可信入口访问授权服务。#202 要核对授权范围、运行/复核身份、记录归属与撤销状态；不可用时传 `nil` 并阻断。
 - 报告与回执按原始字节读入，不能重新序列化。授权绑定回执，回执绑定报告；上传证据时一并保留适用截图和原日志。返回 `true` 或 `nil, reason`；无输入、空断言、不完整轮次、过期、错档、错环境或来源不明一律关闭。
+
+## 独立复核与撤销
+
+#202 只接入独立 `review`，不接受候选树、PR 评论、PR 制品、运行者或提交者自签。首次接线先由管理员完成[核验器引导和平台保护](verification-plan.md#首次接线与核验器升级仅管理员)。托管作业不启动 SE，不持有复核分支写权限。以下数字、摘要和会话均为格式示例，不能作为授权使用。
+
+1. 管理员在本仓创建专用的普通 Issue，保持开启，收录独立复核评论；不要用 PR。受保护 `device-reviews` 分支由独立管理员维护，其根目录 `policy.json` 指定议题号、基准环境、复核人的 GitHub **数字用户 ID** 和可签档位。先核对真实地图、CLI/SDK 与画幅，`active` 初始为空。不要从候选报告反推这些值。
+2. 授权人按计划和本页正式命令独立复核每个档位，核对真实会话顺序、原始日志、画幅、构建、资产和截图。`pointer` 必须人工前台执行。缺任何一项不得批准。由管理员将原始文件存入该分支 `<PR号>/<档位>/receipt.json` 和同目录 `report.json`，用 `.gitattributes` 标记两者 `-text` 避免换行转换；核对 Git blob 原始字节，保留其余证据供审查。
+3. 用 `(Get-FileHash -Algorithm SHA256 receipt.json).Hash.ToLowerInvariant()` 计算摘要。非 PR 作者、已获相应档位授权的真实 GitHub 用户，在专用议题新发**纯 JSON** 评论（无围栏、无附言），例如：
+
+   ```json
+   {"repository":"qinyuanj/se-snake100","pr":42,"tier":"quick","decision":"approve","receipt_sha256":"<64位小写摘要>","sessions":["<真实会话>"]}
+   ```
+
+4. 管理员通过 `gh api repos/qinyuanj/se-snake100/issues/comments/93` 复查评论作者、归属、正文与时间；使用评论 ID（不是议题号）激活对应记录。每档独立配置，示例：
+
+   ```json
+   {
+     "issue": 8,
+     "environment": {"map_id":"<地图>","editor_cli":"<实际版本>","sdk_version":"<实际版本>","viewport":"4:3/1185x889"},
+     "reviewers": {"72":["quick"]},
+     "active": {"42":{"quick":{"comment":93,"receipt_sha256":"<同一摘要>"}}}
+   }
+   ```
+
+5. 重新运行失败的 `gate`。它从 GitHub API 校验受保护分支，将策略、报告、回执固定在同一提交，按平台身份、评论及内容闭包验收；最后重新确认分支未变化。评论须未编辑、创建不超过 7 天，未来时钟容差 5 分钟。不可用、过期、错档或摘要不同均拒绝；无关文档改动不影响内容闭包。撤销时管理员删除该档 `active` 或移除复核权限，紧急全停可关闭专用议题。撤销不会自动改变已完成的检查，须暂停合并并重新运行 `gate`，复核过期时重新取得独立签核。
 
 ## #198 实测与操作记录
 

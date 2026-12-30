@@ -61,10 +61,11 @@ def evidence(check, output):
     return 0
 
 
-def invoke(command, timeout, data=None):
+def invoke(command, timeout, data=None, *, merge_errors=False):
     if timeout <= 0:
         raise ValueError(f"验证超时：{command}")
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    errors_pipe = subprocess.STDOUT if merge_errors else subprocess.PIPE
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors_pipe,
                           start_new_session=os.name != "nt") as process:
         try:
             output, errors = process.communicate(data, timeout=timeout)
@@ -76,7 +77,8 @@ def invoke(command, timeout, data=None):
             process.kill()
             raise ValueError(f"验证超时：{command}") from error
     if process.returncode:
-        raise ValueError(f"{command} 退出码 {process.returncode}：" + (output + errors).decode("utf-8", "replace")[-4000:])
+        detail = (output + (errors or b"")).decode("utf-8", "replace")[-4000:]
+        raise ValueError(f"{command} 退出码 {process.returncode}：" + detail)
     return output.decode("utf-8")
 
 

@@ -1,0 +1,87 @@
+name: 按验证计划执行离线车道
+description: 每个作业独立取得 Git 改动集，重算计划并上传逐项证据
+inputs:
+  token:
+    description: 只读工具链发布包
+    required: true
+  lane:
+    description: 验证车道
+    required: true
+  java:
+    description: 当前车道是否需要 AgNesse
+    required: false
+outputs:
+  run_unit:
+    description: 单元测试
+    value: ${{ steps.run.outputs.run_unit }}
+  run_agnesse:
+    description: 可执行业务规格
+    value: ${{ steps.run.outputs.run_agnesse }}
+  run_fixed:
+    description: 固定回归
+    value: ${{ steps.run.outputs.run_fixed }}
+  run_special:
+    description: 条件专项
+    value: ${{ steps.run.outputs.run_special }}
+  run_mutation:
+    description: 变异专项
+    value: ${{ steps.run.outputs.run_mutation }}
+  run_deep:
+    description: 深度离线
+    value: ${{ steps.run.outputs.run_deep }}
+  run_transport:
+    description: 工具和真实传输
+    value: ${{ steps.run.outputs.run_transport }}
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-ci-toolchain
+      with:
+        token: ${{ inputs.token }}
+    - if: inputs.java == 'true'
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21.0.13+1.2'
+    - if: inputs.lane != 'static'
+      uses: actions/download-artifact@v8
+      with:
+        name: verify-plan
+        path: ${{ runner.temp }}/plan
+    - id: run
+      shell: pwsh
+      env:
+        SE_AGNESSE_CACHE: ${{ runner.temp }}/se-agnesse
+        WITH_JAVA: ${{ inputs.java }}
+        LANE: ${{ inputs.lane }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $out = "$env:RUNNER_TEMP/verification"
+        New-Item $out -ItemType Directory
+        $plan = "$env:RUNNER_TEMP/plan/plan.json"
+        if ($env:LANE -eq 'static') { $plan = "$out/plan.json" }
+        try {
+          if ($env:WITH_JAVA -eq 'true') {
+            python tools/agnesse/run.py install
+          }
+          if ($env:VERIFY_EVENT -eq 'pull_request') {
+            git diff --name-only --no-renames -z "--output=$out/changes.nul" "$env:BASE_SHA...$env:HEAD_SHA"
+          } else {
+            New-Item "$out/changes.nul" -ItemType File
+          }
+          python -m tools.verify_ci lane --lane $env:LANE --event $env:VERIFY_EVENT `
+            --files-nul "$out/changes.nul" --sha $env:GITHUB_SHA --plan $plan --output $out `
+            --github-output $env:GITHUB_OUTPUT --summary-file $env:GITHUB_STEP_SUMMARY 2>&1 |
+            Tee-Object -FilePath "$out/runner.log"
+        } catch {
+          $_ | Out-String | Set-Content "$out/failure.log"
+          throw
+        }
+    - if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: verify-${{ inputs.lane == 'static' && 'plan' || inputs.lane }}
+        path: ${{ runner.temp }}/verification
+        if-no-files-found: error
+        overwrite: true
