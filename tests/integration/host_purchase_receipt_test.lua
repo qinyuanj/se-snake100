@@ -104,8 +104,10 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
       elseif op == "rg" then
         eq(raw_id(s[3]), com.prompt_calls[s[2]].raw_goods_id)
       elseif op == "bp" then
+        if nodes.revive_open_shop_button.Visible then ok_t(nodes.revive_open_shop_button:simulate_click()) end
         ok_t(panel:begin_purchase(s[2], s[3]))
       elseif op == "br" then
+        if nodes.revive_shop_back_button.Visible then ok_t(nodes.revive_shop_back_button:simulate_click()) end
         ok_t(panel:begin_revive(s[2], s[3]))
       elseif op == "bt" then
         eq(s[3], nodes[s[2]].TouchEnabled)

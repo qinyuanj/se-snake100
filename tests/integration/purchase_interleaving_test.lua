@@ -458,6 +458,7 @@ describe("购买交错时序", function()
     reset()
     local p3 = join()
     local pn3, nd3, ap3 = panel_for(p3, CH.SHOP)
+    ok_t(nd3.revive_open_shop_button:simulate_click())
     run(p3, {
       { "bp", UP.SIZE, "old-size" }, { "t", "old-size", UP.SIZE }, { "sa", UP.SPEED, false },
       { "bp", UP.SPEED, "new-speed" }, { "b", "new-speed", UP.SPEED }, { "dl", UP.SIZE }, { "p", UP.SIZE },
@@ -473,6 +474,7 @@ describe("购买交错时序", function()
     store.data[ACC].permanent_levels[prod] = 98
     local p4 = join()
     local pn4, nd4, ap4 = panel_for(p4, CH.SHOP)
+    ok_t(nd4.revive_open_shop_button:simulate_click())
     ok_t(HH.latest_snapshot_any(fake, p4).local_player.revive.remaining_ticks > 0)
     run(p4, { { "bp", prod, "last-card" }, { "b", "last-card", prod } }, pn4)
     assert.is_nil(nd4.revive_mode_free_button)
@@ -483,6 +485,40 @@ describe("购买交错时序", function()
     run(p4, { { "a", 1.05 }, { "lp", { revive = H.NIL } } })
     pn4:Update(assert(HH.latest_snapshot_any(fake, p4)))
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
+  end)
+
+  it("五项强化和复活组同时待付，首单满 15 秒只释放自身，跨复活补单仅发一次", function()
+    local player = join()
+    local panel = panel_for(player, CH.SHOP)
+    local products = { UP.SIZE, UP.SPEED, UP.MAGNET, UP.REVIVE_TIME_CARD, UP.SNAKE_BODY }
+    for index, product in ipairs(products) do
+      local request = "all-" .. product
+      run(player, { { "bp", product, request }, { "b", request, product } }, panel)
+      if index == 1 then fake:advance_time(1) end
+    end
+    run(player, {
+      { "br", MD.KEEP_REVIVE, "keep" }, { "v", "keep", MD.KEEP_REVIVE },
+      { "v", "coin", MD.PARADISE_COIN }, { "r", CH.REVIVE, 1, { request_id = "coin", reason = RS.CONFLICT } },
+      { "c", 6, 0 },
+    }, panel)
+    assert.is_false(panel:begin_revive(MD.PARADISE_COIN, "coin-retry"))
+    for _, product in ipairs(products) do
+      assert.is_false(panel:begin_purchase(product, "repeat-" .. product))
+      ok_t(panel:view().shop_by_id[product].pending)
+    end
+    run(player, {
+      { "a", 13.99 }, { "c", 6, 0 }, { "lp", { session_revive_count = 1 } },
+      { "a", 0.02 }, { "c", 6, 1 },
+      { "r", CH.SHOP, 1, { request_id = "all-SIZE", reason = RS.PURCHASE_TIMEOUT } },
+    })
+    panel:Update(HH.latest_snapshot_any(fake, player))
+    for _, product in ipairs(products) do
+      eq(product ~= UP.SIZE, panel:view().shop_by_id[product].pending, product)
+    end
+    run(player, {
+      { "p", UP.SIZE, 2 }, { "r", CH.SHOP, 2, { request_id = "all-SIZE", ok = true, level = 1 } },
+      { "c", 6, 2, { "all-SIZE" }, { SIZE = 1 } },
+    })
   end)
 
   it("单品与复活组独立槽位：跨商品立即开窗、双复活互锁、各自超时释放并按 goodsId 路由迟到完成", function()
@@ -807,11 +843,13 @@ describe("购买交错时序", function()
     local HINT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
     local p = join()
     local pn, nd = panel_for(p, CH.SHOP)
+    ok_t(nd.revive_open_shop_button:simulate_click())
     local wA = assert(HH.latest_snapshot_any(fake, p).local_player.revive)
     run(p, { { "bp", UP.SIZE, "size-cross-round" }, { "b", "size-cross-round", UP.SIZE },
       { "a", wA.remaining_ticks * STEP_S + SNAP_S }, { "lp", { revive = H.NIL, session_revive_count = 1 } } }, pn)
     HH.wait_until_revive_waiting(fake, p)
     pn:Update(assert(HH.latest_snapshot_any(fake, p)))
+    ok_t(nd.revive_open_shop_button:simulate_click())
     local pv = pn:view()
     ok_t(pv.visible and pv.shop_by_id[UP.SIZE].pending and not nd.revive_shop_SIZE_button.TouchEnabled)
     ok_t(pv.shop_by_id[UP.SPEED].enabled and nd.revive_shop_SPEED_button.TouchEnabled)
@@ -839,7 +877,9 @@ describe("购买交错时序", function()
     local pv2 = pn2:view()
     ok_t(pv2.visible and pv2.modes_by_id[MD.KEEP_REVIVE].pending and pv2.modes_by_id[MD.PARADISE_COIN].pending)
     ok_t(not nd2.revive_mode_keep_revive_button.TouchEnabled and not nd2.revive_mode_paradise_coin_button.TouchEnabled)
+    ok_t(nd2.revive_open_shop_button:simulate_click())
     ok_t(pv2.shop_by_id[UP.SIZE].enabled and nd2.revive_shop_SIZE_button.TouchEnabled)
+    ok_t(nd2.revive_shop_back_button:simulate_click())
     eq(HINT, nd2.revive_feedback_text.Text)
     run(p2, { { "p", MD.KEEP_REVIVE },
       { "r", CH.REVIVE, 1, { request_id = "keep-cross-round", mode = MD.KEEP_REVIVE, ok = false, reason = RS.INVALID_STATE } },

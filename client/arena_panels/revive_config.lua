@@ -43,10 +43,10 @@ ReviveConfig.STATUS_PURCHASE_FAILED = "购买失败"
 ReviveConfig.STATUS_REVIVE_OK = "复活成功"
 ReviveConfig.STATUS_REVIVE_FAILED = "复活失败"
 ReviveConfig.COUNTDOWN_CAPTION = "复活倒计时"
-ReviveConfig.SHOP_TITLE = "复活商城"
+ReviveConfig.SHOP_TITLE = "永久强化"
+ReviveConfig.SHOP_COUNTDOWN = "免费复活倒计时"
+ReviveConfig.SHOP_BACK = "返回"
 ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
--- 快照 price_gold_beans 由 count_spec 限定在 0 到 MAX_SCORE 之间。
-ReviveConfig.SHOP_PRICE_DIGITS = #tostring(Protocol.LIMITS.MAX_SCORE)
 
 -- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
 local coin_effect = "立即复活，重置本局成长属性，\n仅保留商城永久强化"

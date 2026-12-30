@@ -16,7 +16,7 @@ local VIEWPORTS = {
 local PANEL_FILES = {
   "client/arena_panels/hud_panel.lua", "client/arena_panels/color_panel.lua",
   "client/arena_panels/leaderboard_panel.lua", "client/arena_panels/revive_panel.lua",
-  "client/arena_panels/gm_panel.lua",
+  "client/arena_panels/gm_panel.lua", "client/arena_panels/revive_shop.lua",
 }
 -- 独立字面量清单：GM 五个 Tab 的 ID 契约来自 ADR-0004，不从被测面板读取 GmConfig 自证。
 local GM_TAB_IDS = { "attr", "body", "skill", "immortal", "quick" }
@@ -245,8 +245,9 @@ local function project_full_states(sw, sh)
       p:apply_message(full_lb_msg(Protocol.LEADERBOARD_BOARDS.REVIVES, 1))
       p:set_visible(true)
     end },
-    { "复活等待与复活商城", UiKit.RevivePanel, function(p) p:Update(rev_snap) end },
-    { "复活等待与复活商城（减时卡满级）", UiKit.RevivePanel, function(p) p:Update(rev_snap_max) end },
+    { "复活等待", UiKit.RevivePanel, function(p) p:Update(rev_snap) end },
+    { "永久强化", UiKit.RevivePanel, function(p) p:Update(rev_snap) end, nil, true },
+    { "永久强化（减时卡满级）", UiKit.RevivePanel, function(p) p:Update(rev_snap_max) end, nil, true },
     { "开发期 GM 面板", UiKit.GmPanel, function(p)
       p:Update(full_hud_snap())
       p:set_mode(true, false)
@@ -261,6 +262,11 @@ local function project_full_states(sw, sh)
     sp[3](p)
     if tree ~= nil then
       tree:flush()
+      if sp[5] then
+        assert.is_true(f.nodes.revive_open_shop_button:simulate_click())
+        tree:flush()
+        assert.is_true(f.nodes.revive_shop_card:is_effectively_visible())
+      end
       assert.is_nil(tree.fault)
       tree:dispose()
     end
@@ -584,18 +590,21 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:Update(full_revive_snap())
     for _, shot in ipairs(CART_SHOTS) do
       assert.is_true(panel:Relayout(CART_ROOT_WIDTH, shot.root_h))
-      assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, "复活等待")
-      local bg = factory.nodes.revive_modal_bg
-      local content_count = 0
-      for _, node in ipairs(factory.order) do
-        if node:is_effectively_visible() then
-          if node.parent == bg then content_count = content_count + 1 end
-          if node ~= bg and node ~= factory.nodes.revive_modal_mask and node ~= factory.nodes.revive_root then
-            assert_clear_of_cart(node, shot)
+      local nodes = factory.nodes
+      for _, page in ipairs({ { "复活等待", 5, nodes.revive_open_shop_button }, { "永久强化", 6, nodes.revive_shop_back_button } }) do
+        assert_clean(factory.order, CART_ROOT_WIDTH, shot.root_h, page[1])
+        local content_count = 0
+        for _, node in ipairs(factory.order) do
+          if node:is_effectively_visible() then
+            if node.parent == nodes.revive_modal_bg then content_count = content_count + 1 end
+            if node ~= nodes.revive_modal_bg and node ~= nodes.revive_modal_mask and node ~= nodes.revive_root then
+              assert_clear_of_cart(node, shot)
+            end
           end
         end
+        assert.are.equal(page[2], content_count, page[1])
+        assert.is_true(page[3]:simulate_click())
       end
-      assert.are.equal(6, content_count, "倒计时、商城标题和商品卡、两张复活卡、反馈")
     end
     panel:dispose()
   end)
@@ -616,6 +625,46 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:dispose()
   end)
 
+  it("永久强化入口和返回可点击，标题下显示倒计时，同行报价随金额伸缩且不挤占效果", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    local source, nodes = full_revive_snap(), factory.nodes
+    local created = factory.create_count
+    panel:Update(source)
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert_text_fits(nodes.revive_open_shop_button, tag)
+      assert.is_true(nodes.revive_open_shop_button:simulate_click())
+      assert_text_fits(nodes.revive_shop_title, tag)
+      assert_text_fits(nodes.revive_shop_back_button, tag)
+      assert_text_fits(nodes.revive_shop_countdown_caption, tag)
+      assert_text_fits(nodes.revive_shop_countdown_value, tag)
+      local title = nodes.revive_shop_title:world_rect()
+      local countdown = nodes.revive_shop_countdown_value:world_rect()
+      assert.is_true(title.y + title.h <= countdown.y and countdown.y + countdown.h < nodes.revive_shop_card:world_rect().y)
+      for _, price in ipairs({ 5, 15, 1000000000, 5 }) do
+        source.local_player.shop.SNAKE_BODY.price_gold_beans = price
+        panel:Update(source)
+        assert_clean(factory.order, width, height, tag)
+        for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+          local prefix = "revive_shop_" .. id .. "_"
+          for _, key in ipairs({ "name", "level", "price", "status", "button" }) do
+            assert_text_fits(nodes[prefix .. key], tag)
+          end
+          local amount = nodes[prefix .. "price"]
+          assert.are.equal(tostring(source.local_player.shop[id].price_gold_beans), amount.Text)
+          assert.is_true(amount.Size.width <= #amount.Text * amount.FontSize + 2 * UiKit.Tokens.GRID, tag)
+        end
+      end
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
+      assert.are.equal(created, factory.create_count)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
   it("复活效果保留完整原文，窄窗内反馈不侵入底部安全带", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.RevivePanel.new(factory):Init()
@@ -627,10 +676,12 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(panel:Relayout(width, height))
       assert.is_true(UiKit.Layout.compute_into(width, height, frame))
       assert_text_fits(nodes.revive_countdown_effect, tag)
+      assert.is_true(nodes.revive_open_shop_button:simulate_click())
       for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
         assert_text_fits(nodes["revive_shop_" .. id .. "_name"], tag)
         assert_text_fits(nodes["revive_shop_" .. id .. "_status"], tag)
       end
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
       assert.are.equal(2, #panel:view().modes)
       for _, mode in ipairs(panel:view().modes) do
         local effect = nodes["revive_mode_" .. mode.id .. "_effect"]
@@ -676,7 +727,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       local title = nodes.revive_shop_title:world_rect()
       local shop = nodes.revive_shop_card:world_rect()
       local feedback = nodes.revive_feedback_text:world_rect()
-      assert.is_true(countdown.y == frame.modal_top and countdown.y + countdown.h < title.y)
+      assert.is_true(countdown.y == frame.modal_top and title.y == frame.modal_top and title.y + title.h < shop.y)
       for _, rect in ipairs({ countdown, title, shop, feedback }) do
         assert.are.equal(rect.x, sw - rect.x - rect.w, sw .. "x" .. sh .. " 左右安全边距对称")
         assert.is_true(rect.x >= frame.margin, sw .. "x" .. sh)
@@ -701,6 +752,9 @@ describe("全态 UI 几何与 Token 守卫", function()
           count = count + 1
           local price = assert(nodes[name])
           local tag = name .. " " .. sw .. "x" .. sh
+          if name:match("^revive_shop_") and nodes.revive_open_shop_button.Visible then
+            assert.is_true(nodes.revive_open_shop_button:simulate_click())
+          end
           assert.is_true(icon:is_effectively_visible() and price:is_effectively_visible(), tag)
           local image, amount = icon:world_rect(), price:world_rect()
           assert.are.equal(image.w, image.h, tag)
@@ -720,6 +774,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
       end
       assert.are.equal(7, count)
+      assert.is_true(nodes.revive_shop_back_button:simulate_click())
     end
     panel:dispose()
   end)
@@ -772,6 +827,10 @@ describe("全态 UI 几何与 Token 守卫", function()
       if name then
         icons = icons + 1
         local p = assert(nodes[name])
+        if name:match("^revive_shop_") and nodes.revive_open_shop_button.Visible then
+          assert.is_true(nodes.revive_open_shop_button:simulate_click())
+          assert_clean(factory.order, 960, 540, "960x540 永久强化")
+        end
         assert.is_true(node:is_effectively_visible() and p:is_effectively_visible(), name)
         local ir, pr = node:world_rect(), p:world_rect()
         assert.is_true(pr.w >= #p.Text * p.FontSize, name .. " 短视口金额截断")
@@ -800,6 +859,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.are.equal("0/99", p:view().shop_by_id.REVIVE_TIME_CARD.level_text)
         p:Update(revive_shop_snap(st.level, 99, st.maxed))
         assert.is_true(p:Relayout(sw, sh))
+        assert.is_true(f.nodes.revive_open_shop_button:simulate_click())
         local tag = sw .. "x" .. sh .. " " .. st.text
         assert_clean(f.order, sw, sh, tag)
         local lvl, btn = f.nodes.revive_shop_REVIVE_TIME_CARD_level, f.nodes.revive_shop_REVIVE_TIME_CARD_button
