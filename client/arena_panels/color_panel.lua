@@ -1,5 +1,4 @@
 -- 进房选色面板：全屏 14588 遮罩 + 明亮 31003 底板 + 12 张 11081 奶白子卡。
--- 单击圆形色块或配色按钮均即刻发送 SELECT_COLOR，只消费服务端快照确认生效配色。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Spoke = require("common.packages.spoke.api")
@@ -13,7 +12,7 @@ local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
 local expect, place_rect, set_visible_list = PanelBase.expect, PanelBase.place_rect, PanelBase.set_visible_list
 local scaled_font = Layout.Util.scaled_font
 local REQUIRED_METHODS = { "create_label", "create_image", "create_button" }
-local STATUS_PROMPT, STATUS_PENDING = "请选择蛇体配色", "已提交配色，等待服务端确认"
+local STATUS_PROMPT, STATUS_PENDING = "点击色卡入场", "正在入场…"
 
 local function build_palette_entries(shared_palette)
   if type(shared_palette) ~= "table" then
@@ -100,12 +99,15 @@ function ColorPanel:Init()
     mask, bg,
     cl(self, "color_title", bg, C.TEXT_DARK, true, F.TITLE, "center", Z, "选择蛇体配色", "direct"),
     cl(self, "color_hint", bg, C.TEXT_SUB, false, F.CAPTION, "center", Z,
-      "选好配色后由服务端确认入场，同一会话复活沿用所选配色", "direct"),
+      "左手转向，右手放道具", "direct"),
     cl(self, "color_status", bg, C.TEXT_GOLD, true, F.CAPTION, "center", Z, "", "direct_text"),
   }
   for i, def in ipairs(self._m.colors) do
     local p = "color_" .. tostring(i)
-    local card = PanelBase.create_image(self, p .. "_card", PanelBase.card_opts(bg, C.CARD_CREAM), "direct")
+    local options = PanelBase.card_opts(bg, C.CARD_CREAM)
+    options.touch_enabled, options.swallow_touch = true, true
+    local card = PanelBase.create_image(self, p .. "_card", options, "direct")
+    card:set_disabled(true)
     local swatch = PanelBase.create_image(self, p .. "_swatch", {
       parent = card, image = Tokens.ASSET.CIRCLE, touch_enabled = true,
       swallow_touch = true, z_order = Tokens.Z.MODAL_CONTENT,
@@ -126,6 +128,7 @@ function ColorPanel:Init()
         self._m.on_select(idx)
       end
     end
+    card:on_click(trigger)
     if swatch.on_click ~= nil then swatch:on_click(trigger) end
     if btn.on_click ~= nil then btn:on_click(trigger) end
     self._options[i] = { card = card, swatch = swatch, button = btn, nodes = { card, swatch, btn } }
@@ -176,6 +179,7 @@ local function project(self, width, height, visible)
   for i = 1, #self._options do
     local opt = self._options[i]
     set_visible_list(self, opt.nodes, visible)
+    expect(self, opt.card, "set_disabled", disabled)
     if opt.swatch.set_disabled ~= nil then expect(self, opt.swatch, "set_disabled", disabled) end
     if opt.button.set_disabled ~= nil then expect(self, opt.button, "set_disabled", disabled) end
     if opt.card.set_rgba ~= nil then

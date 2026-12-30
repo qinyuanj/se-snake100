@@ -320,7 +320,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       color:Update({ snakes = {} })
       assert.is_true(N(MASK).Visible and N("color_4_button").Visible)
       on_write("color_status", "Text", function(_, val)
-        if val ~= "已提交配色，等待服务端确认" then return end
+        if val ~= "正在入场…" then return end
         color:set_visible(false)
         cobs = { N(MASK).Visible, N("color_4_button").Visible }
       end)

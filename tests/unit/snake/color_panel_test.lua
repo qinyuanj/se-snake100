@@ -56,13 +56,36 @@ local function count_tree(nd)
 end
 
 describe("client.arena_panels ColorPanel 进房选色面板", function()
+  it("十二张整卡点空白也直接选定，入场中不重复发单且只显示玩家引导", function()
+    for index = 1, COLOR_COUNT do
+      local panel, chosen
+      local factory, current, node = new_panel({ on_select = function(color)
+        assert.is_nil(chosen)
+        chosen = color
+        assert.is_true(panel:begin_select(color, "enter"))
+      end })
+      panel = current
+      apply(panel, nil, make_view(nil), 800, 480)
+      local card = node(index .. "_card")
+      assert.is_true(card:simulate_click(), card.name)
+      assert.are.equal(index, chosen)
+      assert.are.equal("左手转向，右手放道具", node("hint").Text)
+      assert.are.equal("正在入场…", node("status").Text)
+      for _, suffix in ipairs({ "_card", "_swatch", "_button" }) do
+        assert.is_false(node(index .. suffix):simulate_click())
+      end
+      panel:dispose()
+      factory:dispose()
+    end
+  end)
+
   it("原生选色构造链同步写入遮罩与提交反馈，释放后停止投影", function()
     local _, p, g = new_panel(nil, false)
     local mask, btn = g("modal_mask"), g("5_button")
     apply(p, nil, make_view(nil), 1280, 720)
     assert.is_true(mask.Size.width == 1280 and mask.Size.height == 720 and mask.Visible and not btn.Disabled)
     assert.is_true(p:begin_select(5, "color-5"))
-    assert.is_true(btn.Disabled and g("status").Text == "已提交配色，等待服务端确认")
+    assert.is_true(btn.Disabled and g("status").Text == "正在入场…")
     p:dispose()
     local lw, vw = mask.set_size_calls, mask.set_visible_calls
     p:Relayout(720, 1280)
@@ -96,7 +119,7 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
       if rep == 2 then assert.are.same(w, cur) end
     end
     local view, pal, seen = p:view(), ArenaViewApi.Config.PALETTE, {}
-    assert.is_true(c5.Visible and view.visible and view.status_text == "请选择蛇体配色"
+    assert.is_true(c5.Visible and view.visible and view.status_text == "点击色卡入场"
       and #view.colors == COLOR_COUNT and #pal == COLOR_COUNT)
     for i = 1, COLOR_COUNT do
       local c, ref, card, sw, btn = view.colors[i], pal[i], g(i .. "_card"), g(i .. "_swatch"), g(i .. "_button")
@@ -156,7 +179,7 @@ describe("client.arena_panels ColorPanel 进房选色面板", function()
     assert.is_false(b5.Disabled)
     tree:flush()
     H.assert_fields(p:view(), {
-      pending_color_index = 5, confirmed_color_index = NIL, visible = true, status_text = "已提交配色，等待服务端确认",
+      pending_color_index = 5, confirmed_color_index = NIL, visible = true, status_text = "正在入场…",
     })
     assert.are.same({ w[1] + 1, w[2] + 1, w[3], w[4] + 1 },
       { st.set_text_calls, c5.set_color_calls, c5.set_position_calls, b5.set_disabled_calls })
