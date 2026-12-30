@@ -1,6 +1,16 @@
 {
   "suite": "ReviveShop",
   "pages": {
+    "ReviveShop.PaidRevive": {
+      "domain": "paid-revive",
+      "tag": "paid-revive-exclusive",
+      "min_assertions": 10
+    },
+    "ReviveShop.StaleRevive": {
+      "domain": "paid-revive",
+      "tag": "stale-revive",
+      "min_assertions": 24
+    },
     "ReviveShop.CallbackRace": {
       "domain": "persistence",
       "tag": "callback-race",

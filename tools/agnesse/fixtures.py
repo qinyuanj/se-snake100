@@ -87,6 +87,12 @@ class Transaction(LuaFixture):
     def advance_ms(self, duration: int):
         self._call("advance_ms", duration)
 
+    def mark_entity(self):
+        self._call("action", "mark_entity")
+
+    def kill(self):
+        self._call("action", "kill")
+
     def read(self, field):
         return self._call("read", field)
 

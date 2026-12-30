@@ -22,6 +22,8 @@ local FIELDS = {
   write_history = "string", orders = "string", retry = "string",
   lifetime = "number", deltas = "number", projection_writes = "number", ranked = "boolean",
   score = "number", board_retry = "boolean", board_version = "number", delta_published = "boolean",
+  waiting = "boolean", same_entity = "boolean", session_revives = "number", review = "string",
+  revive_receipts = "number", revive_result = "string",
 }
 
 local EVENTS = {
@@ -31,7 +33,7 @@ local EVENTS = {
   fail_projection = { attempts = function(value) return integer(value, 1, MAX_EVENTS) end },
   retry_board = {},
   expect = { id = token, field = function(field) return FIELDS[field] end, value = function() return true end },
-  observe = {}, disconnect = {}, reconnect = {}, retry_purchase = {},
+  observe = {}, disconnect = {}, reconnect = {}, retry_purchase = {}, mark_entity = {}, kill = {},
 }
 
 local function validate_event(event, ids)

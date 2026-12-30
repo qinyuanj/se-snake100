@@ -50,6 +50,8 @@ function World.new(initial, random_int)
     host = host, fake = fake, store = store, account = account, helpers = helpers, faults = {}, updates = {}, history = {},
     goods = env.require("tests.support.server_gate_harness").GoodsCatalog,
     board = fake:ordered_store("snake_revives"),
+    gm_channel = env.require("common.arena_rules.api").DevConfig.GM_CHANNEL,
+    gm_seq = 1,
     protocol = env.require("common.arena_messages.api").Protocol,
     input_type = env.require("client.gate.api").Input, random_int = random_int,
   }, World)
@@ -81,8 +83,14 @@ end
 
 function World:advance(delta_ms)
   if delta_ms == 0 then return end
-  self.input:advance(delta_ms / 1000)
-  self.fake:advance_time(delta_ms / 1000)
+  local seconds = delta_ms / 1000
+  self.input:advance(seconds)
+  if self.gm_pending then
+    self.gm_pending = nil
+    self.helpers.with_gm_enabled(function() self.fake:advance_time(seconds) end)
+  else
+    self.fake:advance_time(seconds)
+  end
 end
 
 function World:buy(event, observation)
@@ -108,6 +116,21 @@ function World:payment(product)
   return function() self.fake.commodity_service:complete_purchase(raw_id, 1, player) end
 end
 
+function World:local_player()
+  local snapshot = self.helpers.latest_snapshot_any(self.fake, self.player)
+  return assert(snapshot and snapshot.local_player, "没有当前玩家的快照")
+end
+
+function World:kill()
+  self.gm_seq = self.gm_seq + 1
+  local message = assert(self.protocol.new_message(self.protocol.MESSAGE_TYPES.GM_COMMAND, self.gm_seq,
+    { action = "quick.kill", request_id = "dst-kill-" .. self.gm_seq }))
+  self.helpers.with_gm_enabled(function()
+    self.fake:remote(self.gm_channel).OnServerEvent:Fire(self.player, assert(self.protocol.encode(message)))
+  end)
+  self.gm_pending = true
+end
+
 function World:dispatch(event, observation)
   local player = self.player
   if event.op == "buy" then
@@ -121,6 +144,10 @@ function World:dispatch(event, observation)
     self.board.set_failures = event.attempts
   elseif event.op == "retry_board" then
     self.board_retry = self.host.retry_pending_leaderboards()
+  elseif event.op == "kill" then
+    self:kill()
+  elseif event.op == "mark_entity" then
+    self.entity = assert(self:local_player().entity_id)
   elseif event.op == "disconnect" then
     if self.online then self.fake:remove_player(player) end
     self.online = false
@@ -153,10 +180,40 @@ local function persistence(world, record, field)
   if field == "delta_published" then return board and board.processed_delta_ids[world.first_delta] end
 end
 
+local function revive_state(world, field)
+  if field == "waiting" then return world:local_player().revive ~= nil end
+  if field == "same_entity" then return world:local_player().entity_id == assert(world.entity, "没有已标记的实体") end
+  if field == "session_revives" then return world:local_player().session_revive_count end
+  if field == "review" then
+    local matches = {}
+    for _, entry in ipairs(world.host.get_account_errors().purchase) do
+      if entry.stage == "post_charge_invalid" and entry.account_id == world.account then
+        matches[#matches + 1] = table.concat({ entry.request_id, entry.product, entry.error }, ":")
+      end
+    end
+    return table.concat(matches, ",")
+  end
+  local receipts = world.fake:outbound(world.protocol.CHANNELS.REVIVE)
+  if field == "revive_receipts" then return #receipts end
+  local latest = receipts[#receipts]
+  if not latest then return nil end
+  local result = assert(world.protocol.decode(latest.payload))
+  local receipt = table.concat({ result.request_id, result.mode, tostring(result.ok) }, ":")
+  return result.reason and receipt .. ":" .. result.reason or receipt
+end
+
+local REVIVE_FIELDS = {
+  waiting = true, same_entity = true, session_revives = true, review = true, revive_receipts = true, revive_result = true,
+}
+
 function World:observe(result, field)
   if #self.updates > 0 then result.updates, self.updates = self.updates, {} end
   local record = self.store.data[self.account]
-  if field then result[field] = persistence(self, record, field) end
+  if REVIVE_FIELDS[field] then
+    result[field] = revive_state(self, field)
+  elseif field then
+    result[field] = persistence(self, record, field)
+  end
   result.online = self.online
   local levels = record.permanent_levels
   result.SIZE, result.SPEED = levels.SIZE, levels.SPEED
