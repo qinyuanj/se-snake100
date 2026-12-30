@@ -20,6 +20,29 @@ def plan(*paths, event="pull_request"):
 
 
 class Gate(unittest.TestCase):
+    def test_migrated_assertions_cannot_shrink_even_with_all_cases_present(self):
+        from tools.verification_gate import check_results
+        document = plan("server/gate/purchase.lua")
+        for item, cases, minimum in (("agnesse", 6, 89), ("fixed", 10, 70)):
+            row = {"id": item, "cases": cases, "count": minimum, "cached": False}
+            check_results(document, item, [row])
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, "断言"):
+                check_results(document, item, [{**row, "count": minimum - 1}])
+            Path("tmp").mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir="tmp") as folder:
+                root = Path(folder)
+                path = Path("specs", "agnesse" if item == "agnesse" else "dst", "manifest.json")
+                manifest = json.loads(path.read_bytes())
+                entries = manifest["pages"] if item == "agnesse" else manifest
+                key = "min_assertions" if item == "agnesse" else "assertions"
+                first, second, *_ = entries.values()
+                first[key] -= 1
+                second[key] += 1
+                (root / path).parent.mkdir(parents=True)
+                (root / path).write_text(json.dumps(manifest))
+                with self.subTest(item=item), self.assertRaisesRegex(ValueError, "断言"):
+                    check_results(document, item, [row], root)
+
     def test_deep_and_special_lanes_cannot_substitute_other_successes(self):
         from tools.verification_gate import check_results, targets
         document = plan(event="schedule")

@@ -31,6 +31,14 @@ def positive(number):
     return type(number) is int and number > 0
 
 
+def assertion_floors(item, root):
+    if item == "agnesse":
+        pages = json.loads((root / "specs/agnesse/manifest.json").read_bytes())["pages"]
+        return {name: page["min_assertions"] for name, page in pages.items()}
+    seeds = json.loads((root / "specs/dst/manifest.json").read_bytes())
+    return {name: seed["assertions"] for name, seed in seeds.items()}
+
+
 def targets(document, item):
     files = document["files"]
     if item == "dst":
@@ -57,7 +65,7 @@ def targets(document, item):
     raise ValueError(f"没有准入的执行器：{item}")
 
 
-def check_results(document, item, results):
+def check_results(document, item, results, root=Path(".")):
     expected = targets(document, item)
     require(expected and len(results) == len(expected) and {row["id"] for row in results} == expected,
             f"{item} 用例集合不完整或重复")
@@ -71,6 +79,11 @@ def check_results(document, item, results):
         if item in ("agnesse", "fixed"):
             require(positive(row.get("cases")) and row["cases"] == document["files"][item]["cases"],
                     f"{item} 未执行完整清单")
+            floors = assertion_floors(item, root)
+            require(len(floors) == row["cases"] and all(map(positive, floors.values()))
+                    and row["count"] >= sum(floors.values()), f"{item} 断言数低于清单或下限非法")
+            for name, minimum in assertion_floors(item, Path(".")).items():
+                require(floors.get(name, 0) >= minimum, f"{item}/{name} 缺失或断言下限低于可信版本")
 
 
 def audit(document, reports, jobs, sha, root=Path(".")):
@@ -96,7 +109,7 @@ def audit(document, reports, jobs, sha, root=Path(".")):
         passed = report["passed"]
         require(isinstance(passed, dict) and set(passed) == needed, f"{lane} 必跑项或跳过项不符")
         for item, results in passed.items():
-            check_results(document, item, results)
+            check_results(document, item, results, root)
     return sorted(required.difference(*LANES.values()))
 
 
