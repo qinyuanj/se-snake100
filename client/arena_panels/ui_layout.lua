@@ -707,6 +707,8 @@ end
 ---@field subtitle_font integer
 ---@field body_font integer
 ---@field caption_font integer
+---@field mode_price_font integer
+---@field mode_effect_font integer
 ---@field screen ClientUiRect
 ---@field countdown_card ClientUiRect
 ---@field countdown_caption ClientUiRect
@@ -743,6 +745,7 @@ function Layout.new_revive_frame(viewport)
   return {
     viewport = viewport or Layout.new_frame(), wrap_effect = false,
     title_font = 0, subtitle_font = 0, body_font = 0, caption_font = 0,
+    mode_price_font = 0, mode_effect_font = 0,
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
     countdown_cause = rect(), countdown_effect = rect(),
@@ -872,11 +875,18 @@ function Layout.compute_revive_into(sw, sh, out)
   local subtitle_font = scaled_font(Tokens.FONT_SIZE.SUBTITLE, scale, min_font)
   local body_font = scaled_font(Tokens.FONT_SIZE.BODY, scale, min_font)
   local caption_font = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, min_font)
+  -- 高竖屏（如 450×800 相机对应 1920×3414 逻辑根）卡片高度富余，价格与效果取放大一档的受控字阶，
+  -- 使付款前能清晰分辨「重置」与「保留」；其余画幅保持原字阶映射。
+  local tall_portrait = frame.is_portrait and scale >= 1 and sh >= Layout.REFERENCE_HEIGHT * 2
+  local mode_price_font = tall_portrait and scaled_font(Tokens.FONT_SIZE.TITLE, scale * 2, min_font) or subtitle_font
+  local mode_effect_font = tall_portrait and scaled_font(Tokens.FONT_SIZE.HEADING, scale * 2, min_font) or body_font
 
   out.title_font = title_font
   out.subtitle_font = subtitle_font
   out.body_font = body_font
   out.caption_font = caption_font
+  out.mode_price_font = mode_price_font
+  out.mode_effect_font = mode_effect_font
 
   local gap_sm = s4(GAP_SM, scale, 8)
   local gap_md = math.max(8, round4(GAP_MD * scale))
@@ -885,8 +895,8 @@ function Layout.compute_revive_into(sw, sh, out)
   local card_gap = math.max(4, round4(CARD_GAP * scale))
 
   local mode_title_h = math.max(round4(MODE_TITLE_HEIGHT * scale), round4(subtitle_font + 4))
-  local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(subtitle_font + Tokens.GRID))
-  local mode_effect_h = math.max(round4(MODE_EFFECT_HEIGHT * scale), round4(body_font + 4))
+  local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(mode_price_font + Tokens.GRID))
+  local mode_effect_h = math.max(round4(MODE_EFFECT_HEIGHT * scale), round4(mode_effect_font + 4))
   local mode_status_h = mode_effect_h
   local action_scale = frame.is_portrait and math.max(scale, sh / Layout.REFERENCE_HEIGHT) or scale
   local button_h = math.max(MIN_BUTTON_HEIGHT, round4(BUTTON_HEIGHT * action_scale), round4(subtitle_font + 12))
@@ -919,7 +929,7 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_gap = math.max(base_mode_gap, math.floor(spare / (mode_count - 1) / Tokens.GRID) * Tokens.GRID)
   end
   local mode_inner_w = math.max(1, mode_card_w - card_pad * 2)
-  local wrap_effect = ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
+  local wrap_effect = ReviveConfig.MODE_EFFECT_CHARS * mode_effect_font > mode_inner_w
   if wrap_effect then
     mode_card_h = mode_card_h + mode_effect_h
     mode_effect_h = mode_effect_h * 2
@@ -942,7 +952,7 @@ function Layout.compute_revive_into(sw, sh, out)
     local row = assert(mode_rows[i])
     set_rect(row.card, mode_card_x, mode_y, mode_card_w, mode_card_h)
     local price_y = inline and vertical_pad or vertical_pad + mode_title_h + vertical_gap
-    local digits_w = subtitle_font * #def.price_text
+    local digits_w = mode_price_font * #def.price_text
     local amount_w = round4(digits_w) + Tokens.GRID
     local icon_x = round4((mode_card_w - mode_price_h - card_gap - digits_w * DIGIT_WIDTH_EM) * 0.5)
     if inline then icon_x = mode_card_w - card_pad - amount_w - card_gap - mode_price_h end
