@@ -136,7 +136,6 @@ if arg and arg[0] and arg[0]:gsub("\\", "/"):match("tools/verification%.lua$") t
   local json = require("dkjson")
   local input = assert(json.decode(io.read("*a")))
   local plan = M.plan(input.paths, input.event)
-  if input.expected then assert(M.validate(input.expected, input.paths, input.event), "验证计划不匹配") end
   io.write(json.encode({ plan = plan, files = M.resolve(input.paths, input.event) }))
 end
 

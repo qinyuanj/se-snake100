@@ -98,7 +98,16 @@ def reuse(store, key):
     return 0
 
 
-def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=None):
+def inventory(deadline):
+    output = invoke(["git", "ls-files", "--cached", "--stage", "--others", "--exclude-standard", "-z"],
+                    deadline - time.monotonic())
+    names = output.removesuffix("\0").split("\0")
+    if not output or any("\n" in name or name.count("\t") > 1 for name in names):
+        raise ValueError("无法识别的 Git 文件清单")
+    return {Path(name.split("\t")[-1]): "\t" in name for name in names}
+
+
+def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=None, files=None):
     if not checks or len({check.id for check in checks}) != len(checks):
         raise ValueError("检查为空或重复")
     deadline = time.monotonic() + timeout
@@ -126,6 +135,10 @@ def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=
         for check in checks:
             if fingerprint(check, versions, after) != keys[check.id]:
                 raise ValueError(f"运行期间输入漂移：{check.id}")
+        if files is not None and (inventory(deadline) != files or any(
+                hashlib.sha256(path.read_bytes()).hexdigest() != before[path]
+                for path in files if path not in after)):
+            raise ValueError("运行期间仓库输入漂移")
         if time.monotonic() > deadline:
             raise ValueError("验证超时")
         for check, result in zip(checks, results):
