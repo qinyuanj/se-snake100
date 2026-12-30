@@ -77,7 +77,11 @@ def validate(document, paths):
             raise ValueError(f"档位与计划不一致：{profile}")
     for group in required.intersection(("static", "unit", "integration", "transport", "agnesse", "fixed")):
         entries = document["files"][group]
-        targets = entries["paths"] if group in ("agnesse", "fixed") else entries
+        targets = entries
+        if group in ("agnesse", "fixed"):
+            if type(entries["cases"]) is not int or entries["cases"] <= 0:
+                raise ValueError(f"规格清单为空：{group}")
+            targets = entries["paths"]
         if not targets or not all(Path(name).is_file() for name in targets):
             raise ValueError(f"必跑文件缺失：{group}")
 
@@ -145,7 +149,7 @@ def selection(document, opts, files):
                     ("tools/agnesse/", "specs/agnesse/", "tests/agnesse/"))))
             else:
                 command = ("lua", "tools/dst.lua", "fixed")
-            yield Check(group, "L2", command, inputs, groups[group]["uncertain"])
+            yield Check(group, "L2", command, inputs, groups[group]["uncertain"], groups[group]["cases"])
 
 
 def versions(document):

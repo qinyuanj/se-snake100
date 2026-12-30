@@ -120,17 +120,21 @@ local function specifications(files, graph)
   files.agnesse = graph.closure("tools/agnesse/worker.lua")
   local pages = manifest(files.agnesse, "specs/agnesse/manifest.json")
   assert(next(pages.pages), "规格清单为空")
+  files.agnesse.cases = 0
   files.agnesse.paths["specs/agnesse/" .. pages.suite .. ".md"] = true
   for page in pairs(pages.pages) do
     assert(page:match("^[%w_]+[.][%w_.]+$"), "非法规格页：" .. page)
     files.agnesse.paths["specs/agnesse/" .. page:gsub("%.", "/") .. ".md"] = true
+    files.agnesse.cases = files.agnesse.cases + 1
   end
   files.fixed = graph.closure("tools/dst.lua")
   local seeds = manifest(files.fixed, "specs/dst/manifest.json")
   assert(next(seeds), "固定回归清单为空")
+  files.fixed.cases = 0
   for _, seed in pairs(seeds) do
     assert(seed.path:match("^specs/dst/[%w_/-]+%.json$"), "非法固定回归路径")
     files.fixed.paths[seed.path] = true
+    files.fixed.cases = files.fixed.cases + 1
   end
 end
 

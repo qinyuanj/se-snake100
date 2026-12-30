@@ -29,6 +29,8 @@ describe("改动集验证计划", function()
 
   it("默认全域包含私有宿主的传递依赖、规格页和全部固定种子", function()
     local files = verification.resolve({ "server/gate/purchase.lua" })
+    assert.is_true(files.agnesse.cases >= 6)
+    assert.is_true(files.fixed.cases >= 10)
     for _, group in ipairs({ files.agnesse, files.fixed }) do
       assert.is_false(group.uncertain, group.reason)
       for _, path in ipairs({

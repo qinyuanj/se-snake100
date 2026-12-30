@@ -69,6 +69,15 @@ class Reuse(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.hit(replace(self.check, layer="L1"))
 
+    def test_receipt_requires_all_planned_cases_even_on_success_exit(self):
+        for check in (self.check, replace(self.check, id="agnesse", command=(
+                sys.executable, "-X", "utf8", "-c", "print('AgNesse 业务规格：1 页通过，3 个断言（不计入 Lua 用例）')"))):
+            self.assertFalse(self.hit(check))
+            self.assertTrue(self.hit(check))
+            with self.assertRaisesRegex(ValueError, "证据"):
+                self.hit(replace(check, cases=2))
+            self.assertFalse(self.hit(check))
+
     def test_uncertain_missing_failed_drift_and_timeout_revoke_success(self):
         self.assertFalse(self.hit())
         self.assertFalse(self.hit(replace(self.check, uncertain=True)))

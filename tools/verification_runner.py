@@ -18,6 +18,7 @@ class Check:
     command: tuple[str, ...]
     inputs: tuple[Path, ...]
     uncertain: bool = False
+    cases: int = 1
 
     def owner(self):
         if self.id in ("fixed", "agnesse"):
@@ -39,18 +40,18 @@ def fingerprint(check, versions, hashes, index):
         if path not in hashes:
             hashes[path] = hashlib.sha256(path.read_bytes()).hexdigest()
     inputs = [(str(path), hashes[path], index.get(path)) for path in sorted(check.inputs)]
-    return digest([1, check.id, check.layer, check.command, versions, inputs])
+    return digest([1, check.id, check.layer, check.command, check.cases, versions, inputs])
 
 
 def evidence(check, output):
     if check.id == "fixed":
         result = json.loads(output)
-        if result.get("executed", 0) > 0 and result.get("failure_id") is False:
+        if type(result.get("executed")) is int and result["executed"] == check.cases and result.get("failure_id") is False:
             return result.get("assertions", 0)
     elif check.id == "agnesse":
-        match = re.search(r"[1-9]\d* 页通过，(\d+) 个断言", output)
-        if match:
-            return int(match[1])
+        match = re.search(r"AgNesse 业务规格：(\d+) 页通过，(\d+) 个断言", output)
+        if match and int(match[1]) == check.cases:
+            return int(match[2])
     elif check.id == "emmy":
         return int("emmylua: 门禁通过" in output)
     else:
@@ -135,7 +136,10 @@ def execute(checks, root, *, no_cache=False, versions="", timeout=120, snapshot=
             count = evidence(check, output)
             if type(count) is not int or count <= 0:
                 raise ValueError(f"{check.id} 证据缺失或空断言：{output[-500:]}")
-        return {"id": check.id, "cached": cached, "count": count, "seconds": round(time.monotonic() - start, 4)}
+        result = {"id": check.id, "cached": cached, "count": count, "seconds": round(time.monotonic() - start, 4)}
+        if check.layer == "L2":
+            result["cases"] = check.cases
+        return result
 
     try:
         for check in checks:
