@@ -85,6 +85,7 @@ describe("复活商城复购与限购公开门面契约", function()
     local price = Config.PERMANENT_UPGRADES.SIZE.PRICE_GOLD_BEANS
     local p = spawn("acc-size", HH.make_account_record(price * 5, 0, { SIZE = 1 }))
     local panel, nodes = panel_for(p)
+    ok_t(nodes.revive_open_shop_button:simulate_click())
     eq("1/30", nodes.revive_shop_SIZE_level.Text)
     same(C.BTN_BLUE, rgba(nodes.revive_shop_SIZE_button))
     ok_t(panel:begin_purchase(UP.SIZE, "size-2"))
@@ -131,6 +132,7 @@ describe("复活商城复购与限购公开门面契约", function()
       local acc = "acc-max-" .. prod
       local p = spawn(acc, HH.make_account_record(spec.PRICE_GOLD_BEANS * 3, 0, lv))
       local panel, nodes = panel_for(p)
+      ok_t(nodes.revive_open_shop_button:simulate_click())
       local prefix = "revive_shop_" .. prod .. "_"
       same({ limit - 1 .. "/" .. limit, "购买", true, C.BTN_BLUE }, {
         nodes[prefix .. "level"].Text, nodes[prefix .. "button_text"].Text, nodes[prefix .. "button"].TouchEnabled,
