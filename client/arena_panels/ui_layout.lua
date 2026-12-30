@@ -36,18 +36,25 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field combat_banner ClientUiRect
 ---@field hud_top number
 ---@field hud_pad number
----@field hud_row_height number
+---@field hud_primary_height number
+---@field hud_attribute_height number
 ---@field hud_row_gap number
----@field status_pad number
----@field status_row_height number
----@field status_row_gap number
+---@field badge_width number
+---@field badge_height number
+---@field badge_gap number
+---@field badge_icon ClientUiRect
+---@field badge_name ClientUiRect
+---@field badge_protection_name ClientUiRect
+---@field badge_time ClientUiRect
 ---@field hud_card ClientUiRect
 ---@field hud_status ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
 ---@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
 ---@field skill_button ClientUiRect -- 右下自绘技能按钮区（几何真源并供 GM 抽屉避让与布局契约校验）
+---@field skill_button_disc ClientUiRect
 ---@field skill_button_icon ClientUiRect
 ---@field skill_button_caption ClientUiRect
+---@field skill_caption_font integer
 ---@field gm_drawer ClientUiRect
 ---@field gm_toggle ClientUiRect
 ---@field core_top_left ClientUiRect
@@ -82,11 +89,12 @@ local Layout = {
   -- CoreGui 顶部实机校准包络：左上 196px、右上 148px，并按屏高比例兜底。
   CORE_LEFT_TOP_INSET = 196, CORE_RIGHT_TOP_INSET = 148,
   CORE_LEFT_TOP_RATIO = 0.18, CORE_RIGHT_TOP_RATIO = 0.135,
-  -- 战斗区设计尺寸（基准 1920x1080，适配统一高档受控字阶 24/28）。
-  HUD_WIDTH = 348, HUD_STAT_ROWS = 5, HUD_PAD = 16, HUD_ROW_HEIGHT = 36, HUD_ROW_GAP = 8,
-  HUD_STATUS_ROWS = 6, HUD_STATUS_HEIGHT = 36, HUD_STATUS_GAP = 4,
+  HUD_WIDTH = 348, HUD_PAD = 8, HUD_ROW_GAP = 8,
+  HUD_BADGE_COLUMNS = 3, HUD_BADGE_ROWS = 2,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
-  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 108, SKILL_BUTTON_MIN_SIZE = 80,
+  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 224, SKILL_BUTTON_MIN_SIZE = 120,
+  SKILL_CENTER_RIGHT = 224, SKILL_CENTER_BOTTOM = 204, SKILL_DISC_SIZE = 208, SKILL_ICON_SIZE = 144,
+  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
   GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
@@ -138,11 +146,14 @@ function Layout.new_frame()
     safe_x = 0, safe_bottom = 0, margin = 0, bottom_margin = 0, top_left_inset = 0, top_right_inset = 0,
     modal_top = 0, modal_avail_width = 0, modal_avail_height = 0, content_left = 0,
     scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(),
-    hud_top = 0, hud_pad = 12, hud_row_height = 28, hud_row_gap = 8,
-    status_pad = 12, status_row_height = 28, status_row_gap = 4,
+    hud_top = 0, hud_pad = 0, hud_primary_height = 0, hud_attribute_height = 0, hud_row_gap = 0,
+    badge_width = 0, badge_height = 0, badge_gap = 0,
+    badge_icon = Layout.new_rect(), badge_name = Layout.new_rect(),
+    badge_protection_name = Layout.new_rect(), badge_time = Layout.new_rect(),
     hud_card = Layout.new_rect(), hud_status = Layout.new_rect(),
     leaderboard_toggle = Layout.new_rect(), joystick = Layout.new_rect(), skill_button = Layout.new_rect(),
-    skill_button_icon = Layout.new_rect(), skill_button_caption = Layout.new_rect(),
+    skill_button_disc = Layout.new_rect(), skill_button_icon = Layout.new_rect(),
+    skill_button_caption = Layout.new_rect(), skill_caption_font = Layout.MIN_FONT_SIZE,
     gm_drawer = Layout.new_rect(), gm_toggle = Layout.new_rect(),
     core_top_left = Layout.new_rect(), core_top_right = Layout.new_rect(),
   }
@@ -175,25 +186,44 @@ local function native_controls(frame)
   frame.content_left = cart_safe_left(sw, frame.modal_top, frame.margin, s4(GAP_SM, scale, 8))
 end
 
+local function centered_square(rect, side, size)
+  local inset = (side - size) / 2
+  set_rect(rect, inset, inset, size, size)
+end
+
+function Layout.skill_face(frame, pop_remaining, down)
+  local disc, icon = frame.skill_button_disc, frame.skill_button_icon
+  local inset = round4((disc.w - icon.w) * pop_remaining / 4)
+  local shift = down and disc.y or 0
+  return disc.x + inset, disc.y + inset + shift, disc.w - 2 * inset, icon.y + shift
+end
+
+function Layout.skill_wave(frame, remaining)
+  local hit = frame.skill_button
+  local inset = round4(frame.skill_button_icon.x * remaining)
+  local size = hit.w - inset * 2
+  return hit.x + inset, hit.y + inset, size, size
+end
+
 local function hand_controls(frame)
-  local sw, sh, scale = frame.width, frame.height, frame.scale
+  local sw, sh = frame.width, frame.height
   local margin, bmargin = frame.margin, frame.bottom_margin
   local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
   local joy = s4(Layout.JOYSTICK_SIZE, action_scale, Layout.JOYSTICK_MIN_SIZE)
-  local sbtn = s4(Layout.SKILL_BUTTON_SIZE, action_scale, Layout.SKILL_BUTTON_MIN_SIZE)
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
-  set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
-  local skill_cap_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
-  local skill_cap_h = s4(Tokens.FONT_SIZE.SUBTITLE, scale, skill_cap_font + Tokens.GRID)
-  local skill_pad_y = s4(Tokens.GRID, scale, Tokens.GRID)
-  local skill_gap, skill_pad_x = skill_pad_y, Tokens.GRID
-  local skill_cap_y = sbtn - skill_cap_h - skill_pad_y
-  local skill_avail_h = skill_cap_y - skill_gap - skill_pad_y
-  local skill_icon_sz = math.max(Tokens.SPACE.LG, math.min(sbtn - skill_pad_x * 2, skill_avail_h))
-  local skill_icon_x = math.floor((sbtn - skill_icon_sz) * 0.5)
-  local skill_icon_y = skill_pad_y + math.floor((skill_avail_h - skill_icon_sz) * 0.5)
-  set_rect(frame.skill_button_icon, skill_icon_x, skill_icon_y, skill_icon_sz, skill_icon_sz)
-  set_rect(frame.skill_button_caption, skill_pad_x, skill_cap_y, sbtn - skill_pad_x * 2, skill_cap_h)
+  local scale = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
+  local side = round4(Layout.SKILL_BUTTON_SIZE * scale)
+  local cx = sw - math.max(round4(Layout.SKILL_CENTER_RIGHT * scale), margin + side / 2)
+  local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * scale), bmargin + side / 2)
+  set_rect(frame.skill_button, cx - side / 2, cy - side / 2, side, side)
+  centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
+  centered_square(frame.skill_button_icon, side, round4(Layout.SKILL_ICON_SIZE * scale))
+  frame.skill_caption_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Layout.MIN_FONT_SIZE)
+  local pad = s4(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Tokens.SPACE.LG)
+  local width = Layout.SKILL_CAPTION_CHARS * frame.skill_caption_font + 2 * pad
+  local height = round4(Layout.SKILL_CAPTION_HEIGHT * frame.scale)
+  set_rect(frame.skill_button_caption, cx - width / 2, frame.skill_button.y - s4(GAP_SM, scale, Tokens.GRID) - height,
+    width, height)
 end
 
 local function protect_scene(frame)
@@ -202,27 +232,35 @@ local function protect_scene(frame)
   set_rect(frame.scene_core, left, top, frame.width - left * 2, frame.height - top * 2)
 end
 
+local function badge_grid(frame, top)
+  local scale, card = frame.scale, frame.hud_card
+  local gap = s4(GAP_SM, scale, Tokens.GRID)
+  local columns, rows = Layout.HUD_BADGE_COLUMNS, Layout.HUD_BADGE_ROWS
+  local width = floor4((card.w - (columns - 1) * gap) / columns)
+  local line = s4(Tokens.FONT_SIZE.CAPTION + Tokens.GRID, scale, 20)
+  local room = floor4((frame.joystick.y - Layout.GAP - top - (rows - 1) * gap) / rows)
+  local icon = math.max(Tokens.GRID, math.min(s4(32, scale, 16), room - line * 2 - Tokens.GRID * 2))
+  local height = line * 2 + icon + Tokens.GRID * 2
+  frame.badge_width, frame.badge_height, frame.badge_gap = width, height, gap
+  set_rect(frame.hud_status, card.x, top, card.w, height * rows + (rows - 1) * gap)
+  set_rect(frame.badge_icon, (width - icon) / 2, Tokens.GRID, icon, icon)
+  set_rect(frame.badge_name, 0, Tokens.GRID + icon, width, line)
+  set_rect(frame.badge_protection_name, 0, Tokens.GRID, width, icon + line)
+  set_rect(frame.badge_time, 0, Tokens.GRID + icon + line, width, line)
+end
+
 local function persistent_info(frame)
   local scale, hud_x, hud_top = frame.scale, frame.content_left, frame.modal_top
   local gap = s4(Layout.GAP, scale, 8)
-  local hud_w = math.max(1, math.min(floor4(frame.scene_core.x - hud_x - gap), round4(Layout.HUD_WIDTH * scale)))
-  local hpad = s4(Layout.HUD_PAD, scale, 8)
-  local rh, rgap = s4(Layout.HUD_ROW_HEIGHT, scale, 20), s4(Layout.HUD_ROW_GAP, scale, 4)
-  local sth, stg = s4(Layout.HUD_STATUS_HEIGHT, scale, 20), s4(Layout.HUD_STATUS_GAP, scale, 4)
-  local stats, statuses = Layout.HUD_STAT_ROWS, Layout.HUD_STATUS_ROWS
-  local available = frame.joystick.y - Layout.GAP - hud_top - gap - (stats - 1) * rgap - (statuses - 1) * stg
-  if stats * rh + statuses * sth + hpad * 4 > available then
-    hpad = Tokens.GRID
-    local limit = floor4((available - hpad * 4) / (stats + statuses))
-    local min_row = LayoutUtil.scaled_font(Tokens.FONT_SIZE.BODY, scale, Layout.MIN_FONT_SIZE)
-    rh, sth = math.max(min_row, math.min(rh, limit)), math.max(min_row, math.min(sth, limit))
-  end
-  local core_h = hpad * 2 + stats * rh + (stats - 1) * rgap
-  local st_total = hpad * 2 + statuses * sth + (statuses - 1) * stg
-  frame.hud_top, frame.hud_pad, frame.hud_row_height, frame.hud_row_gap = hud_top, hpad, rh, rgap
-  frame.status_pad, frame.status_row_height, frame.status_row_gap = hpad, sth, stg
+  local min_width = (Layout.MIN_FONT_SIZE * 4 + Tokens.GRID) * Layout.HUD_BADGE_COLUMNS - Tokens.GRID
+  local hud_w = math.max(1, math.min(floor4(frame.scene_core.x - hud_x), s4(Layout.HUD_WIDTH, scale, min_width)))
+  local pad = s4(Layout.HUD_PAD, scale, Tokens.GRID)
+  frame.hud_top, frame.hud_pad, frame.hud_row_gap = hud_top, pad, s4(Layout.HUD_ROW_GAP, scale, Tokens.GRID)
+  frame.hud_primary_height = s4(Tokens.FONT_SIZE.HEADING + GAP_SM, scale, 24)
+  frame.hud_attribute_height = s4(Tokens.FONT_SIZE.CAPTION + GAP_SM, scale, 20)
+  local core_h = pad * 2 + frame.hud_primary_height + frame.hud_row_gap + frame.hud_attribute_height
   set_rect(frame.hud_card, hud_x, hud_top, hud_w, core_h)
-  set_rect(frame.hud_status, hud_x, hud_top + core_h + gap, hud_w, st_total)
+  badge_grid(frame, hud_top + core_h + gap)
 
   local rtop = frame.top_right_inset + s4(GAP_SM, scale, 4)
   local tw = s4(Layout.TOGGLE_WIDTH, scale, Layout.TOGGLE_MIN_WIDTH)
@@ -242,9 +280,12 @@ local function overlays(frame)
   local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
   local gm_x = math.max(frame.gm_toggle.x, Layout.rect_right(frame.joystick) + gap)
-  local avail = math.min(right, frame.skill_button.x - gap) - gm_x
   local gm_w = s4(Layout.GM_WIDTH, scale, Layout.GM_MIN_WIDTH)
   local gm_h = math.min(floor4(frame.modal_avail_height), round4(Layout.GM_HEIGHT * scale))
+  if frame.hud_top + gm_h + gap > frame.skill_button_caption.y then
+    right = math.min(right, math.min(frame.skill_button.x, frame.skill_button_caption.x) - gap)
+  end
+  local avail = right - gm_x
   set_rect(frame.gm_drawer, gm_x, frame.hud_top, math.max(1, math.min(gm_w, avail)), gm_h)
 end
 
@@ -279,33 +320,26 @@ local function font(size, scale)
   return LayoutUtil.scaled_font(size, scale, Layout.MIN_FONT_SIZE)
 end
 
-function Layout.hud_grid(frame, grid)
-  local scale, pad, status = frame.scale, frame.hud_pad, frame.hud_status
-  local gap, inner = s4(8, scale, 4), frame.hud_card.w - pad * 2
-  grid.caption_w = s4(104, scale, 64)
-  if grid.caption_w > inner - gap - 32 then grid.caption_w = math.max(32, floor4(inner * 0.48)) end
-  grid.value_x = pad + grid.caption_w + gap
-  grid.value_w = math.max(1, inner - grid.caption_w - gap)
-  grid.stat_step = frame.hud_row_height + frame.hud_row_gap
-  local row_h = frame.status_row_height
-  local icon = math.max(16, math.min(row_h, round4(32 * scale)))
-  local space = status.w - frame.status_pad * 2 - icon - gap * 2
-  local name = math.min(s4(120, scale, 68), math.max(48, floor4(space * 0.58)))
-  grid.icon, grid.icon_off = icon, math.floor((row_h - icon) * 0.5)
-  grid.name_x, grid.name_w = frame.status_pad + icon + gap, name
-  grid.time_x, grid.time_w = grid.name_x + name + gap, math.max(1, space - name)
-  grid.pad, grid.step, grid.row_h = frame.status_pad, row_h + frame.status_row_gap, row_h
-  grid.ready = true
+function Layout.hud_stat(frame, index)
+  local primary, pad, gap = index <= 2, frame.hud_pad, frame.hud_row_gap
+  local columns, column = primary and 2 or 3, primary and index - 1 or index - 3
+  local inner = frame.hud_card.w - pad * 2
+  local step = floor4((inner + gap) / columns)
+  local left = pad + column * step
+  local right = column == columns - 1 and pad + inner or left + step - gap
+  local top = primary and pad or pad + frame.hud_primary_height + gap
+  local height = primary and frame.hud_primary_height or frame.hud_attribute_height
+  local caption = font(Tokens.FONT_SIZE.CAPTION, frame.scale)
+  local value = primary and font(Tokens.FONT_SIZE.HEADING, frame.scale) or caption
+  local label_width = floor4(caption * (index == 2 and 3 or 2) + Tokens.GRID - 1)
+  return left, top, label_width, left + label_width, right - left - label_width, height, caption, value
 end
 
-function Layout.status_row(grid, index)
-  local top = grid.pad + (index - 1) * grid.step
-  return top, top + grid.icon_off
-end
-
-function Layout.status_height(grid, count)
-  local rows = count > 0 and count or Layout.HUD_STATUS_ROWS
-  return grid.pad * 2 + (rows - 1) * grid.step + grid.row_h
+function Layout.hud_badge(frame, index)
+  local column = (index - 1) % Layout.HUD_BADGE_COLUMNS
+  local row = math.floor((index - 1) / Layout.HUD_BADGE_COLUMNS)
+  return column * (frame.badge_width + frame.badge_gap), row * (frame.badge_height + frame.badge_gap),
+    frame.badge_width, frame.badge_height
 end
 
 function Layout.tab_left(grid, index)
@@ -401,10 +435,9 @@ local function battle_board(frame, rect, gap)
   local width = floor4(math.min(frame.width * BOARD_WIDTH_RATIO, BOARD_MAX_WIDTH * frame.scale,
     right - Layout.rect_right(frame.scene_core) - gap))
   local left, bottom = right - width, frame.height - frame.bottom_margin
-  local skill = frame.skill_button
-  if Layout.rect_right(skill) > left then
-    bottom = math.min(bottom, skill.y, skill.y + frame.skill_button_caption.y)
-  end
+  local skill, caption = frame.skill_button, frame.skill_button_caption
+  if Layout.rect_right(skill) > left then bottom = math.min(bottom, skill.y) end
+  if Layout.rect_right(caption) > left then bottom = math.min(bottom, caption.y) end
   if Layout.rect_right(frame.joystick) > left then bottom = math.min(bottom, frame.joystick.y) end
   set_rect(rect, left, top, width, floor4(math.min(frame.height * BOARD_HEIGHT_RATIO, bottom - top - gap)))
 end
@@ -455,8 +488,12 @@ end
 ---@field countdown_cause ClientUiRect
 ---@field countdown_effect ClientUiRect
 ---@field shop_title ClientUiRect
+---@field shop_caption ClientUiRect
+---@field shop_countdown ClientUiRect
+---@field navigation ClientUiRect
 ---@field shop_card ClientUiRect
 ---@field shop_rows table<string, ClientUiRect>[]
+---@field shop_digits integer[]
 ---@field mode_rows table<string, ClientUiRect>[]
 ---@field feedback_text ClientUiRect
 
@@ -464,8 +501,9 @@ end
 ---@return ClientReviveLayout
 function Layout.new_revive_frame(viewport)
   local rect = Layout.new_rect
-  local shop_rows, mode_rows = {}, {}
+  local shop_rows, shop_digits, mode_rows = {}, {}, {}
   for i = 1, #ReviveConfig.SHOP_ROWS do
+    shop_digits[i] = #tostring(ReviveConfig.SHOP_ROWS[i].default_price)
     shop_rows[i] = {
       name = rect(), price_icon = rect(), price = rect(), level = rect(), status = rect(), button = rect(),
     }
@@ -482,7 +520,8 @@ function Layout.new_revive_frame(viewport)
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
     countdown_cause = rect(), countdown_effect = rect(),
-    shop_title = rect(), shop_card = rect(), shop_rows = shop_rows,
+    shop_title = rect(), shop_card = rect(), shop_rows = shop_rows, shop_digits = shop_digits,
+    shop_caption = rect(), shop_countdown = rect(), navigation = rect(),
     mode_rows = mode_rows, feedback_text = rect(),
   }
 end
@@ -493,8 +532,6 @@ local MODE_CARD_HEIGHT = 228
 local MODE_TITLE_HEIGHT = 40
 local MODE_PRICE_HEIGHT = 28
 local MODE_EFFECT_HEIGHT = 28
-local SHOP_TITLE_HEIGHT = 40
-local SHOP_ROW_HEIGHT = 44
 local FEEDBACK_HEIGHT = 32
 local GAP_MD = 12
 local GAP_LG = 16
@@ -502,27 +539,56 @@ local CARD_PAD = 12
 local CARD_GAP = 4
 local BUTTON_HEIGHT = 44
 local MIN_BUTTON_HEIGHT = 36
-local SHOP_BUTTON_WIDTH = 220
+local SHOP_BUTTON_WIDTH = 176
+local NAV_WIDTH, NAV_HEIGHT = 360, 72
 local COUNTDOWN_CAPTION_WIDTH = 224
 local COUNTDOWN_VALUE_WIDTH = 132
 local INLINE_GAP = 8
 local DIGIT_WIDTH_EM = 0.6
-local FEEDBACK_CLEARANCE = 96
+local FEEDBACK_CLEARANCE = 64
 
-local function shop_columns(width, scale, subtitle, body, gap)
-  local column_gap = s4(GAP_SM, scale, 4)
-  local icon = round4(subtitle + Tokens.GRID)
-  local price = icon + gap + round4(subtitle * ReviveConfig.SHOP_PRICE_DIGITS) + Tokens.GRID
-  local min_name = round4(subtitle * ReviveConfig.SHOP_NAME_CHARS) + Tokens.GRID
-  local min_level = round4(subtitle * ReviveConfig.SHOP_LEVEL_CHARS)
-  local min_effect = round4(body * ReviveConfig.SHOP_EFFECT_CHARS)
-  local available = width - column_gap * 4
-  local button_limit = floor4(available - price - min_name - min_level - min_effect)
-  local button = math.max(64, math.min(round4(SHOP_BUTTON_WIDTH * scale), button_limit))
-  local remaining = available - button - price
-  local level = math.max(round4(remaining * 0.22), min_level)
-  local name = math.max(min_name, math.min(round4(remaining * 0.32), floor4(remaining - level - min_effect)))
-  return button, column_gap, icon, price, name, level, remaining - name - level
+function Layout.compute_shop_row(out, index, digits)
+  out.shop_digits[index] = digits
+  local scale, subtitle, grid = out.viewport.scale, out.subtitle_font, Tokens.GRID
+  local pad, gap = s4(CARD_PAD, scale, grid * 2), s4(GAP_SM, scale, grid)
+  local row, card = out.shop_rows[index], out.shop_card
+  local height = floor4((card.h - pad * 2 + gap) / #out.shop_rows) - gap
+  local top = pad + (index - 1) * (height + gap)
+  local icon = round4(subtitle + grid)
+  local button = round4(SHOP_BUTTON_WIDTH * scale)
+  local amount = round4(subtitle * digits) + grid
+  local level = round4(subtitle * ReviveConfig.SHOP_LEVEL_CHARS) + grid
+  local button_x = card.w - pad - button
+  local amount_x = button_x - gap - amount
+  local icon_x = amount_x - gap - icon
+  local level_x = icon_x - gap - level
+  local reading = level_x - pad - gap * 2
+  local min_name = round4(subtitle * ReviveConfig.SHOP_NAME_CHARS) + grid
+  local min_effect = round4(out.body_font * ReviveConfig.SHOP_EFFECT_CHARS) + grid
+  local name = math.max(min_name, math.min(round4(reading / 3), floor4(reading - min_effect)))
+  set_rect(row.name, pad, top, name, height)
+  set_rect(row.status, pad + name + gap, top, reading - name, height)
+  set_rect(row.level, level_x, top, level, height)
+  set_rect(row.price_icon, icon_x, top + (height - icon) * 0.5, icon, icon)
+  set_rect(row.price, amount_x, top, amount, height)
+  set_rect(row.button, button_x, top, button, height)
+end
+
+local function layout_shop(out, left, width, top, bottom, gap)
+  local title = round4(out.title_font + Tokens.GRID)
+  local countdown = round4(out.subtitle_font + Tokens.GRID)
+  local caption_w = out.body_font * 7
+  local value_w = out.subtitle_font * 5
+  local caption_x = left + floor4((width - caption_w - value_w - gap) / 2)
+  local countdown_y = top + title + gap
+  local card_y = countdown_y + countdown + gap
+  set_rect(out.shop_title, left, top, width, title)
+  set_rect(out.shop_caption, caption_x, countdown_y, caption_w, countdown)
+  set_rect(out.shop_countdown, caption_x + caption_w + gap, countdown_y, value_w, countdown)
+  set_rect(out.shop_card, left, card_y, width, bottom - card_y)
+  for index, digits in ipairs(out.shop_digits) do
+    Layout.compute_shop_row(out, index, digits)
+  end
 end
 
 ---@param sw number
@@ -555,11 +621,6 @@ function Layout.compute_revive_into(sw, sh, out)
   local card_gap = math.max(4, round4(CARD_GAP * scale))
   local inline_gap = math.max(4, round4(INLINE_GAP * scale))
 
-  local shop_title_h = math.max(round4(SHOP_TITLE_HEIGHT * scale), round4(title_font + 4))
-  local shop_row_h = math.max(MIN_BUTTON_HEIGHT, round4(SHOP_ROW_HEIGHT * scale), round4(subtitle_font + 12))
-  local row_gap = card_gap
-  local shop_card_h = card_pad * 2 + #out.shop_rows * shop_row_h + (#out.shop_rows - 1) * row_gap
-
   local countdown_header_h = math.max(round4(HEADER_HEIGHT * scale), round4(title_font + 4))
   local countdown_effect_h = math.max(round4(COUNTDOWN_EFFECT_HEIGHT * scale), round4(body_font + 4))
   local countdown_card_h = card_pad * 2 + countdown_header_h + card_gap + countdown_effect_h
@@ -576,71 +637,18 @@ function Layout.compute_revive_into(sw, sh, out)
   local feedback_h = math.max(round4(FEEDBACK_HEIGHT * scale), round4(body_font + 4))
   -- 保留 modal_top 顶栏安全线，取消剩余高度二次垂直居中，内容自 modal_top 按 4px 栅格顶对齐。
   local content_top = frame.modal_top
-  local safe_bottom_y = content_top + frame.modal_avail_height
-  local normal_total_h = countdown_card_h + gap_lg + shop_title_h + gap_sm + shop_card_h
-    + gap_md + mode_card_h + gap_sm + feedback_h
-  if content_top + normal_total_h > safe_bottom_y + 1e-6 then
-    -- 短视口（如 960×540）压缩容器留白与行高，但保持语义字阶下限、全部字段与 10 位报价完整可见。
-    local grid = Tokens.GRID
-    gap_sm, gap_md, gap_lg = grid, grid, grid
-    card_pad, card_gap, row_gap, inline_gap = grid, grid, grid, grid
-    shop_title_h = round4(title_font + grid)
-    shop_row_h = round4(subtitle_font + grid)
-    countdown_header_h = round4(title_font + grid)
-    countdown_effect_h = round4(body_font + grid)
-    mode_title_h = round4(subtitle_font + grid)
-    mode_price_h = round4(subtitle_font + grid)
-    mode_effect_h = round4(body_font + grid)
-    mode_status_h = mode_effect_h
-    button_h = round4(subtitle_font + grid * 2)
-    shop_card_h = card_pad * 2 + #out.shop_rows * shop_row_h + (#out.shop_rows - 1) * row_gap
-    countdown_card_h = card_pad * 2 + countdown_header_h + card_gap + countdown_effect_h
-    mode_card_h = card_pad * 2 + mode_title_h + mode_price_h + mode_effect_h + mode_status_h
-      + button_h + card_gap * 4
-    feedback_h = round4(body_font + grid)
-  else
-    local spare = frame.modal_avail_height - normal_total_h - round4(FEEDBACK_CLEARANCE * scale)
-    local extra = floor4(spare / (#out.shop_rows + 4))
-    if extra >= GAP_SM then
-      local spacing = floor4(extra / 2)
-      shop_row_h, row_gap = shop_row_h + extra, row_gap + spacing
-      shop_card_h = shop_card_h + #out.shop_rows * extra + (#out.shop_rows - 1) * spacing
-      gap_lg, gap_md = gap_lg + spacing, gap_md + spacing
-      mode_card_h, button_h = mode_card_h + extra, button_h + extra
-    end
-  end
+  local feedback_y = floor4(sh - math.max(frame.bottom_margin, round4(FEEDBACK_CLEARANCE * scale)) - feedback_h)
+  local nav_h, nav_w = round4(NAV_HEIGHT * scale), round4(NAV_WIDTH * scale)
+  local nav_y = feedback_y - gap_sm - nav_h
+  local content_bottom = nav_y - gap_lg
+  set_rect(out.navigation, floor4((sw - nav_w) / 2), nav_y, nav_w, nav_h)
   -- 复活界面左右安全边距对称取普通侧边距与左侧购物车避让边距的较大值，避开右上系统控件与刘海区。
   local content_margin = frame.content_left
   local content_x = content_margin
   local inner_w = math.max(1.0, sw - content_margin * 2)
   local countdown_y = content_top
-  local shop_title_y = countdown_y + countdown_card_h + gap_lg
-  local shop_card_y = shop_title_y + shop_title_h + gap_sm
-  local mode_y = shop_card_y + shop_card_h + gap_md
-
-  set_rect(out.shop_title, content_x, shop_title_y, inner_w, shop_title_h)
-  set_rect(out.shop_card, content_x, shop_card_y, inner_w, shop_card_h)
-  local shop_row_w = math.max(1, inner_w - card_pad * 2)
-  local shop_button_w, col_gap, shop_icon_size, price_w, name_w, level_w, status_w =
-    shop_columns(shop_row_w, scale, subtitle_font, body_font, card_gap)
-  local name_x = card_pad
-  local price_x = name_x + name_w + col_gap
-  local amount_x = price_x + shop_icon_size + card_gap
-  local level_x = price_x + price_w + col_gap
-  local status_x = level_x + level_w + col_gap
-  local shop_button_x = card_pad + shop_row_w - shop_button_w
-  local shop_rows = out.shop_rows
-  for i = 1, #shop_rows do
-    local row = shop_rows[i]
-    local row_y = card_pad + (i - 1) * (shop_row_h + row_gap)
-    set_rect(row.name, name_x, row_y, name_w, shop_row_h)
-    local icon_y = row_y + (shop_row_h - shop_icon_size) * 0.5
-    set_rect(row.price_icon, price_x, icon_y, shop_icon_size, shop_icon_size)
-    set_rect(row.price, amount_x, row_y, price_w - shop_icon_size - card_gap, shop_row_h)
-    set_rect(row.level, level_x, row_y, level_w, shop_row_h)
-    set_rect(row.status, status_x, row_y, status_w, shop_row_h)
-    set_rect(row.button, shop_button_x, row_y, shop_button_w, shop_row_h)
-  end
+  local mode_y = countdown_y + countdown_card_h + gap_lg
+  layout_shop(out, content_x, inner_w, content_top, content_bottom, gap_sm)
 
   set_rect(out.countdown_card, content_x, countdown_y, inner_w, countdown_card_h)
   local countdown_inner_w = math.max(1, math.floor(inner_w) - math.floor(card_pad * 2))
@@ -674,30 +682,32 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_card_h = mode_card_h + mode_effect_h
     mode_effect_h = mode_effect_h * 2
   end
-  local inline = mode_y + mode_card_h + gap_sm + feedback_h > safe_bottom_y
+  local inline = mode_y + mode_card_h > content_bottom
   if inline then
     mode_card_h = card_pad * 2 + mode_title_h + mode_effect_h + button_h + card_gap * 2
   end
-  local feedback_y = mode_y + mode_card_h + gap_sm
+  local spacing = math.max(0, floor4((content_bottom - mode_y - mode_card_h) / 6))
+  mode_card_h = mode_card_h + spacing * 6
+  local vertical_pad, vertical_gap = card_pad + spacing, card_gap + spacing
   local mode_card_x = content_x
   for i, def in ipairs(ReviveConfig.MODE_ROWS) do
     local row = assert(mode_rows[i])
     set_rect(row.card, mode_card_x, mode_y, mode_card_w, mode_card_h)
-    local price_y = inline and card_pad or card_pad + mode_title_h + card_gap
+    local price_y = inline and vertical_pad or vertical_pad + mode_title_h + vertical_gap
     local digits_w = subtitle_font * #def.price_text
     local amount_w = round4(digits_w) + Tokens.GRID
     local icon_x = round4((mode_card_w - mode_price_h - card_gap - digits_w * DIGIT_WIDTH_EM) * 0.5)
     if inline then icon_x = mode_card_w - card_pad - amount_w - card_gap - mode_price_h end
     local label_w = inline and icon_x - card_pad - card_gap or mode_inner_w
-    set_rect(row.label, card_pad, card_pad, label_w, mode_title_h)
+    set_rect(row.label, card_pad, vertical_pad, label_w, mode_title_h)
     set_rect(row.price_icon, icon_x, price_y, mode_price_h, mode_price_h)
     set_rect(row.price, icon_x + mode_price_h + card_gap, price_y, amount_w, mode_price_h)
-    local effect_y = price_y + mode_price_h + card_gap
+    local effect_y = price_y + mode_price_h + vertical_gap
     set_rect(row.effect, card_pad, effect_y, mode_inner_w, mode_effect_h)
-    local status_y = effect_y + mode_effect_h + card_gap
+    local status_y = effect_y + mode_effect_h + vertical_gap
     local mode_status_w = inline and round4(mode_inner_w / 3) or mode_inner_w
     set_rect(row.status, card_pad, status_y, mode_status_w, inline and button_h or mode_status_h)
-    local button_y = inline and status_y or status_y + mode_status_h + card_gap
+    local button_y = inline and status_y or status_y + mode_status_h + vertical_gap
     local button_x = inline and card_pad + mode_status_w + card_gap or card_pad
     set_rect(row.button, button_x, button_y, mode_card_w - card_pad - button_x, button_h)
     mode_card_x = mode_card_x + mode_card_w + mode_gap
