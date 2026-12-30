@@ -102,3 +102,102 @@ class PerItemEvidence(unittest.TestCase):
                                     for item in row["items"]))
                 self.assertEqual(row["count"], sum(item["assertions"] for item in row["items"]))
                 check_results(document, lane, [row])
+
+
+class DeviceGateTransition(unittest.TestCase):
+    def test_mode_defaults_to_enforce_and_warn_is_pr_only(self):
+        from tools.verification_gate import device_gate_mode
+
+        self.assertEqual(device_gate_mode("pull_request", {}), "enforce")
+        self.assertEqual(device_gate_mode("push", {"SE_DEVICE_GATE_MODE": "enforce"}), "enforce")
+        self.assertEqual(device_gate_mode("schedule", {}), "enforce")
+        self.assertEqual(device_gate_mode("pull_request", {"SE_DEVICE_GATE_MODE": " warn "}), "warn")
+        for event in ("push", "schedule"):
+            with self.subTest(event=event), self.assertRaisesRegex(ValueError, "仅允许 pull_request"):
+                device_gate_mode(event, {"SE_DEVICE_GATE_MODE": "warn"})
+        for invalid in ("off", "skip", "WARN", "true"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "SE_DEVICE_GATE_MODE"):
+                device_gate_mode("pull_request", {"SE_DEVICE_GATE_MODE": invalid})
+
+    def run_main(self, mode, tiers=(), audit_error=None):
+        import argparse
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        from tools import verification_gate as gate
+
+        Path("tmp").mkdir(exist_ok=True)
+        sandbox = tempfile.TemporaryDirectory(dir="tmp")
+        self.addCleanup(sandbox.cleanup)
+        root = Path(sandbox.name)
+        artifacts = root / "artifacts"
+        (artifacts / "verify-plan").mkdir(parents=True)
+        document = {"plan": {"version": 1, "items": [], "domain": "full", "cold": False, "paths": [],
+                             "dst_budget": 64}, "files": {}}
+        (artifacts / "verify-plan/plan.json").write_text(json.dumps(document), encoding="utf-8")
+        changes = root / "changes.nul"
+        changes.write_bytes(b"docs/dst.md\0")
+        jobs = root / "jobs.json"
+        jobs.write_text("{}", encoding="utf-8")
+        summary = root / "summary.md"
+        opts = argparse.Namespace(event="pull_request", files_nul=changes, candidate_root=root / "candidate",
+                                  artifacts_dir=artifacts, sha="head", jobs_json=jobs, repository="test/demo",
+                                  pr_number=42, pr_author_id=71, summary_file=summary)
+        called = []
+
+        def verify_devices(*args, **kwargs):
+            called.append((args, kwargs))
+            return [{"tier": tier} for tier in tiers]
+
+        def fake_audit(*args, **kwargs):
+            if audit_error:
+                raise ValueError(audit_error)
+            return list(tiers)
+
+        output = io.StringIO()
+        with patch.dict(os.environ, {"SE_DEVICE_GATE_MODE": mode}, clear=False):
+            with patch.object(gate, "parse_args", return_value=opts), \
+                 patch("tools.verification_device.sanitize_candidate"), \
+                 patch.object(gate, "verify_trusted_entries"), \
+                 patch("tools.verify_ci.resolve", return_value=document), \
+                 patch.object(gate, "audit", side_effect=fake_audit), \
+                 patch.object(gate, "load_reports", return_value={}), \
+                 patch("tools.verification_device.verify_devices", side_effect=verify_devices), \
+                 contextlib.redirect_stdout(output):
+                try:
+                    gate.main()
+                    error = None
+                except (SystemExit, ValueError) as caught:
+                    error = str(caught)
+        text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+        return error, output.getvalue(), text, called
+
+    def test_enforce_calls_device_verification(self):
+        error, output, _summary, called = self.run_main("enforce", ("quick", "core"))
+
+        self.assertIsNone(error)
+        self.assertEqual(len(called), 1)
+        self.assertEqual(called[0][0][1], ["quick", "core"])
+        self.assertIn("gate 校验通过", output)
+
+    def test_warn_skips_device_verification_and_marks_summary(self):
+        error, output, summary, called = self.run_main("warn", ("quick", "matrix"))
+
+        self.assertIsNone(error)
+        self.assertEqual(called, [])
+        self.assertIn("SE_DEVICE_GATE_MODE=warn", output)
+        self.assertIn("quick", output)
+        self.assertIn("matrix", output)
+        self.assertNotIn("gate 校验通过", output)
+        self.assertIn("实机门禁过渡豁免", summary)
+        self.assertIn("quick", summary)
+        self.assertIn("matrix", summary)
+
+    def test_warn_cannot_hide_offline_verification_failures(self):
+        error, _output, summary, called = self.run_main(
+            "warn", ("quick",), audit_error="离线证据核验失败")
+
+        self.assertIn("离线证据核验失败", error)
+        self.assertEqual(called, [])
+        self.assertNotIn("实机门禁过渡豁免", summary)

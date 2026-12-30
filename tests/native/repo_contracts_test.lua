@@ -1282,7 +1282,9 @@ describe("repo mechanical contracts", function()
     for _, token in ipairs({
       "Test-Path -LiteralPath trusted/tools/verification_gate.py -PathType Leaf", "throw '主线尚无核验器",
       "git -C ../candidate diff --name-only --no-renames -z", "--candidate-root ../candidate", "--files-nul changes.nul",
-      "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER", "ref: ${{ steps.trusted.outputs.sha }}",
+      "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER",
+      "vars.SE_DEVICE_GATE_MODE", "github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce'",
+      "ref: ${{ steps.trusted.outputs.sha }}",
       "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
       "foreach ($rel in $trustedPaths)", "git rev-parse \"HEAD:$rel\"", "git -C ../candidate rev-parse \"HEAD:$rel\"",
       ".github/actions/verify-lane/action.yml", "tools/verify_ci.py", "tools/agnesse/run.py", "tools/dst.lua",

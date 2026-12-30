@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -60,6 +61,18 @@ def require(condition, message):
 
 def positive(number):
     return type(number) is int and number > 0
+
+
+def device_gate_mode(event, environ=None):
+    source = os.environ if environ is None else environ
+    raw = source.get("SE_DEVICE_GATE_MODE")
+    if raw is None:
+        return "enforce"
+    require(isinstance(raw, str), f"SE_DEVICE_GATE_MODE 非法：{raw!r}，仅允许 enforce 或 warn")
+    mode = raw.strip() or "enforce"
+    require(mode in ("enforce", "warn"), f"SE_DEVICE_GATE_MODE 非法：{raw!r}，仅允许 enforce 或 warn")
+    require(mode != "warn" or event == "pull_request", "SE_DEVICE_GATE_MODE=warn 仅允许 pull_request")
+    return mode
 
 
 def verify_trusted_entries(candidate_root, trusted_root=Path(".")):
@@ -218,6 +231,7 @@ def main():
     from .verify_ci import resolve
 
     opts = parse_args()
+    mode = device_gate_mode(opts.event)
     sanitize_candidate(opts.candidate_root)
     verify_trusted_entries(opts.candidate_root, Path.cwd())
     paths = names(opts.files_nul.read_bytes().decode("utf-8"))
@@ -235,12 +249,25 @@ def main():
     reports = load_reports(opts.artifacts_dir)
     device_tiers = audit(document, reports, jobs, opts.sha, opts.candidate_root)
     print("离线证据核验通过，待核实机档位：", device_tiers, flush=True)
-    if device_tiers:
+    waived = bool(device_tiers) and mode == "warn"
+    if waived:
+        tier_list = "、".join(f"`{tier}`" for tier in device_tiers)
+        print(f"SE_DEVICE_GATE_MODE=warn：跳过 L4 实机核验，未核验档位：{tier_list}", flush=True)
+        if opts.summary_file:
+            with opts.summary_file.open("a", encoding="utf-8") as handle:
+                handle.write("\n### 实机门禁过渡豁免\n\n"
+                             "- 模式：`SE_DEVICE_GATE_MODE=warn`\n"
+                             f"- 未核验 L4 档位：{tier_list}\n"
+                             "- 仅离线证据核验通过，不代表实机验收通过；请在实机复核就绪后删除该仓库变量。\n")
+    elif device_tiers:
         pr = {"number": opts.pr_number, "user": {"id": opts.pr_author_id}}
         verified = verify_devices(opts.candidate_root, device_tiers, opts.repository, pr, verifier_root=Path.cwd())
         for record in verified:
             print("已核实机回执：", record, flush=True)
-    print("gate 校验通过", flush=True)
+    if waived:
+        print("gate 离线核验通过（L4 实机档位由过渡开关暂缓）", flush=True)
+    else:
+        print("gate 校验通过", flush=True)
 
 
 if __name__ == "__main__":

@@ -213,6 +213,15 @@ class Gate(unittest.TestCase):
 
 
 class TrustedPlan(unittest.TestCase):
+    def test_device_gate_mode_is_admin_controlled_pr_only(self):
+        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
+        before, gate = workflow.split("\n  gate:\n", 1)
+        self.assertNotIn("SE_DEVICE_GATE_MODE", before)
+        self.assertEqual(gate.count("SE_DEVICE_GATE_MODE:"), 1)
+        self.assertIn(
+            "SE_DEVICE_GATE_MODE: ${{ github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce' }}",
+            gate)
+
     def test_gate_job_workflow_binding_and_required_job_statuses_end_to_end(self):
         from tools.verification_gate import LANES, audit, targets
         workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")

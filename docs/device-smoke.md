@@ -83,6 +83,10 @@ assert(ok, reason)
 
 5. 重新运行失败的 `gate`。它从 GitHub API 校验受保护分支，将策略、报告、回执固定在同一提交，按平台身份、评论及内容闭包验收；最后重新确认分支未变化。评论须未编辑、创建不超过 7 天，未来时钟容差 5 分钟。不可用、过期、错档或摘要不同均拒绝；无关文档改动不影响内容闭包。撤销时管理员删除该档 `active` 或移除复核权限，紧急全停可关闭专用议题。撤销不会自动改变已完成的检查，须暂停合并并重新运行 `gate`，复核过期时重新取得独立签核。
 
+### 过渡豁免（仅管理员）
+
+`device-reviews` 与独立复核尚未就绪时，管理员可显式设置仓库变量 `SE_DEVICE_GATE_MODE=warn`（默认未设置为 `enforce`）。工作流只在 `pull_request` 透传该值，`push`/`schedule` 始终按 `enforce` 执行；`gate` 仍完整核对受信任执行入口、上游状态与离线证据，仅在日志与 step summary 的“实机门禁过渡豁免”中列出未核验的 `quick`/`core`/`matrix`/`pointer` 档位并跳过 `verify_devices`。这只是过渡期放行，不代表实机验收通过，也不能由 PR 自行设置。实机复核就绪后管理员必须执行 `gh variable delete SE_DEVICE_GATE_MODE --repo qinyuanj/se-snake100` 并重新运行 `gate`。
+
 ## #198 实测与操作记录
 
 2026-12-30，同一台 AMD Ryzen 5 5500 / Windows 11 Insider Preview，Lua 5.4.6、Luacheck 1.2.0、editor-cli 0.24.1（`0b3a03f`）/ SDK 10.0.404，同一 SE 草稿、`prod`、`4:3/1185x889`、定向 tick 探针。每轮先从已打开的编辑态冷启试玩，再在同会话热跑一次；每轮之间仅停止本次任务创建且再次核对过会话 ID 的试玩。冷启不包含编辑器进程启动。全程按入口进程墙钟计时（含前后版本校验和报告落盘，不含手工审阅、推送及组间停止）；P50/P95 用最近秩，不剔除慢样本。

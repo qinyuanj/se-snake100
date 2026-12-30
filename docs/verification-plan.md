@@ -49,7 +49,7 @@ Stage 0 用 `run --item static`（含 EmmyLua）；Stage 1 分别用 `unit`、`a
 | 0 | `plan` 在 Windows 检出候选合并提交，以 PR 基线和头提交独立取三点差异（含改名前后路径）。重算计划、列明理由，冷跑三组静态契约及 EmmyLua；上传 `verify-plan`。 |
 | 1 | `rules`、`agnesse`、`fixed`、`special` 并行，各自重新取改动和计划，与 Stage 0 比对。交易守卫或夜间才执行 `mutate`，基线先绿，隔离副本中的每个破坏必须命中预期规格或 DST 断言。TLA+ 准入表为空，不安装、不启动 TLC，也不宣称已证明真实系统；新增模型须先说明有限状态、参与者、步数、公平性假设及未覆盖的真实行为，并补执行器和证据契约。 |
 | 2 | `deep` 仅在 Stage 1 必跑作业成功且其余按计划跳过后运行。按计划跑 [支付交错探索](../specs/exploration/payment-race.json)、满房性能、相关整房集成及工具传输。性能文件只执行一次。传输包括 Python 工具套件、真实 CLI 子进程和 JVM/Slim/Lua 能力探针（含空套件、空断言、断桥）。 |
-| 3 | `gate` 使用 `always()` 汇聚，在独立新作业检出 `trusted` 和 `candidate`。从前者加载工具链、Python、Lua 和全部核验依赖；后者只读数据。`gate` 先逐字节核对候选树与可信检出的全部受信任执行入口和校验器（工作流、`verify-lane` Action、`verify.py`/`verify_ci.py`/`verification_gate.py`/`verification_runner.py`/`verification.lua`/`ci_scope.lua`、AgNesse 运行器与校验器、`dst.lua`、夹具等），拒绝任何未审计差异；改动执行器本身必须走受保护 `ci-verifier` 引导版本独立复核。随后独立重算路径、计划、清单和跳过原因，核对所有上游状态、原始计划、提交、摘要、执行集合、L2 逐项明细与各自断言下限，再按[实机复核流程](device-smoke.md#独立复核与撤销)取 L4。任何缺失均失败。 |
+| 3 | `gate` 使用 `always()` 汇聚，在独立新作业检出 `trusted` 和 `candidate`。从前者加载工具链、Python、Lua 和全部核验依赖；后者只读数据。`gate` 先逐字节核对候选树与可信检出的全部受信任执行入口和校验器（工作流、`verify-lane` Action、`verify.py`/`verify_ci.py`/`verification_gate.py`/`verification_runner.py`/`verification.lua`/`ci_scope.lua`、AgNesse 运行器与校验器、`dst.lua`、夹具等），拒绝任何未审计差异；改动执行器本身必须走受保护 `ci-verifier` 引导版本独立复核。随后独立重算路径、计划、清单和跳过原因，核对所有上游状态、原始计划、提交、摘要、执行集合、L2 逐项明细与各自断言下限，再按[实机复核流程](device-smoke.md#独立复核与撤销)取 L4。默认 `enforce`：任何缺失均失败。仅管理员可将仓库变量 `SE_DEVICE_GATE_MODE` 显式设为 `warn` 作为过渡豁免；工作流只在 `pull_request` 透传该值，`warn` 跳过 `verify_devices` 但仍完整核验受信任入口与离线证据，并在日志与摘要明确列出未核验 L4 档位；`push`/`schedule` 始终按 `enforce` 执行。 |
 
 `main` 推送和主线手动触发用 `push`，全量离线冷跑。定时入口同一工作流每天 18:23 UTC 在默认主线运行 `schedule`，独立 run、不取消或依赖 PR；预算从 64 扩到 1024，强制巡检变异。CI 一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
 
@@ -75,7 +75,8 @@ python -m unittest discover -s tests/agnesse
    gh run rerun RUN_ID --repo qinyuanj/se-snake100 --failed
    ```
 
-4. 仅号匹配、受保护分支头与钉选 SHA 一致、工作流 Git 文件对象相同才使用该版本。引导只解决核验器来源，**不授予任何 L4 档位**。没有可信复核时应看到离线核验通过后 `gate` 阻断；不能跳过或手动改绿。合入后管理员用 `gh variable delete SE_TRUSTED_VERIFIER --repo qinyuanj/se-snake100` 取消临时钉选。再次改变工作流或不兼容的计划协议时重复独立复核。
+4. 仅号匹配、受保护分支头与钉选 SHA 一致、工作流 Git 文件对象相同才使用该版本。引导只解决核验器来源，**不授予任何 L4 档位**。没有可信复核时应看到离线核验通过后 `gate` 阻断；默认 `enforce` 下不能跳过或手动改绿，只有管理员显式设置 `SE_DEVICE_GATE_MODE=warn` 的过渡豁免会在摘要标出未核验档位并暂缓实机校验。合入后管理员用 `gh variable delete SE_TRUSTED_VERIFIER --repo qinyuanj/se-snake100` 取消临时钉选。再次改变工作流或不兼容的计划协议时重复独立复核。
+5. 过渡期仅在实机复核尚未就绪且确需合入命中 L4 的 PR 时使用：管理员执行 `gh variable set SE_DEVICE_GATE_MODE --repo qinyuanj/se-snake100 --body warn`。该变量只影响 `pull_request`，`gate` 仍完整校验受信任入口和离线证据，只跳过 `verify_devices` 并在日志与摘要明确列出未核验的 `quick`/`core`/`matrix`/`pointer` 档位；**不得把该结果当作实机验收通过**。`device-reviews` 与独立复核就绪后立即执行 `gh variable delete SE_DEVICE_GATE_MODE --repo qinyuanj/se-snake100` 并重新运行 `gate`。
 
 ## 缓存边界
 

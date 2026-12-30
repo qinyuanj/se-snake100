@@ -195,6 +195,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_AUTHOR: ${{ github.event.pull_request.user.id || 0 }}
+          SE_DEVICE_GATE_MODE: ${{ github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git -C ../candidate rev-parse HEAD) -cne $env:GITHUB_SHA) { throw '候选提交不符' }
