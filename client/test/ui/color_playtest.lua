@@ -15,6 +15,10 @@ local steps = {
     PH.assert_visible_all(r, "", nil, { "color_title", "color_hint" }, 12)
     r:assertText("color_title_text", TF.findNode("color_title"), "选择蛇体配色")
     local bg = TF.findNode("color_modal_bg")
+    PH.assert_visible_all(r, "select", nil, { "color_preview_eye", "color_open_shop_button", "color_btn_settings" })
+    r:assert("select_blocks_move", PH.core_gui_enabled("Joystick") == false)
+    r:assert("player_hint", not PH.text_has("color_hint", "服务端"))
+    r.shared.before = PH.node_ids()
     if bg ~= nil then PH.assert_modal_safe_area(r, bg, "color_modal") end
     local vis_sw, vis_btn, missing = 0, 0, ""
     for i = 1, COLOR_COUNT do
@@ -27,12 +31,28 @@ local steps = {
         if btn.Visible == true then vis_btn = vis_btn + 1 end
         r:assertTouchEnabled(p .. "_button_touch", btn, true)
         r:assertTouchEnabled(p .. "_swatch_touch", sw, true)
+        r:assertTouchEnabled(p .. "_card_touch", TF.findNode(p .. "_card"), true)
+        PH.assert_text_fits(r, TF.findNode(p .. "_button_text"))
       end
       if bg ~= nil then PH.assert_box(r, bg, p .. "_card", nil, { p .. "_swatch", p .. "_button" }) end
     end
     r:assertEqual("color_count_missing", missing, "")
     r:assertEqual("visible_swatch_count", vis_sw, COLOR_COUNT)
     r:assertEqual("visible_button_count", vis_btn, COLOR_COUNT)
+  end },
+  PH.click_step("pre_shop", "color_open_shop_button"),
+  { name = "pre_shop_no_countdown", delay = 0.2, fn = function(r)
+    PH.assert_visible_all(r, "pre", nil, { "revive_shop_card", "revive_shop_back_button" })
+    r:assert("shop_only", not PH.node_visible("color_modal_bg") and not PH.node_visible("revive_shop_countdown_value")
+      and not PH.node_visible("revive_summary_card") and PH.core_gui_enabled("Joystick") == false)
+    for _, key in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+      PH.assert_text_fits(r, TF.findNode("revive_shop_" .. key .. "_status"))
+    end
+  end },
+  PH.click_step("back_to_color", "revive_shop_back_button"),
+  { name = "select_returned", delay = 0.2, fn = function(r)
+    r:assert("returned_to_color", PH.node_visible("color_modal_bg") and not PH.node_visible("revive_root"))
+    PH.assert_stable(r, r.shared.before)
   end },
   TF.screenshotStep("color_panel"),
 }
