@@ -69,18 +69,22 @@ describe("改动集验证计划", function()
   it("按域给出完整必跑项，混合与未知扩大全量，实机按影响叠加", function()
     local cases = {
       { { "docs/design/gameplay-spec.md" }, "docs", "static" },
-      { { "client/arena_panels/ui_layout.lua" }, "client", "static unit agnesse fixed integration quick matrix" },
-      { { "client/gate/input.lua" }, "client", "static unit agnesse fixed integration quick core pointer" },
+      { { "client/arena_panels/ui_layout.lua" }, "client",
+        "static unit agnesse fixed integration quick core matrix pointer" },
+      { { "client/gate/input.lua" }, "client",
+        "static unit agnesse fixed integration quick core matrix pointer" },
       { { "common/arena_rules/formulas.lua" }, "shared", "static unit agnesse fixed integration dst load" },
-      { { "common/arena_messages/api.lua" }, "shared", "static unit agnesse fixed integration dst load core" },
-      { { "server/gate/purchase.lua" }, "gate", "static unit agnesse fixed integration dst mutation quick" },
+      { { "common/arena_messages/api.lua" }, "shared",
+        "static unit agnesse fixed integration dst load quick core matrix pointer" },
+      { { "server/gate/purchase.lua" }, "gate",
+        "static unit agnesse fixed integration dst mutation quick core matrix pointer" },
       { { "tools/docs.lua" }, "tools", "static unit transport" },
-      { { "tools/deploy.lua" }, "tools", "static unit transport quick" },
+      { { "tools/deploy.lua" }, "tools", "static unit transport quick core matrix pointer" },
       { { "tools/verify.py" }, "full", "static unit agnesse fixed integration dst load transport" },
       { { "specs/agnesse/ReviveShop.md" }, "full", "static unit agnesse fixed integration dst load transport" },
       { { "tests/agnesse/pages/Bridge.md" }, "full", "static unit agnesse fixed integration dst load transport" },
       { { "docs/dst.md", "server/gate/purchase.lua", "client/arena_panels/ui_layout.lua" },
-        "full", "static unit agnesse fixed integration dst load transport mutation quick matrix" },
+        "full", "static unit agnesse fixed integration dst load transport mutation quick core matrix pointer" },
       { { "unknown.bin" }, "full", "static unit agnesse fixed integration dst load transport quick core matrix pointer" },
     }
     for _, case in ipairs(cases) do
@@ -93,5 +97,23 @@ describe("改动集验证计划", function()
       end
       assert.are.equal(case[3], table.concat(required, " "), case[1][1])
     end
+  end)
+
+  it("实机档位由 device_receipt 的逐档位传递闭包单一真源决定", function()
+    local function real_tiers(path)
+      local required = {}
+      for _, item in ipairs(verification.plan({ path }).items) do
+        if item.required and (item.id == "quick" or item.id == "core" or item.id == "matrix" or item.id == "pointer") then
+          required[#required + 1] = item.id
+        end
+      end
+      return table.concat(required, " ")
+    end
+    for _, path in ipairs({ "tools/smoke.lua", "tools/device_lane.lua", "tools/seam.lua" }) do
+      assert.are.equal("quick core matrix pointer", real_tiers(path), path)
+    end
+    assert.are.equal("core", real_tiers("client/test/ui/core_live_playtest.lua"))
+    assert.are.equal("matrix", real_tiers("client/test/ui/hud_playtest.lua"))
+    assert.are.equal("pointer", real_tiers("tools/pointer_input.ps1"))
   end)
 end)

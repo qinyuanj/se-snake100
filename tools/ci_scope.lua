@@ -108,6 +108,7 @@ local function scan_direct_deps(root, rel_file, src, depth)
 
   local function classify_call(loader, word, last_pos)
     local p = skip_space(nc, last_pos + 1)
+    if nc:sub(p, p) == "=" and nc:sub(p + 1, p + 1) ~= "=" then return end
     local parens = code:sub(p, p) == "("
     local lit = parens and skip_space(nc, p + 1) or p
     if WORDS[loader] == "code" then
@@ -150,13 +151,15 @@ local function scan_direct_deps(root, rel_file, src, depth)
       elseif kind == "env" then
         local p = skip_space(nc, last + 1)
         local ch = nc:sub(p, p)
-        if ch == "." then
-          local member = code:match("^%.%s*([%a_][%w_]*)", p)
-          if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
-        elseif ch == "[" then
-          local key = read_str(src, skip_space(nc, p + 1))
-          if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
-        else mark("环境传递: " .. word) end
+        if not (ch == "=" and nc:sub(p + 1, p + 1) ~= "=") then
+          if ch == "." then
+            local member = code:match("^%.%s*([%a_][%w_]*)", p)
+            if WORDS[member] == "loader" then mark("间接加载: " .. word .. "." .. member) end
+          elseif ch == "[" then
+            local key = read_str(src, skip_space(nc, p + 1))
+            if key == nil or WORDS[key] == "loader" then mark("动态索引加载") end
+          else mark("环境传递: " .. word) end
+        end
       end
     end
   end

@@ -5,7 +5,8 @@ local json = require("dkjson")
 
 local M = {}
 local FORMULAS = "common/arena_rules/formulas.lua"
-local TOOLS = { "tools/smoke.lua", "tools/device_lane.lua", "tools/deploy.lua", "tools/editor.lua" }
+local TOOLS = { "tools/smoke.lua", "tools/device_lane.lua", "tools/device_receipt.lua",
+  "tools/playtest_pointer.lua", "tools/deploy.lua", "tools/editor.lua" }
 
 function M.asset_exports(root)
   local files = {}
@@ -16,30 +17,55 @@ function M.asset_exports(root)
   return files
 end
 
-local function inputs(root, opts)
-  local dependencies = graph.new_graph(root)
-  local paths = {}
-  for _, path in ipairs(TOOLS) do paths[path] = true end
-  local entries = { "client/main.lua", "server/main.lua" }
+local function matrix_scenes(root)
+  local names = {}
+  for _, name in ipairs(assert(seam.list_files(root .. "/client/test/ui"), "缺少 UI 试玩目录")) do
+    local scene = name:match("^([%w_]+)_playtest%.lua$")
+    if scene and scene ~= "core_live" then names[#names + 1] = scene end
+  end
+  table.sort(names)
+  assert(#names > 0, "缺少 UI 试玩场景")
+  return names
+end
+
+local function tier_entries(root, tier, scenes)
+  local entries, extras = {}, {}
+  for _, path in ipairs(TOOLS) do entries[#entries + 1] = path end
+  entries[#entries + 1] = "client/main.lua"
+  entries[#entries + 1] = "server/main.lua"
   for _, name in ipairs(assert(seam.list_files(root .. "/server/_trigger"), "缺少地图触发器目录")) do
     if name:match("%.lua$") then entries[#entries + 1] = "server/_trigger/" .. name end
   end
-  if opts.tier == "core" then
+  if tier == "core" then
     entries[#entries + 1] = "client/test/ui/core_live_playtest.lua"
-  elseif opts.tier == "matrix" then
-    for _, scene in ipairs(opts.scenes) do
+  elseif tier == "matrix" then
+    for _, scene in ipairs(scenes or matrix_scenes(root)) do
       entries[#entries + 1] = "client/test/ui/" .. scene .. "_playtest.lua"
     end
-  elseif opts.tier == "pointer" then
-    paths["tools/playtest_pointer.lua"], paths["tools/pointer_input.ps1"] = true, true
+  elseif tier == "pointer" then
+    entries[#entries + 1] = "tools/playtest_pointer.lua"
+    extras["tools/pointer_input.ps1"] = true
   end
-  for _, path in ipairs(M.asset_exports(root)) do paths[path] = true end
+  return entries, extras
+end
+
+function M.tier_paths(root, tier, scenes)
+  local paths = {}
+  local entries, extras = tier_entries(root, tier, scenes)
+  local dependencies = graph.new_graph(root)
   for _, entry in ipairs(entries) do
     local closure = dependencies.closure(entry)
     assert(not closure.uncertain, closure.reason)
     for path in pairs(closure.paths) do paths[path] = true end
   end
+  for path in pairs(extras) do paths[path] = true end
+  for _, path in ipairs(M.asset_exports(root)) do paths[path] = true end
   paths[FORMULAS] = nil
+  return paths
+end
+
+local function inputs(root, opts)
+  local paths = M.tier_paths(root, opts.tier, opts.scenes)
   local sorted = {}
   for path in pairs(paths) do sorted[#sorted + 1] = path end
   table.sort(sorted)
@@ -56,6 +82,7 @@ end
 
 function M.content(root, opts, environment)
   assert(present(environment.map_id) and present(environment.editor_cli), "缺少实机环境")
+  assert(present(environment.sdk_version), "缺少实机 SDK 版本")
   assert(opts.expect_mode == "dev" or opts.expect_mode == "prod", "缺少构建模式")
   local labels = {}
   for index, viewport in ipairs(opts.viewports or {}) do labels[index] = viewport.label end
@@ -63,7 +90,7 @@ function M.content(root, opts, environment)
     opts.screenshot and "shot" or "log", table.concat(opts.scenes or {}, ","), table.concat(labels, ",") }, ":")
   local files = inputs(root, opts)
   local viewport = opts.tier ~= "matrix" and environment.viewport or ""
-  local sdk = environment.sdk_version or ""
+  local sdk = environment.sdk_version
   local digest = sha256.hex(json.encode({ probe, opts.expect_mode, environment.map_id,
     environment.editor_cli, sdk, viewport, files }))
   return { digest = digest, files = files, probe = probe, tier = opts.tier, mode = opts.expect_mode,
@@ -81,14 +108,24 @@ local function passed(report)
     and report.summary.errorCount == 0 and report.summary.warningCount == 0, "实机未通过或无断言")
 end
 
+function M.window_incomplete(trace)
+  if type(trace) ~= "table" then return true end
+  local fresh = type(trace.freshness) == "table" and trace.freshness or nil
+  local fresh_status = fresh ~= nil and tostring(fresh.status or "") or ""
+  local active_or_done = fresh_status == "FRESH_COMPLETE" or fresh_status == "FRESH_INCOMPLETE"
+  return trace.runWindowComplete == false or trace.windowComplete == false
+    or (fresh_status ~= "" and not active_or_done) or (fresh ~= nil and fresh.hasRunBegin == false)
+end
+
 local function session(report, mode, seen)
   local current = report.play_session
   assert(type(report.previous_session) == "string" and present(current) and not seen[current]
     and current ~= report.previous_session and current == report.final_session, "旧会话或中途切换")
   seen[current] = true
   local trace = report.trace
-  assert(trace.playSession == current and trace.windowComplete == true and trace.freshness.hasRunBegin == true
-    and trace.summary.errorCount == 0 and trace.summary.warningCount == 0, "原始日志不属于已通过会话")
+  assert(trace.playSession == current and trace.windowComplete == true and not M.window_incomplete(trace)
+    and trace.freshness.hasRunBegin == true and trace.summary.errorCount == 0
+    and trace.summary.warningCount == 0, "原始日志不属于已通过会话")
   local dev = mode == "dev"
   local actual = (report.pointer or report).mode
   assert(actual.server_gm_enabled == dev and actual.client_gm_enabled == dev, "构建模式错配")

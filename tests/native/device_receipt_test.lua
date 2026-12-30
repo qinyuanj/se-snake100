@@ -37,10 +37,14 @@ describe("实机内容与回执", function()
     write("common/rules.lua", 'require("common.protocol"); require("common.arena_rules.formulas")')
     write("common/protocol.lua", "return 1")
     write("common/arena_rules/formulas.lua", "return 2")
-    write("tools/smoke.lua", "return {}")
-    write("tools/device_lane.lua", "return {}")
-    write("tools/deploy.lua", "return {}")
-    write("tools/editor.lua", "return {}")
+    write("tools/seam.lua", "return {}")
+    write("tools/playtest_pointer.lua", 'require("tools.seam")')
+    write("tools/smoke.lua", 'require("tools.seam"); require("tools.playtest_pointer")')
+    write("tools/device_receipt.lua", 'require("tools.seam")')
+    write("tools/device_lane.lua", 'require("tools.seam"); require("tools.device_receipt"); '
+      .. 'require("tools.deploy"); require("tools.editor")')
+    write("tools/deploy.lua", 'require("tools.seam")')
+    write("tools/editor.lua", 'require("tools.seam")')
     write("data/CustomAsset.lua", "return { model = 5 }")
   end)
 
@@ -54,7 +58,8 @@ describe("实机内容与回执", function()
     write("common/arena_rules/formulas.lua", "return 4")
     write("client/test/ui/core_live_playtest.lua", "return 5")
     assert.are.equal(baseline, digest())
-    for _, path in ipairs({ "client/assets.lua", "common/protocol.lua", "tools/smoke.lua",
+    for _, path in ipairs({ "client/assets.lua", "common/protocol.lua", "tools/smoke.lua", "tools/seam.lua",
+      "tools/playtest_pointer.lua", "tools/device_receipt.lua",
       "client/view/visual_config.lua", "client/gate/api.lua", "common/rules.lua", "data/CustomAsset.lua",
       "tools/device_lane.lua", "tools/deploy.lua", "tools/editor.lua" }) do
       local original = assert(seam.read_file(root .. "/" .. path))
@@ -137,6 +142,34 @@ describe("实机内容与回执", function()
     assert.is_nil(verify())
     receipt = nil
     assert.is_nil(verify())
+  end)
+
+  it("正式签发与独立核验都拒绝缺失 SDK 版本和未完成的运行窗口", function()
+    local content = device.content(root, opts, environment)
+    local report = passing(content, "new")
+    local raw = json.encode(report)
+    local receipt = device.issue(content, raw)
+    local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
+      receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
+    for _, invalid in ipairs({ false, "", "   " }) do
+      local broken = { map_id = environment.map_id, editor_cli = environment.editor_cli,
+        viewport = environment.viewport, sdk_version = invalid ~= false and invalid or nil }
+      assert.has_error(function() device.content(root, opts, broken) end)
+      assert.is_nil(device.verify(root, { "--expect-mode", "dev" }, broken, receipt, raw, authority))
+    end
+    for _, alter in ipairs({
+      function(value) value.runWindowComplete = false end,
+      function(value) value.windowComplete = false end,
+      function(value) value.windowComplete, value.runWindowComplete = true, false end,
+    }) do
+      local changed = passing(content, "new")
+      alter(changed.trace)
+      local changedRaw = json.encode(changed)
+      assert.has_error(function() device.issue(content, changedRaw) end)
+      local ok, reason = device.verify(root, { "--expect-mode", "dev" }, environment, receipt, changedRaw, authority)
+      assert.is_nil(ok)
+      assert.matches("原始日志", reason)
+    end
   end)
 
   it("即使有来源也拒绝缺失、旧会话、错配、热调、未校验和空断言", function()

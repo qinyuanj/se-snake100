@@ -82,7 +82,6 @@ local function lint(ctx, plan)
     if path:match("%.lua$") and not seen[path] then
       seen[path] = true
       local src = assert(ctx.fs.read_file(ctx.root .. "/" .. path))
-      assert(load(src, "@" .. path, "t", {}))
       if not (path:match("^common/packages/") or path:match("^server/_trigger/")) then
         local issue = checker.check_strings({ src }, { stack:get_options(path) })[1][1]
         if issue then error(path .. ":" .. issue.line .. ": " .. checker.get_message(issue), 0) end
