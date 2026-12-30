@@ -18,6 +18,40 @@ def plan(*paths, event="pull_request"):
 
 
 class Gate(unittest.TestCase):
+    def test_deep_and_special_lanes_cannot_substitute_other_successes(self):
+        from tools.verification_gate import check_results, targets
+        document = plan(event="schedule")
+        load = "tests/integration/performance_test.lua"
+        self.assertEqual(targets(document, "load"), {load})
+        self.assertEqual(targets(document, "integration") | {load}, set(document["files"]["integration"]))
+        self.assertNotIn(load, targets(document, "integration"))
+        transport = targets(document, "transport")
+        self.assertIn("tests/native/slow", " ".join(transport))
+        self.assertTrue({"tests/verification", "tests/agnesse", "capabilities"} <= transport)
+        with self.assertRaises(ValueError):
+            targets(document, "tla")
+        from tools.verify_ci import mutation_results
+        with self.assertRaises(ValueError):
+            check_results(document, "mutation", mutation_results(
+                "AgNesse 定向变异已捕获 ACCOUNT-RETRY-ONCE：预期 1，实际 2\nSlim 断开"))
+
+    def test_exploration_evidence_requires_every_sample_and_assertion(self):
+        from tools.verification_gate import check_results
+        from tools.verify_ci import explore
+        document = plan("server/gate/persistence.lua")
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            results = explore(document, Path(folder))
+            check_results(document, "dst", results)
+            self.assertEqual(results[0]["executed"], 64)
+            self.assertGreaterEqual(results[0]["count"], 64)
+            with self.assertRaises(ValueError):
+                check_results(plan(event="schedule"), "dst", results)
+            for invalid in ({"count": 0}, {"executed": 63}, {"failure_id": "expect:once:SIZE"},
+                            {"seeds": []}, {"error": "bridge interrupted"}):
+                with self.assertRaises(ValueError):
+                    check_results(document, "dst", [{**results[0], **invalid}])
+
     def test_stage_recomputes_plan_and_checks_fixed_counts(self):
         from tools.verify_ci import run_lane
         from tools.verification_gate import check_results

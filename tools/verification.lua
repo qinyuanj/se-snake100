@@ -73,6 +73,7 @@ function M.plan(paths, event, root)
   add("matrix", "L4", flags.matrix, "布局、画幅或素材")
   add("pointer", "L4", flags.pointer, "输入或窗口交互，需人工签核")
   return { version = 1, domain = domain, route = route, items = items, paths = paths, profiles = profiles,
+    dst_budget = event == "schedule" and 1024 or 64,
     cold = event ~= nil and event ~= "pull_request" }
 end
 

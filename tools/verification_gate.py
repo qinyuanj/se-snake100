@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from .agnesse.scenarios import SCENARIOS
 from .verification_runner import digest
 from .verify import validate
 
@@ -12,6 +13,9 @@ LANES = {
     "special": ("mutation", "tla"),
     "deep": ("dst", "load", "integration", "transport"),
 }
+RACE = "specs/exploration/payment-race.json"
+LOAD = "tests/integration/performance_test.lua"
+PYTHON_SUITES = {"tests/verification", "tests/agnesse"}
 
 
 def require(condition, message):
@@ -25,6 +29,21 @@ def positive(number):
 
 def targets(document, item):
     files = document["files"]
+    if item == "dst":
+        return {RACE}
+    if item == "load":
+        return {LOAD}
+    if item == "integration":
+        running_load = any(entry["id"] == "load" and entry["required"] for entry in document["plan"]["items"])
+        return set(files[item]) - ({LOAD} if running_load else set())
+    if item == "transport":
+        return set(files[item]) | PYTHON_SUITES | {"capabilities"}
+    if item == "mutation":
+        identities = {scenario.id for scenario in SCENARIOS}
+        for scenario in SCENARIOS:
+            for fixed in scenario.fixed:
+                identities.add(f"{fixed.seed_file}/expect:{fixed.assertion}:{fixed.field}")
+        return identities
     if item == "static":
         return {*files[item], "emmy"}
     if item == "unit":
@@ -40,6 +59,11 @@ def check_results(document, item, results):
             f"{item} 用例集合不完整或重复")
     for row in results:
         require(row.get("cached") is False and positive(row.get("count")), f"{item} 复用缓存或空断言")
+        if item == "dst":
+            budget = document["plan"]["dst_budget"]
+            require(positive(budget) and row["budget"] == row["executed"] == len(row["seeds"]) == budget
+                    and row["seeds"][0] == row["seed"] and row["count"] == row["assertions"] >= budget
+                    and row["failure_id"] is False and "error" not in row, "探索失败或少跑")
         if item in ("agnesse", "fixed"):
             require(positive(row.get("cases")) and row["cases"] == document["files"][item]["cases"],
                     f"{item} 未执行完整清单")
