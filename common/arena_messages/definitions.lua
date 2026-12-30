@@ -187,7 +187,7 @@ local SHOP_ITEM_SCHEMA = t_obj({
   { "at_max_level", T_BOOL }, { "unavailable", T_BOOL, true },
 })
 local LOCAL_PLAYER_SCHEMA = t_obj({
-  { "entity_id", EID }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
+  { "entity_id", EID, true }, { "account_id", ACC_ID }, { "gold_beans", COUNT }, { "paradise_coins", COUNT },
   { "lifetime_revive_count", COUNT }, { "session_revive_count", COUNT },
   { "upgrades", t_obj({
     { "SNAKE_BODY", LEVEL }, { "SPEED", LEVEL }, { "SIZE", LEVEL }, { "MAGNET", LEVEL }, { "REVIVE_TIME_CARD", LEVEL },

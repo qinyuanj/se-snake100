@@ -152,7 +152,7 @@ function Snapshot.create(state, local_account_id)
     effects = collect_entries(state.effects, true, fill_effect_row),
   }
   local session = local_account_id ~= nil and state.sessions[local_account_id] or nil
-  if session ~= nil and session.entity_id ~= nil then
+  if session ~= nil then
     local local_player = { upgrades = {}, shop = {} }
     fill_local_player(local_player, state, local_account_id, session, nil)
     snapshot.local_player = local_player
@@ -343,7 +343,7 @@ function Snapshot.write_wire(state, seq, local_account_id, encoder)
   )
   if use_aoi and session ~= nil then session.aoi_effects, session.aoi_effects_next = session.aoi_effects_next, session.aoi_effects end
   encoder:end_effects()
-  if session ~= nil and session.entity_id ~= nil then
+  if session ~= nil then
     fill_local_player(encoder.local_player_row, state, local_account_id, session, encoder)
     encoder:add_local_player()
   end
