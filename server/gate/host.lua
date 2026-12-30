@@ -320,8 +320,9 @@ local function enqueue_board_refresh(s, board, limit, in_task)
   local function attempt(lim, push_all)
     local function needed() return active_session == s and (push_all or next(st.waiting) ~= nil) end
     local public_limit = lim ~= FULL_LEADERBOARD and lim or nil
+    local recipients = push_all and s.players or st.waiting
     local ok, snap, err, index = s.persistence:read_leaderboard(board, public_limit, needed,
-      lim == FULL_LEADERBOARD or next(s.players) ~= nil)
+      lim == FULL_LEADERBOARD or next(s.players) ~= nil, recipients)
     if active_session ~= s then return false, nil, "not_mounted" end
     if not ok or not snap then return false, nil, err end
     if snap.data_version < st.last_version then return false, nil, "stale_leaderboard_version" end
@@ -333,7 +334,6 @@ local function enqueue_board_refresh(s, board, limit, in_task)
     if not msg then return false, nil, enc_err end
     if not needed() then return false, nil, "leaderboard_stale" end
     st.last_version, st.cache = snap.data_version, lim == FULL_LEADERBOARD and cache or nil
-    local recipients = push_all and s.players or st.waiting
     if lim == FULL_LEADERBOARD then st.waiting = {} end
     local failure
     for _, ep in pairs(recipients) do

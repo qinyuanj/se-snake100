@@ -355,6 +355,21 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     same({ ranked = false, value = 0, rank_unavailable = true }, latest().self_entry)
   end)
 
+  it("小房强制刷新越过公开榜边界且在线账号全部命中后提前停页", function()
+    local player = fake:make_player("mine")
+    for i = 1, 1000 do kills_s.data[("far-%04d"):format(i)] = 10000 - i * 2 end
+    kills_s.data.mine = 9701
+    acc_s.data.mine = HH.make_account_record(0, 0, nil, 0, 9701)
+    ok_t(Host.mount())
+    HH.spawn_board_player(fake, player)
+    adv_s(fake)
+    local before = cnt(kills_s, "GetCurrentPage")
+    local ok, msg, err = Host.refresh_leaderboard(KILLS, 10)
+    ok_t(ok, err)
+    same({ 10, 2 }, { #msg.entries, cnt(kills_s, "GetCurrentPage") - before })
+    same({ ranked = true, rank = 150, value = 9701 }, HH.latest_player_leaderboard(fake, player, KILLS).self_entry)
+  end)
+
   it("运维广播拒绝含本人行的整包，刷新返回值不得污染后续接收者", function()
     kills_s.data.first = 9
     ok_t(Host.mount())
