@@ -1710,8 +1710,11 @@ local function write_panel_states(s, view)
   if s.color_panel ~= nil then s.color_panel:Update(view) end
   local prev_waiting = s.revive_waiting
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
+  local shop_closed = false
   if s.revive_panel ~= nil then
+    local shopping = s.revive_panel:view().shop_source == "color"
     local revive = s.revive_panel:Update(view)
+    shop_closed = shopping and revive.shop_source ~= "color"
     waiting = revive.visible and revive.shop_source ~= "color"
   end
   if waiting and not prev_waiting and s.death_hold_active and view.local_player ~= nil and view.local_player.revive ~= nil then
@@ -1742,7 +1745,7 @@ local function write_panel_states(s, view)
   local release = s.release_capture
     or ((waiting or not in_arena) and s.move_input ~= nil and s.move_input.active)
   local skill = snake and snake.held_skill or nil
-  local changed = in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
+  local changed = shop_closed or in_arena ~= s.in_arena or confirmed ~= s.color_confirmed or waiting ~= s.revive_waiting
     or intent ~= s.panel_intent or release ~= s.release_capture or skill ~= s.held_skill
   s.in_arena, s.color_confirmed, s.revive_waiting = in_arena, confirmed, waiting
   s.panel_intent, s.release_capture, s.held_skill = intent, release, skill

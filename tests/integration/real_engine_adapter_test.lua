@@ -858,6 +858,32 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
   end)
 
+  it("预购未付先入场，战斗中迟到回执不重开商城，下一次复活使用新等级", function()
+    boot(ACC_AUTO, { host = true, gm_mount = true })
+    fake:advance_time(SNAP_DT)
+    click("color_open_shop_button", false, DT)
+    click("revive_shop_SIZE_button", false, DT)
+    click("revive_shop_back_button", false, DT)
+    click("color_3_card", false, "snap")
+    eq(0, H.find_snake(latest_snap(), "acc-1").attributes.size_tier)
+    local commerce = fake.commodity_service
+    eq(1, #commerce.prompt_calls)
+    for _ = 1, 2 do commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, fake.local_player) end
+    fake:advance_time(SNAP_DT)
+    expect_ui({ "hud_card_bg", true, "revive_modal_mask", false, "color_modal_mask", false })
+    eq(1, latest_snap().local_player.upgrades.SIZE)
+    eq(0, H.find_snake(latest_snap(), "acc-1").attributes.size_tier)
+    drive_revive(false)
+    adv(0.4)
+    click("revive_open_shop_button", false, DT)
+    expect_ui({
+      "revive_shop_countdown_value", true, "revive_shop_SIZE_level", "1/30",
+      "revive_shop_SIZE_button", { TouchEnabled = true },
+    })
+    eq(1, H.find_snake(drive_revive(true), "acc-1").attributes.size_tier)
+    expect_ui({ "hud_card_bg", true, "revive_modal_mask", false })
+  end)
+
   it("选色往返永久强化不入场，满级禁购、待付跨页保留，到账后点击选色出生", function()
     fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, { SPEED = 30 })
     boot(AUTO, { host = true })
