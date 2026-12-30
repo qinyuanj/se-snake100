@@ -32,6 +32,7 @@ local function make_snap(o, wait)
     rv = {
       remaining_ticks = rv[1], total_ticks = rv[3] or 240, available_modes = rv[2] or { MODES.FREE },
       death_x_m = rv[4], death_y_m = rv[5],
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
     }
   end
   local shop = o.shop

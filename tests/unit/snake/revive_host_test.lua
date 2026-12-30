@@ -98,6 +98,7 @@ local function make_snap(seq, tick, alive, opts)
     local rem = opts.remaining_ticks
     if rem == nil then rem = 180 end
     lp.revive = { death_x_m = opts.death_x_m or 0, death_y_m = opts.death_y_m or 0, remaining_ticks = rem,
+      death_cause = "FireRing", pre_death_score = 57, pre_death_segments = 5, pre_death_held_skill = "DisguiseMine",
       total_ticks = opts.total_ticks or 240, available_modes = { MODES.FREE, MODES.PARADISE_COIN, MODES.KEEP_REVIVE } }
   end
   return ArenaHelpers.make_snapshot({ seq = seq, tick = tick, snakes = snakes, local_player = lp })

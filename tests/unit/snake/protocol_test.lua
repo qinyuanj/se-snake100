@@ -267,6 +267,7 @@ describe("双端协议与安全编解码", function()
         upgrades = { SNAKE_BODY = 2, SPEED = 5, SIZE = 3, MAGNET = 4, REVIVE_TIME_CARD = 1 },
         revive = {
           remaining_ticks = 240, total_ticks = 300, death_x_m = 1, death_y_m = 2,
+          death_cause = "InkBomb", pre_death_score = 42, pre_death_segments = 4, pre_death_held_skill = "FireRing",
           available_modes = { "free", "paradise_coin", "keep_revive" },
         },
       },

@@ -77,6 +77,39 @@ local function verify_revived(sim, old_id, tick, mode, snake_exp, seg_cnt, lp_ex
 end
 
 describe("server.arena 公开门面：阵亡与免费复活", function()
+  it("火环击杀后免费回场再空手阵亡，复用同一编码器只下发当次损失", function()
+    local sim = H.stage_skill_cast(Core.Simulation.new, {
+      caster_account = "caster", skill = Protocol.SKILLS.FIRE_RING, cast = false,
+      spawns = {
+        { account_id = "caster", x_m = 0, y_m = 0, heading_rad = 0 },
+        { account_id = "acc-1", x_m = 0, y_m = 5.5, heading_rad = -0.05 },
+      },
+    })
+    local death_tick = SPAWN_TICK + PROT_TICKS
+    H.step_to(sim, death_tick - 3)
+    H.with_gm_enabled(function()
+      assert(sim:submit_gm("acc-1", H.gm_message(1, "grow", "score.set", { value = 37 }), death_tick - 2))
+      sim:step()
+      assert(sim:submit_gm("acc-1", H.gm_message(2, "hold", "skill.grant", { skill = "InkBomb" }), death_tick - 1))
+      sim:step()
+    end)
+    H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 37, held_skill = "InkBomb" })
+    assert(H.submit_cast(sim, "caster", 3, Protocol.SKILLS.FIRE_RING, death_tick))
+    sim:step()
+    local encoder = Protocol.SnapshotEncoder.new()
+    local first = assert(Protocol.decode(sim:write_snapshot_wire(1, "acc-1", encoder)))
+    H.assert_fields(first.local_player.revive, {
+      death_cause = "FireRing", pre_death_score = 37, pre_death_segments = 3, pre_death_held_skill = "InkBomb",
+    })
+    local revived = H.step_until_revive(sim, "acc-1")
+    H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 10, held_skill = H.NIL, buffs = FRESH_BUFFS })
+    H.kill_at(sim, "acc-1", revived + 1)
+    local second = assert(Protocol.decode(sim:write_snapshot_wire(2, "acc-1", encoder)))
+    H.assert_fields(second.local_player.revive, {
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1, pre_death_held_skill = H.NIL,
+    })
+  end)
+
   it("阵亡后移除蛇体进入等待态，local_player.revive 暴露死亡坐标、公式倒计时与全部复活模式并可编解码", function()
     local sim, _, dead_id, player = dead_sim()
     assert.are.same({}, sim:snapshot("acc-1").snakes)

@@ -57,6 +57,7 @@ local function make_snap(seq, state, skill, score, x, y, omit)
   if state == "revive" then
     rev = {
       remaining_ticks = 90, total_ticks = 180, death_x_m = x or 0, death_y_m = y or 0, available_modes = { "free" },
+      death_cause = "wall", pre_death_score = 10, pre_death_segments = 1,
     }
   end
   if not omit and state ~= "left" then

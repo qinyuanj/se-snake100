@@ -199,6 +199,8 @@ local LOCAL_PLAYER_SCHEMA = t_obj({
   { "revive", t_obj({
     { "remaining_ticks", TICKS }, { "total_ticks", TICKS },
     { "death_x_m", COORD }, { "death_y_m", COORD }, { "available_modes", t_arr(REVIVE_MODE_ENUM, 3) },
+    { "death_cause", DEATH_CAUSE_ENUM }, { "pre_death_score", COUNT },
+    { "pre_death_segments", t_int(1, LIMITS.MAX_SEGMENTS) }, { "pre_death_held_skill", SKILL_ENUM, true },
   }), true },
   { "last_input_seq", t_int(0, LIMITS.MAX_SEQ), true },
 })
