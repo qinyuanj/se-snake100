@@ -1231,34 +1231,72 @@ describe("真实引擎宿主接入与入口启动", function()
 
   it("技能道具三处共用原色图与职能角标", function()
     boot(ACC_AUTO)
-    local message = make_snap(1)
-    message.pickups = {
-      { entity_id = 81, pickup_kind = SKILLS.INK_BOMB, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = 4, y_m = 2 },
+    local attack, trap, defense, boost = { 255, 99, 54 }, { 186, 116, 255 }, { 255, 214, 70 }, { 42, 224, 183 }
+    local colors = {
+      InkBomb = attack, FireRing = attack, Scalpel = attack,
+      DisguiseMine = trap, MudSwamp = trap, AutoTurret = trap, GoldenBell = defense,
+      SpeedBoots = boost, Giantize = boost, Vacuum = boost,
     }
-    fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(message)))
-    adv(SNAP_DT)
-    local ground = req("skill_scene_1", true)
-    local icon = req("skill_scene_1_icon", true)
-    local function check_bomb(node, badge)
-      eq("official://image/16577", node.Image)
+    local scene, world, hud = req("skill_scene_1"), req("skill_scene_1_icon"), req("skill_cast_icon")
+    local count, casts = #engine.nodes, collect_cmds(MSG.CAST_SKILL)
+    local function check_icon(node, skill)
+      eq(SKILL_UI[skill][2], node.Image, skill)
       eq(node.Size.x, node.Size.y)
       ok_t(node.Visible and node.Size.x > 0 and not node.TouchEnabled)
       same(rgba_t({ 255, 255, 255 }), node.Color)
-      eq(node, badge.Parent)
-      ok_t(badge.Visible and not badge.TouchEnabled)
+      local badge = req(node.Name .. "_mark_1")
       eq("official://image/11018", badge.Image)
-      same(rgba_t({ 255, 99, 54 }), badge.Color)
+      same(rgba_t(colors[skill]), badge.Color, skill)
+      local strokes = {}
+      for _, layer in ipairs(engine.nodes) do
+        if layer.Parent == node and layer.Visible then
+          local size = node.Size.x
+          ok_t(not layer.TouchEnabled and layer.Size.x > 0 and layer.Size.y > 0)
+          ok_t(layer.Position.x >= 0 and layer.Position.x + layer.Size.x <= size)
+          ok_t(layer.Position.y >= 0 and layer.Position.y + layer.Size.y <= size)
+          strokes[#strokes + 1] = string.format("%s:%.3f:%.3f:%.3f:%.3f", layer.Image,
+            layer.Position.x / size, layer.Position.y / size, layer.Size.x / size, layer.Size.y / size)
+        end
+      end
+      ok_t(badge.Visible and badge.Parent == node and #strokes >= 3)
+      return table.concat(strokes, ";")
     end
-    eq("EUISceneNode", ground.unit_type)
-    eq(ground, icon.Parent)
-    same({ true, 4, 2 }, { ground.Visible, ground.Position.x, ground.Position.z })
-    check_bomb(icon, req("skill_scene_1_icon_mark_1"))
-    snap(2, nil, SKILLS.INK_BOMB, nil, SNAP_DT)
-    same({ true, 0, 0 }, { ground.Visible, ground.Position.x, ground.Position.z })
-    ok_t(ground.Position.y > 1)
-    check_bomb(icon, req("skill_scene_1_icon_mark_1"))
-    assert_skill_ui(SKILLS.INK_BOMB)
-    check_bomb(req("skill_cast_icon"), req("skill_cast_icon_mark_1"))
+    eq("EUISceneNode", scene.unit_type)
+    eq(scene, world.Parent)
+    local specs, seen = require("tests.support.skill_ui_expectations").list, {}
+    for index, spec in ipairs(specs) do
+      local seq, skill = index * 4, spec.id
+      local message = make_snap(seq)
+      message.pickups = {
+        { entity_id = 80 + index, pickup_kind = skill, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = 4, y_m = 2 },
+      }
+      fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(message)))
+      adv(SNAP_DT)
+      same({ true, 4, 2, false }, { scene.Visible, scene.Position.x, scene.Position.z, hud.Visible }, skill)
+      local shape = check_icon(world, skill)
+      assert.is_nil(seen[shape], skill .. " 与其他技能轮廓相同")
+      seen[shape] = skill
+      snap(seq + 1, nil, skill, nil, SNAP_DT)
+      same({ true, 0, 0 }, { scene.Visible, scene.Position.x, scene.Position.z })
+      ok_t(scene.Position.y > 1)
+      assert_skill_ui(skill)
+      eq(shape, check_icon(world, skill))
+      eq(shape, check_icon(hud, skill))
+      local replacement = specs[index % #specs + 1].id
+      snap(seq + 2, nil, replacement, nil, SNAP_DT)
+      assert_skill_ui(replacement)
+      eq(check_icon(hud, replacement), check_icon(world, replacement))
+      click_skill_btn()
+      eq(replacement, casts[index].skill)
+      ok_t(scene.Visible and hud.Visible)
+      local cleared = make_snap(seq + 3)
+      if replacement == SKILLS.DISGUISE_MINE then cleared.placed = { H.disguise_mine() } end
+      fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(cleared)))
+      adv(SNAP_DT)
+      same({ false, false, "", count }, { scene.Visible, hud.Visible, hud.Image, #engine.nodes }, replacement)
+    end
+    Boot.dispose()
+    for _, node in ipairs(engine.nodes) do ok_t(node.removed_from_parent, node.Name) end
   end)
 
   it("技能按钮拒写期间切换或清空技能，恢复时只应用最新值", function()

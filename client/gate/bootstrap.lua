@@ -745,8 +745,8 @@ function SceneSkills.sync(handle, desc, units)
   local pool = handle._factory._scene_skills
   if not pool then return end
   local skill = desc.pickup_kind or desc.skill
-  local marks = T.SKILL_MARKS[skill]
-  if not marks then return SceneSkills.release(handle) end
+  local spec = T.SKILLS[skill]
+  if not spec then return SceneSkills.release(handle) end
   local slot = handle._skill_scene
   local acquired = not slot
   if acquired then
@@ -754,9 +754,9 @@ function SceneSkills.sync(handle, desc, units)
     handle._skill_scene = slot
   end
   if slot.skill ~= skill then
-    slot.icon:set_image(desc.icon_id)
+    slot.icon:set_image(spec.icon)
     for index, node in ipairs(slot.marks) do
-      local layer = marks[index]
+      local layer = spec.marks[index]
       if layer then
         local left, top, width, height = UiKit.Layout.skill_mark_rect(layer, UiKit.Layout.SCENE_SKILL_SIZE)
         node:set_image(layer[1])

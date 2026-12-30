@@ -55,19 +55,7 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 
 local PanelBase = {}
 
--- 10 种头顶技能单一真源：名称与官方图标均由此派生，供 HUD 与 GM 共用。
-local SKILL_SPECS = {
-  { "InkBomb", "墨汁炸弹", ASSET.ICON_INK_BOMB }, { "FireRing", "火环", ASSET.ICON_FIRE_RING },
-  { "MudSwamp", "泥巴沼泽", ASSET.ICON_MUD_SWAMP }, { "AutoTurret", "自动炮台", ASSET.ICON_AUTO_TURRET },
-  { "Scalpel", "手术刀", ASSET.ICON_SCALPEL }, { "GoldenBell", "金钟罩", ASSET.ICON_GOLDEN_BELL },
-  { "Vacuum", "吸尘器", ASSET.ICON_VACUUM }, { "SpeedBoots", "飞毛腿", ASSET.ICON_SPEED_BOOTS },
-  { "Giantize", "巨大化", ASSET.ICON_GIANTIZE }, { "DisguiseMine", "伪装地雷", ASSET.ICON_DISGUISE_MINE },
-}
-PanelBase.SKILL_LIST, PanelBase.SKILL_NAMES, PanelBase.SKILL_ICONS = {}, {}, {}
-for i, s in ipairs(SKILL_SPECS) do
-  PanelBase.SKILL_LIST[i] = { id = s[1], label = s[2], icon = s[3] }
-  PanelBase.SKILL_NAMES[s[1]], PanelBase.SKILL_ICONS[s[1]] = s[2], s[3]
-end
+PanelBase.SKILL_LIST = Tokens.SKILL_SPECS
 
 -- 预热常用整数与倒计时文本，确保面板 Update/Relayout 热路径零表构造、零字符串拼接。
 local NUMBER_CACHE, TENTHS_CACHE, PAIR_CACHE = {}, {}, {}
@@ -76,7 +64,10 @@ for t = 0, 600 do TENTHS_CACHE[t] = tostring(math.floor(t / 10)) .. "." .. tostr
 
 ---@param skill string?
 ---@return string?
-function PanelBase.skill_name(skill) return PanelBase.SKILL_NAMES[skill] or skill end
+function PanelBase.skill_name(skill)
+  local spec = Tokens.SKILLS[skill]
+  return spec and spec.label or skill
+end
 
 ---@generic T
 ---@param backing T
