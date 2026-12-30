@@ -42,6 +42,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field account table
 
 ---@class SnakeHostSession
+---@field random_int fun(lower: integer, upper: integer): integer
 ---@field accumulator_s number
 ---@field outbound_seq integer
 ---@field attaching integer
@@ -861,7 +862,7 @@ local function init_session(s, builder)
     }
   end
   s.leaderboard_worker = s.persistence:mount_leaderboard_worker(builder, {
-    run_nonce = tostring(math.random(1, 2147483647)), ports = s.transaction_ports,
+    run_nonce = tostring(s.random_int(1, 2147483647)), ports = s.transaction_ports,
     is_session_active = function() return active_session == s end,
     player_epoch = function(aid) return s.players[aid] end,
     account_guard = function(aid)
@@ -939,12 +940,14 @@ local SessionRoot = Spoke.Epoch.extend("ServerSessionRoot", {
   init = function(root, builder) return init_session(root.session, builder) end,
 })
 
+---@param random_int? fun(lower: integer, upper: integer): integer
 ---@return boolean, string?
-function Host.mount()
+function Host.mount(random_int)
   if active_session then return true end
   if mounting_session then return false, "host_unavailable" end
   local root = SessionRoot.new()
   local s = {
+    random_int = random_int or math.random,
     accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, leaderboard_time_s = 0,
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
     snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},

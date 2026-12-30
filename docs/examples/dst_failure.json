@@ -1,0 +1,11 @@
+{
+  "seed": 197,
+  "initial": { "account_id": "replay", "revives": 6 },
+  "events": [
+    { "at_ms": 0, "op": "buy", "product": "SIZE" },
+    { "at_ms": 1, "op": "store", "outcome": "UNKNOWN", "pause_ms": 5 },
+    { "at_ms": 2, "op": "pay", "product": "SIZE" },
+    { "at_ms": 7, "op": "expect", "id": "twice", "field": "SIZE", "value": 2 }
+  ],
+  "choices": [1, 1, 1, 2]
+}
