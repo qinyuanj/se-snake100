@@ -5,6 +5,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local ClientApp = require("client.gate.api")
 local ArenaViewApi = require("client.arena_view.api")
 local UiKit = require("client.arena_panels.api")
+local HUD_NODE_COUNT = require("tests.support.skill_ui_expectations").hud_node_count
 local Spoke = require("common.packages.spoke.api")
 
 local T, BS, fields = UiKit.Tokens, ClientApp.Bootstrap, ArenaHelpers.assert_fields
@@ -188,7 +189,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
   it("create_hud 组装 5 行 HUD 并按引擎左下原点换算双分辨率坐标", function()
     local panel = mount_hud()
-    assert.is_true(BS.view() == nil and #ui.created == 33 and ui.created[1].Name == CARD)
+    assert.is_true(BS.view() == nil and #ui.created == HUD_NODE_COUNT and ui.created[1].Name == CARD)
     for _, n in ipairs(ui.created) do assert.are.same(Z0, n.Anchor, n.Name) end
     assert_nodes(HUD_SPECS, 0)
     local before, ok = #ui.created, panel:Relayout(1920, 1080)
@@ -210,7 +211,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
       if panel ~= nil then own(panel) end
       if persistent then
         assert.is_true(panel == nil and attempts > 0 and type(err) == "string"
-          and #ui.created == 33 and ui.removed == 33)
+          and #ui.created == HUD_NODE_COUNT and ui.removed == HUD_NODE_COUNT)
         for _, n in ipairs(ui.created) do assert.is_nil(n.Parent) end
       else
         assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 232)

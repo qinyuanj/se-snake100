@@ -81,4 +81,16 @@ end
 Tokens.ASSET_META[Tokens.ASSET.ICON_PARADISE_COIN] = { w = 156, h = 156, icon = true }
 Tokens.ASSET_META[Tokens.ASSET.ICON_GOLD_BEAN] = { w = 156, h = 156, icon = true }
 
+local ink = rgb(25, 30, 48)
+Tokens.SKILL_MARKS = {
+  InkBomb = {
+    { Tokens.ASSET.CIRCLE, rgb(255, 99, 54), 0, 0, 16, 16 },
+    { Tokens.ASSET.CIRCLE, ink, 3, 5, 9, 9 },
+    { Tokens.ASSET.BLOCK, ink, 6, 3, 4, 3 },
+    { Tokens.ASSET.CIRCLE, ink, 10, 2, 3, 3 },
+    { Tokens.ASSET.CIRCLE, Tokens.COLOR.TINT_WHITE, 5, 7, 2, 2 },
+  },
+}
+Tokens.SKILL_MARK_COUNT = #Tokens.SKILL_MARKS.InkBomb
+
 return Tokens
