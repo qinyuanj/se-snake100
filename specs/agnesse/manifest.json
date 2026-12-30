@@ -2,8 +2,9 @@
   "suite": "ReviveShop",
   "pages": {
     "ReviveShop.PurchasePaidQueue": {
+      "domain": "revive-shop",
       "tag": "purchase-paid-queue",
-      "min_assertions": 8
+      "min_assertions": 12
     }
   }
 }

@@ -10,6 +10,9 @@
 | script | fixtures.Purchase |
 | --- | --- |
 | wait for revive |
+| check | payment panels | 0 |
+| check | saved level; | SIZE | 0 |
+| check | saved level; | SPEED | 0 |
 | buy; | A | SIZE |
 | advance time; | 15.01 |
 | check | receipt at; | 1 | A:false:purchase_timeout |
@@ -19,6 +22,7 @@
 | buy; | B | SPEED |
 | pay; | SPEED |
 | advance time; | 15.01 |
+| check | receipt count | 1 |
 | buy; | C | SPEED |
 | check | receipt at; | 2 | C:false:conflict |
 | check | payment panels | 2 |

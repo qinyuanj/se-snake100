@@ -49,9 +49,9 @@ class Worker:
             if self.failure:
                 raise self.failure
             request_id = next(self.ids)
+            message = json.dumps({"id": request_id, "scene": scene, "op": operation, "args": args},
+                                 ensure_ascii=True, allow_nan=False)
             self.pending[request_id] = reply
-        message = json.dumps({"id": request_id, "scene": scene, "op": operation, "args": args},
-                             ensure_ascii=True, allow_nan=False)
         try:
             with self.write_lock:
                 self.process.stdin.write(message + "\n")

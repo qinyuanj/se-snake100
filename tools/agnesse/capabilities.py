@@ -4,7 +4,7 @@ import shutil
 import tempfile
 
 from results import SpecFailure, execute, require
-from suite import PAGES, REPO, check
+from suite import PAID_QUEUE_PAGE, PAGES, REPO, check, page_file
 
 
 PROBES = REPO / "tests/agnesse/pages"
@@ -73,9 +73,7 @@ def integrity():
         repo = Path(directory)
         folder = repo / PAGES
         shutil.copytree(REPO / PAGES, folder)
-        _, expected = check(repo)
-        (path,) = expected
-        page = folder.joinpath(*path.split(".")).with_suffix(".md")
+        page = page_file(folder, PAID_QUEUE_PAGE)
         original = page.read_text(encoding="utf-8")
         page.unlink()
         expect_rejection(lambda: check(repo), "SPEC_MISSING")
@@ -86,19 +84,22 @@ def integrity():
 
 
 def isolation(evidence):
-    suite, expected = check()
-    (path,) = expected
+    suite, inventory = check()
+    path = PAID_QUEUE_PAGE
+    expected = {path: inventory[path]}
     with tempfile.TemporaryDirectory(prefix="se-agnesse-isolation-") as directory:
         pages = Path(directory)
-        shutil.copytree(REPO / PAGES, pages, dirs_exist_ok=True)
-        source = pages.joinpath(*path.split(".")).with_suffix(".md")
+        suite_file = pages / f"{suite}.md"
+        shutil.copyfile(REPO / PAGES / suite_file.name, suite_file)
+        source = page_file(pages, path)
+        source.parent.mkdir()
+        shutil.copyfile(page_file(REPO / PAGES, path), source)
         second = path + "Repeat"
         shutil.copyfile(source, source.with_stem(source.stem + "Repeat"))
         expected[second] = expected[path]
         sequential = execute(REPO, pages, f"{suite}?suite", evidence, "isolation-sequential")
         sequential.verify(expected)
         require(len(sequential.run["servers"]) == 1, "CAPABILITY_REUSE: 未在同一工作进程重跑购买规格")
-        suite_file = pages / f"{suite}.md"
         header = suite_file.read_text(encoding="utf-8").replace('"type": "suite"', '"type": "suite", "parallel": 2', 1)
         suite_file.write_text(header, encoding="utf-8")
         parallel = execute(REPO, pages, f"{suite}?suite", evidence, "isolation-parallel")

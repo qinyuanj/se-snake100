@@ -91,8 +91,11 @@ def execute(repo, pages, query, evidence=None, label=None):
                 evidence.mkdir(parents=True, exist_ok=True)
                 name = label or query.split("?")[0]
                 shutil.copyfile(log_file, evidence / f"{name}.log")
+                saved = evidence / f"{name}.json"
                 if result_file.is_file():
-                    shutil.copyfile(result_file, evidence / f"{name}.json")
+                    shutil.copyfile(result_file, saved)
+                else:
+                    saved.unlink(missing_ok=True)
         require(result_file.is_file(), f"SPEC_REPORT: AgNesse 没有报告，退出码 {process.returncode}："
                 f"{log_file.read_text(encoding='utf-8', errors='replace')}")
         document = json.loads(result_file.read_text(encoding="utf-8"))
