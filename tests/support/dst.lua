@@ -1,5 +1,6 @@
 local World = require("tests.support.dst_host")
 local Spec = require("tests.support.dst_spec")
+local shrink = require("tests.support.dst_shrink")
 local json = require("dkjson")
 local Dst = {}
 
@@ -16,14 +17,14 @@ local function stream(seed)
   end
 end
 
-local function take(queue, draw, choice)
+local function take(queue, draw, choice, project)
   local ready, earliest = {}, math.huge
   for index, task in ipairs(queue) do
     if task.at_ms < earliest then earliest, ready = task.at_ms, {} end
     if task.at_ms == earliest then ready[#ready + 1] = index end
   end
   local sampled = draw(1, #ready)
-  local rank = choice or sampled
+  local rank = choice or (project and project(queue, ready)) or sampled
   assert(ready[rank], "调度选择超出同刻候选范围")
   return table.remove(queue, ready[rank]), rank
 end
@@ -74,7 +75,7 @@ local function enqueue(world, events, trace)
   return queue
 end
 
-local function drive(world, spec, on_step)
+local function drive(world, spec, on_step, project)
   local trace = {
     version = Spec.VERSION, initial = copy(spec.initial), seed = spec.seed, nonce = world.nonce,
     events = {}, choices = {}, observations = {}, assertions = 0, failure_id = false,
@@ -82,7 +83,7 @@ local function drive(world, spec, on_step)
   local queue, now, draw = enqueue(world, spec.events, trace), 0, stream(spec.seed ~ 0x80000000)
   while #queue > 0 do
     local step = #trace.choices + 1
-    local task, rank = take(queue, draw, spec.choices and spec.choices[step])
+    local task, rank = take(queue, draw, spec.choices and spec.choices[step], project)
     trace.choices[step] = rank
     trace.observations[step] = dispatch(queue, task, world, task.at_ms - now)
     now = task.at_ms
@@ -94,13 +95,17 @@ local function drive(world, spec, on_step)
   return trace
 end
 
-function Dst.run(spec, on_step)
+local function execute(spec, on_step, project)
   Spec.validate(spec)
   local world = World.new(spec.initial, stream(spec.seed))
-  local ok, trace = pcall(drive, world, spec, on_step)
+  local ok, trace = pcall(drive, world, spec, on_step, project)
   world:close()
   if not ok then error(trace, 0) end
   return trace
+end
+
+function Dst.run(spec, on_step)
+  return execute(spec, on_step)
 end
 
 local function same(actual, expected)
@@ -121,6 +126,12 @@ function Dst.replay(trace)
     if not same(actual[key], trace[key]) then error("调度轨迹不一致: " .. key, 0) end
   end
   return actual
+end
+
+function Dst.shrink(trace)
+  local original = Dst.replay(trace)
+  assert(original.failure_id, "只能缩减失败轨迹")
+  return Dst.replay(shrink(original, execute))
 end
 
 function Dst.read(path)

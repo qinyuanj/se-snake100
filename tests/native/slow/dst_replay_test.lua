@@ -17,6 +17,43 @@ describe("DST 独立进程回放", function()
   before_each(function() fs.mkdirp(sandbox) end)
   after_each(function() fs.rmrf(sandbox) end)
 
+  it("缩减删除无关输入和让出，保留同刻反序与原失败，另起进程可回放", function()
+    fs.write_file(input, json.encode({
+      seed = 199, initial = { account_id = "shrink", revives = 6 },
+      events = {
+        { at_ms = 0, op = "observe" },
+        { at_ms = 0, op = "pay", product = "SIZE", delay_ms = 0 },
+        { at_ms = 0, op = "buy", product = "SIZE" },
+        { at_ms = 1, op = "expect", id = "once", field = "SIZE", value = 0 },
+        { at_ms = 2, op = "observe" },
+      },
+      choices = { 3, 2, 2, 1, 1 },
+    }))
+    assert.are.equal(1, (run("run", input, output)))
+    local original = fs.slurp(output)
+    local reduced = sandbox .. "/reduced.json"
+    local code, out = run("shrink", output, reduced)
+    assert.are.equal(1, code, out)
+    local status, result = run("replay", reduced)
+    assert.are.equal(1, status, result)
+    local trace = assert(json.decode(result))
+    assert.are.same({ 199, "expect:once:SIZE", 3, { 2, 1, 1 } },
+      { trace.seed, trace.failure_id, #trace.events, trace.choices })
+    assert.is_nil(trace.events[1].delay_ms)
+    assert.are.same(json.decode(original).events[4], trace.events[3])
+    assert.are.equal(2, (run("shrink", output, output)))
+    assert.are.equal(original, fs.slurp(output))
+    local drift = json.decode(original)
+    drift.failure_id = "expect:other:SIZE"
+    fs.write_file(input, json.encode(drift))
+    local rejected = sandbox .. "/rejected.json"
+    local exit, reason = run("shrink", input, rejected)
+    assert.are.equal(2, exit, reason)
+    assert.matches("failure_id", reason)
+    assert.is_false(fs.exists(rejected))
+    assert.are.same(drift, (json.decode(fs.slurp(input))))
+  end)
+
   it("有效断言返回成功；未知版本、坏选择和多余选择不得冒充成功", function()
     local spec = {
       seed = 0, initial = { account_id = "valid", revives = 0 },
