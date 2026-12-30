@@ -18,6 +18,7 @@ local REASONS = Protocol.REJECTION_REASONS
 ---@field price_icon string
 ---@field price_text string
 ---@field effect_text string
+---@field wrapped_effect string
 
 ---@class ClientReviveShopDef
 ---@field id string
@@ -48,6 +49,8 @@ ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动�
 ReviveConfig.SHOP_PRICE_DIGITS = #tostring(Protocol.LIMITS.MAX_SCORE)
 
 -- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
+local coin_effect = "立即复活，重置本局成长属性，\n仅保留商城永久强化"
+local keep_effect = "跳过倒计时立即复活，\n保留阵亡前全部状态"
 ---@type ClientReviveModeDef[]
 ReviveConfig.MODE_ROWS = {
   {
@@ -55,16 +58,22 @@ ReviveConfig.MODE_ROWS = {
     label = "乐园币复活",
     price_icon = Tokens.ASSET.ICON_PARADISE_COIN,
     price_text = string.format("%d", REVIVE.PARADISE_COIN_REVIVE_PRICE),
-    effect_text = "立即复活，重置本局成长属性，仅保留商城永久强化",
+    wrapped_effect = coin_effect, effect_text = coin_effect:gsub("\n", ""),
   },
   {
     id = REVIVE_MODES.KEEP_REVIVE,
     label = "保级复活",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     price_text = string.format("%d", REVIVE.KEEP_REVIVE_PRICE_GOLD_BEANS),
-    effect_text = "跳过倒计时立即复活，保留阵亡前全部状态",
+    wrapped_effect = keep_effect, effect_text = keep_effect:gsub("\n", ""),
   },
 }
+
+ReviveConfig.MODE_EFFECT_CHARS = 0
+for _, mode in ipairs(ReviveConfig.MODE_ROWS) do
+  local _, chars = mode.effect_text:gsub("[^\128-\191]", "")
+  ReviveConfig.MODE_EFFECT_CHARS = math.max(ReviveConfig.MODE_EFFECT_CHARS, chars)
+end
 
 ---@type ClientReviveShopDef[]
 ReviveConfig.SHOP_ROWS = {

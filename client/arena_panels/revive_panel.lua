@@ -287,6 +287,8 @@ local function layout_nodes(self, sw, sh)
     place_rect(self, row.price_icon, rects.price_icon)
     place_rect(self, row.price, rects.price, frame.subtitle_font)
     place_rect(self, row.effect, rects.effect, frame.body_font)
+    local mode = assert(MODE_ROWS[i])
+    expect(self, row.effect, "set_text", frame.wrap_effect and mode.wrapped_effect or mode.effect_text)
     place_rect(self, row.status, rects.status, frame.caption_font)
     place_rect(self, row.button, rects.button, frame.subtitle_font)
   end

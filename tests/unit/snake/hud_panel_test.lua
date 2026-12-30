@@ -373,14 +373,14 @@ describe("client.arena_panels HUD 面板", function()
       { 1920, 1080, true, {
         { nil, nil, { { "hud_card_bg", 144, 204, 348, 244 }, { "hud_status_bg", 144, 460, 348, 268 },
           { "skill_cast_button", 1764, 948, 108, 108 } } },
-        { 1764, 948, { { "skill_cast_icon", 22, 4, 64, 64 }, { "skill_cast_caption", 8, 72, 92, 32, 24 } } },
+        { 1764, 948, { { "skill_cast_icon", 22, 4, 64, 64 }, { "skill_cast_caption", 4, 72, 100, 32, 24 } } },
       }, true },
       { 1920, 886, true, {
         { nil, nil, { { "hud_card_bg", 144, 168, 284, 196 }, { "hud_status_bg", 144, 372, 284, 212 },
           { "skill_cast_button", 1744, 770, 88, 88 } } },
         { 144, 168, { { "stat_score_caption", 12, 12, 84, 28, 20 }, { "stat_score_value", 104, 12, 168, 28, 23 },
           { "stat_magnet_caption", 12, 156, 84, 28 }, { "stat_magnet_value", 104, 156, 168, 28 } } },
-        { 1744, 770, { { "skill_cast_icon", 20, 4, 48, 48 }, { "skill_cast_caption", 8, 56, 72, 28, 20 } } },
+        { 1744, 770, { { "skill_cast_icon", 20, 4, 48, 48 }, { "skill_cast_caption", 4, 56, 80, 28, 20 } } },
         { 144, 372, { { "status_speed_boots_icon", 12, 12, 28, 28 }, { "status_speed_boots_name", 48, 12, 100, 28, 20 },
           { "status_speed_boots_time", 156, 12, 116, 28 }, { "status_protection_time", 156, 172, 116, 28 } } },
       } },

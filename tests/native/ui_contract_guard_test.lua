@@ -11,6 +11,7 @@ local lfs = require("lfs")
 local VIEWPORTS = {
   { 1920, 1440 }, { 1920, 1199 }, { 1920, 1080 }, { 1280, 720 },
   { 2280, 1080 }, { 2402, 1080 }, { 1920, 886 }, { 720, 1280 },
+  { 960, 540 }, { 800, 480 }, { 2400, 1080 }, { 1920, 1441 },
 }
 local PANEL_FILES = {
   "client/arena_panels/hud_panel.lua", "client/arena_panels/color_panel.lua",
@@ -90,6 +91,19 @@ end
 
 local function overlaps(a, b)
   return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+end
+
+local function assert_text_fits(node, tag)
+  local label = node._label or node
+  assert.is_true(label:is_effectively_visible(), tag .. " " .. label.name)
+  assert.is_true(#label.Text > 0, label.name)
+  local rect, lines = label:world_rect(), 0
+  for line in label.Text:gmatch("[^\n]+") do
+    lines = lines + 1
+    local width = utf8.len(line) * label.FontSize
+    assert.is_true(rect.w >= width, tag .. " " .. label.name .. " 需要 " .. width .. "，实际 " .. rect.w)
+  end
+  assert.is_true(lines > 0 and rect.h >= lines * label.FontSize, tag .. " " .. label.name .. " 行高不足")
 end
 
 local function assert_clean(nodes, sw, sh, label)
@@ -364,7 +378,29 @@ describe("全态 UI 几何与 Token 守卫", function()
     assert.is_nil(read_text("client/gate/bootstrap.lua"):find("set_font_size(20)", 1, true))
   end)
 
-  it("HUD 右下技能按钮在八档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
+  it("平板不放大阅读字阶，施放区按短边锚定并完整显示四字技能名", function()
+    local factory, snap = FakeUiFactory.new(), full_hud_snap()
+    local panel = UiKit.HudPanel.new(factory):Init()
+    snap.snakes[1].held_skill = "DisguiseMine"
+    panel:Update(snap)
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      assert.is_true(panel:Relayout(width, height))
+      local nodes, tag = factory.nodes, width .. "x" .. height
+      local button, caption = nodes.skill_cast_button:world_rect(), nodes.skill_cast_caption
+      assert.are.equal("伪装地雷", caption.Text, tag)
+      if width == 1920 and height >= 1080 then
+        assert.are.equal(24, caption.FontSize, tag)
+        assert.are.equal(28, nodes.stat_score_value.FontSize, tag)
+      end
+      if width == 1920 and height >= 1440 then assert.is_true(button.w >= 144, tag) end
+      assert.is_true(button.w >= 80 and caption:world_rect().w >= 4 * caption.FontSize, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("HUD 右下技能按钮在十二档画幅下满足圆形等比、1:1 原色图标、受控字阶与安全区内不重叠", function()
     local C, ASSET, F = UiKit.Tokens.COLOR, UiKit.Tokens.ASSET, UiKit.Tokens.FONT_SIZE
     local function same_rgba(c, t)
       return type(c) == "table" and c.r == t[1] and c.g == t[2] and c.b == t[3] and c.a == (t[4] or 255)
@@ -444,7 +480,30 @@ describe("全态 UI 几何与 Token 守卫", function()
     panel:dispose()
   end)
 
-  it("复活等待跨八档画幅原地重排，七组图标与完整金额均在安全区内", function()
+  it("复活效果保留完整原文，窄窗内反馈不侵入底部安全带", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.RevivePanel.new(factory):Init()
+    panel:Update(full_revive_snap())
+    local frame, nodes = UiKit.Layout.new_frame(), factory.nodes
+    for _, viewport in ipairs(VIEWPORTS) do
+      local width, height = viewport[1], viewport[2]
+      local tag = width .. "x" .. height
+      assert.is_true(panel:Relayout(width, height))
+      assert.is_true(UiKit.Layout.compute_into(width, height, frame))
+      assert.are.equal(2, #panel:view().modes)
+      for _, mode in ipairs(panel:view().modes) do
+        local effect = nodes["revive_mode_" .. mode.id .. "_effect"]
+        assert.are.equal(mode.effect_text, (effect.Text:gsub("\n", "")))
+        assert_text_fits(effect, tag)
+      end
+      local feedback = nodes.revive_feedback_text:world_rect()
+      assert.is_true(feedback.y + feedback.h <= height - frame.bottom_margin, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
+  it("复活等待跨十二档画幅原地重排，七组图标与完整金额均在安全区内", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.RevivePanel.new(factory):Init()
     local created = factory.create_count

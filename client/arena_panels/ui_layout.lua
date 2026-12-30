@@ -140,7 +140,7 @@ end
 ---@return boolean
 function Layout.compute_into(sw, sh, frame)
   if not valid_resolution(sw) or not valid_resolution(sh) or type(frame) ~= "table" then return false end
-  local raw_scale = math.min(sh / Layout.REFERENCE_HEIGHT, sw / 1728)
+  local raw_scale = math.min(sh / Layout.REFERENCE_HEIGHT, sw / Layout.REFERENCE_WIDTH)
   local scale = math.max(Layout.MIN_SCALE, math.min(Layout.MAX_SCALE, raw_scale))
   local core_scale = math.min(sh / Layout.REFERENCE_HEIGHT, sw / Layout.REFERENCE_WIDTH, 1.0)
   local is_wide, is_portrait = (sw / sh) >= Layout.WIDE_ASPECT, sw < sh
@@ -174,15 +174,15 @@ function Layout.compute_into(sw, sh, frame)
   set_rect(frame.leaderboard_toggle, sw - margin - tw, rtop, tw, th)
 
   -- 左下原生摇杆预留禁区与右下自绘技能按钮区（供 GM 抽屉避让与布局契约校验）、GM 抽屉（锚在 HUD 右侧同顶对齐）与顶部 CoreGui 禁区包络。
-  local joy = round4(math.max(L.JOYSTICK_MIN_SIZE, L.JOYSTICK_SIZE * scale))
-  local sbtn = round4(math.max(L.SKILL_BUTTON_MIN_SIZE, L.SKILL_BUTTON_SIZE * core_scale))
+  local action_scale = math.min(Layout.MAX_SCALE, math.min(sw, sh) / Layout.REFERENCE_HEIGHT)
+  local joy = s4(L.JOYSTICK_SIZE, action_scale, L.JOYSTICK_MIN_SIZE)
+  local sbtn = s4(L.SKILL_BUTTON_SIZE, action_scale, L.SKILL_BUTTON_MIN_SIZE)
   set_rect(frame.joystick, margin, sh - bmargin - joy, joy, joy)
   set_rect(frame.skill_button, sw - margin - sbtn, sh - bmargin - sbtn, sbtn, sbtn)
   local skill_cap_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
   local skill_cap_h = s4(Tokens.FONT_SIZE.SUBTITLE, scale, skill_cap_font + Tokens.GRID)
-  local skill_pad_x = s4(Tokens.SPACE.SM, scale, Tokens.GRID)
   local skill_pad_y = s4(Tokens.GRID, scale, Tokens.GRID)
-  local skill_gap = s4(Tokens.GRID, scale, Tokens.GRID)
+  local skill_gap, skill_pad_x = skill_pad_y, Tokens.GRID
   local skill_cap_y = sbtn - skill_cap_h - skill_pad_y
   local skill_avail_h = skill_cap_y - skill_gap - skill_pad_y
   local skill_icon_sz = math.max(Tokens.SPACE.LG, math.min(sbtn - skill_pad_x * 2, skill_avail_h))
@@ -228,6 +228,7 @@ end
 
 ---@class ClientReviveLayout
 ---@field viewport ClientUiLayoutFrame
+---@field wrap_effect boolean
 ---@field title_font integer
 ---@field subtitle_font integer
 ---@field body_font integer
@@ -261,7 +262,7 @@ function Layout.new_revive_frame(viewport)
     }
   end
   return {
-    viewport = viewport or Layout.new_frame(),
+    viewport = viewport or Layout.new_frame(), wrap_effect = false,
     title_font = 0, subtitle_font = 0, body_font = 0, caption_font = 0,
     screen = rect(),
     countdown_card = rect(), countdown_caption = rect(), countdown_value = rect(),
@@ -374,7 +375,6 @@ function Layout.compute_revive_into(sw, sh, out)
   local shop_title_y = countdown_y + countdown_card_h + gap_lg
   local shop_card_y = shop_title_y + shop_title_h + gap_sm
   local mode_y = shop_card_y + shop_card_h + gap_md
-  local feedback_y = mode_y + mode_card_h + gap_sm
 
   set_rect(out.shop_title, content_x, shop_title_y, inner_w, shop_title_h)
   set_rect(out.shop_card, content_x, shop_card_y, inner_w, shop_card_h)
@@ -436,27 +436,42 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_gap = math.max(base_mode_gap, math.floor(spare / (mode_count - 1) / Tokens.GRID) * Tokens.GRID)
   end
   local mode_inner_w = math.max(1, mode_card_w - card_pad * 2)
+  local wrap_effect = ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
+  if wrap_effect then
+    mode_card_h = mode_card_h + mode_effect_h
+    mode_effect_h = mode_effect_h * 2
+  end
+  local inline = mode_y + mode_card_h + gap_sm + feedback_h > safe_bottom_y
+  if inline then
+    mode_card_h = card_pad * 2 + mode_title_h + mode_effect_h + button_h + card_gap * 2
+  end
+  local feedback_y = mode_y + mode_card_h + gap_sm
   local mode_card_x = content_x
   for i, def in ipairs(ReviveConfig.MODE_ROWS) do
     local row = assert(mode_rows[i])
     set_rect(row.card, mode_card_x, mode_y, mode_card_w, mode_card_h)
-    set_rect(row.label, card_pad, card_pad, mode_inner_w, mode_title_h)
-    local price_y = card_pad + mode_title_h + card_gap
+    local price_y = inline and card_pad or card_pad + mode_title_h + card_gap
     local digits_w = subtitle_font * #def.price_text
-    local icon_x = round4((mode_card_w - mode_price_h - card_gap - digits_w * DIGIT_WIDTH_EM) * 0.5)
-    set_rect(row.price_icon, icon_x, price_y, mode_price_h, mode_price_h)
     local amount_w = round4(digits_w) + Tokens.GRID
+    local icon_x = round4((mode_card_w - mode_price_h - card_gap - digits_w * DIGIT_WIDTH_EM) * 0.5)
+    if inline then icon_x = mode_card_w - card_pad - amount_w - card_gap - mode_price_h end
+    local label_w = inline and icon_x - card_pad - card_gap or mode_inner_w
+    set_rect(row.label, card_pad, card_pad, label_w, mode_title_h)
+    set_rect(row.price_icon, icon_x, price_y, mode_price_h, mode_price_h)
     set_rect(row.price, icon_x + mode_price_h + card_gap, price_y, amount_w, mode_price_h)
     local effect_y = price_y + mode_price_h + card_gap
     set_rect(row.effect, card_pad, effect_y, mode_inner_w, mode_effect_h)
     local status_y = effect_y + mode_effect_h + card_gap
-    set_rect(row.status, card_pad, status_y, mode_inner_w, mode_status_h)
-    local button_y = status_y + mode_status_h + card_gap
-    set_rect(row.button, card_pad, button_y, mode_inner_w, button_h)
+    local mode_status_w = inline and round4(mode_inner_w / 3) or mode_inner_w
+    set_rect(row.status, card_pad, status_y, mode_status_w, inline and button_h or mode_status_h)
+    local button_y = inline and status_y or status_y + mode_status_h + card_gap
+    local button_x = inline and card_pad + mode_status_w + card_gap or card_pad
+    set_rect(row.button, button_x, button_y, mode_card_w - card_pad - button_x, button_h)
     mode_card_x = mode_card_x + mode_card_w + mode_gap
   end
 
   set_rect(out.feedback_text, content_x, feedback_y, inner_w, feedback_h)
+  out.wrap_effect = wrap_effect
   return true
 end
 

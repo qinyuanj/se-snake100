@@ -36,7 +36,7 @@ local HUD_SPECS = {
     { 1764, 24 }, { 108, 108 }, { TouchEnabled = false } },
   { "skill_cast_icon", { 16, 28 }, { 48, 48 }, { Color = C.white }, { 22, 40 }, { 64, 64 } },
   { "skill_cast_caption", { 4, 4 }, { 72, 20 }, { TextColor = C.norm, FontSize = 16 },
-    { 8, 4 }, { 92, 32 }, { FontSize = 24 } },
+    { 4, 4 }, { 100, 32 }, { FontSize = 24 } },
   { "status_speed_boots_icon", { 12, 154 }, { 20, 20 }, { Image = "official://image/14050" }, { 16, 218 }, { 32, 32 } },
   { "status_speed_boots_name", { 36, 152 }, { 80, 24 }, { Text = "飞毛腿", TextColor = C.lbl },
     { 56, 216 }, { 120, 36 } },
