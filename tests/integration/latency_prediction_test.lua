@@ -205,6 +205,123 @@ describe("延迟优化：出生单播、AOI 迟滞、Dead Reckoning、输入缓�
     assert.is_true(ClientApp.Bootstrap.dispose())
     assert.are.equal(created_after_first, world.destroy_count)
   end)
+
+  it("RenderUnit 池复用先写完位姿、缩放与槽1染色再显形，拾取物本体与光环不闪现旧状态", function()
+    local world
+    world, restore_engine = FakeWorld.install(fake)
+    assert.is_true(ClientApp.Bootstrap.init({ local_account_id = "acc-1" }))
+    local fac = assert(ClientApp.Bootstrap.create_visual_factory())
+    assert.is_true(ClientApp.Bootstrap.attach_visual_factory(fac))
+
+    local function push(seq, tick, snakes, pickups)
+      fake:remote(CH.SNAPSHOT):FireAllClients(assert(Protocol.encode_envelope(
+        H.make_snapshot({ seq = seq, tick = tick, snakes = snakes, pickups = pickups })
+      )))
+    end
+    local function pickup_row(id, kind, x_m)
+      return { entity_id = id, pickup_kind = kind, x_m = x_m, y_m = 0, pool = Protocol.PICKUP_POOLS.NATURAL }
+    end
+
+    push(1, 3, { H.make_snake({
+      entity_id = 20, account_id = "acc-2", color_index = 1, x_m = -10, y_m = 0, heading_rad = 0, segments = {},
+    }) }, {})
+    assert.are.equal(1, #world.created)
+    local body = world.created[1]
+    assert.are.equal(ArenaViewApi.Config.MODELS.SnakeHead, body.mesh_id)
+    assert.is_true(body.ModelVisible)
+
+    local transitions = {}
+    world.on_write = function(target, key, value)
+      if key ~= "ModelVisible" or value ~= true then return end
+      local color = target.rendered_color1
+      transitions[#transitions + 1] = {
+        target = target, x = target.Position.x, y = target.Position.y, z = target.Position.z,
+        sx = target.Scale.x, sy = target.Scale.y, sz = target.Scale.z,
+        r = color.r, g = color.g, b = color.b, alpha = target.rendered_alpha,
+      }
+    end
+    local function assert_shown_with_final_state(label)
+      assert.is_true(#transitions > 0, label .. " 应出现 RenderUnit 显形写入")
+      for i = 1, #transitions do
+        local shown, target = transitions[i], transitions[i].target
+        local color = target.rendered_color1
+        assert.is_near(shown.x, target.Position.x, 1e-6, label .. " 显形瞬间 X 必须已是新位姿")
+        assert.is_near(shown.y, target.Position.y, 1e-6, label .. " 显形瞬间 Y 必须已是新位姿")
+        assert.is_near(shown.z, target.Position.z, 1e-6, label .. " 显形瞬间 Z 必须已是新位姿")
+        assert.is_near(shown.sx, target.Scale.x, 1e-6, label .. " 显形瞬间 Scale.x 必须已是新缩放")
+        assert.is_near(shown.sy, target.Scale.y, 1e-6, label .. " 显形瞬间 Scale.y 必须已是新缩放")
+        assert.is_near(shown.sz, target.Scale.z, 1e-6, label .. " 显形瞬间 Scale.z 必须已是新缩放")
+        assert.are.equal(shown.r, color.r, label .. " 显形瞬间不得残留旧槽 1 红色")
+        assert.are.equal(shown.g, color.g, label .. " 显形瞬间不得残留旧槽 1 绿色")
+        assert.are.equal(shown.b, color.b, label .. " 显形瞬间不得残留旧槽 1 蓝色")
+        assert.are.equal(shown.alpha, target.rendered_alpha, label .. " 显形瞬间不得残留旧透明度")
+      end
+    end
+
+    -- 蛇头离镜、属性拾取物以同 mesh(59274) 入镜：本体复用旧蛇头单位，光环新建。
+    push(2, 6, {}, { pickup_row(501, Protocol.PICKUP_KINDS.SPEED_PICKUP, 18) })
+    assert.are.equal(2, #world.created, "本体应复用池内单位，仅光环新建一个 RenderUnit")
+    assert.are.equal(body, world.created[1])
+    assert_shown_with_final_state("SpeedPickup 显形")
+    local blue = ArenaViewApi.Config.APPEARANCE.SpeedPickup.color
+    assert.is_true(body.rendered_color1.r == blue.r and body.rendered_color1.g == blue.g
+      and body.rendered_color1.b == blue.b and math.abs(body.Position.x - 18) < 1e-6)
+    local halo = world.created[2]
+    assert.are.equal(ArenaViewApi.Config.PICKUP_HALO.mesh_id, halo.mesh_id)
+    assert.is_true(halo.ModelVisible)
+
+    -- SpeedPickup → SizePickup 同帧切换：本体与光环均从池中复用，显形前必须完成全部状态写入。
+    transitions = {}
+    push(3, 9, {}, { pickup_row(502, Protocol.PICKUP_KINDS.SIZE_PICKUP, 30) })
+    assert.are.equal(2, #world.created, "同帧切换应 100% 复用池内本体与光环")
+    assert.are.equal(body, world.created[1])
+    assert.are.equal(halo, world.created[2])
+    assert.are.equal(2, #transitions, "本体与光环各自只应显形一次")
+    assert_shown_with_final_state("SizePickup 显形")
+    local green = ArenaViewApi.Config.APPEARANCE.SizePickup.color
+    assert.is_true(body.rendered_color1.r == green.r and body.rendered_color1.g == green.g
+      and body.rendered_color1.b == green.b and math.abs(body.Position.x - 30) < 1e-6)
+    assert.is_true(ClientApp.Bootstrap.dispose())
+  end)
+
+  it("RenderUnit 池存在隔帧旧库存时优先复用旧库存，避免同帧退池即复用", function()
+    local world
+    world, restore_engine = FakeWorld.install(fake)
+    local fac = assert(ClientApp.Bootstrap.create_visual_factory({ meters_to_units = 1 }))
+    local function desc(x_m)
+      return {
+        id = 1, kind = "SnakeSegment", appearance_key = "SnakeSegment",
+        mesh_id = ArenaViewApi.Config.MODELS.SnakeSegment, fallback_mesh_id = ArenaViewApi.Config.SHAPES.sphere.mesh,
+        using_fallback = false, tint_color = true, color = { r = 230, g = 57, b = 70 },
+        alpha = 1, diameter_m = 1, x_m = x_m, y_m = 0, height_m = 0.5,
+      }
+    end
+    local held = {}
+    for i = 1, 3 do held[i] = assert(fac:create(desc(i * 4))) end
+    assert.are.equal(3, #world.created)
+    local function find_unit_at(x_m)
+      for i = 1, #world.created do
+        local unit = world.created[i]
+        if unit.ModelVisible and math.abs(unit.Position.x - x_m) < 1e-6 then return unit end
+      end
+      return nil
+    end
+    for i = 1, 3 do held[i]:destroy() end
+    assert.are.equal(0, world.destroy_count)
+
+    -- 进入下一逻辑帧后，池内 3 个单位均已隔帧隐藏；同帧借出再归还后应改用仍隔帧的旧库存。
+    fac:advance_clock(1 / 60)
+    local first = assert(fac:create(desc(40)))
+    local first_unit = assert(find_unit_at(40), "借出单位必须来自既有池库存并落到新位置")
+    first:destroy()
+    local second = assert(fac:create(desc(44)))
+    local second_unit = assert(find_unit_at(44), "再次借出单位必须来自既有池库存并落到新位置")
+    assert.are_not.equal(first_unit, second_unit, "存在隔帧旧库存时不得同帧退池即复用")
+    assert.are.equal(3, #world.created, "两次借出均应命中对象池，不得新增 CreateUnit")
+    second:destroy()
+    assert.is_true(fac:dispose())
+    assert.are.equal(3, world.destroy_count)
+  end)
 end)
 
 describe("Split Timeline：本地预测和解、远端 Jitter Buffer 与转向表现反馈", function()

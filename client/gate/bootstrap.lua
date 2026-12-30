@@ -509,6 +509,7 @@ end
 ---@field _anim_eid integer?
 ---@field _pivot_to function?
 ---@field _unit_rot_dirty boolean[]
+---@field _halo_unit table?
 local WorldRenderHandle = {}
 WorldRenderHandle.__index = WorldRenderHandle
 
@@ -544,7 +545,7 @@ local function clear_pickup_halo(self, raw_destroy)
   return ok
 end
 
-local function sync_pickup_halo(self, desc, us)
+local function sync_pickup_halo(self, desc, us, defer_show)
   local mesh_id, diam_m, color, height_m, thick_m, alpha = PickupPose.resolve_halo(desc.kind, desc.appearance_key)
   if mesh_id == nil or diam_m == nil or color == nil or height_m == nil or thick_m == nil or alpha == nil then
     clear_pickup_halo(self, false)
@@ -567,7 +568,7 @@ local function sync_pickup_halo(self, desc, us)
     else
       local pos, scale = new_vec3(px, py, pz), new_vec3(sx, sy, sz)
       local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
-        Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = alpha,
+        Position = pos, Scale = scale, ModelVisible = false, ModelAlpha = alpha,
         UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
       })
       if not ok or u == nil then return end
@@ -616,6 +617,7 @@ local function sync_pickup_halo(self, desc, us)
       end
     end
   end
+  if fresh and not defer_show then pcall(write_raw, hu, "ModelVisible", nil, true) end
 end
 
 local function register_animated(handle)
@@ -706,7 +708,7 @@ function WorldRenderHandle:_set_transform(idx, unit, px, py, pz, sx, sy, sz)
   end
 end
 
-function WorldRenderHandle:update(desc)
+function WorldRenderHandle:update(desc, defer_show)
   local mesh_ch, units, p, fb = false, self._units, desc.mesh_id, desc.fallback_mesh_id
   local unit_meshes = self._unit_meshes
   if p ~= self._mesh_id or fb ~= self._fallback_mesh_id or self._applied_mesh_id == nil then
@@ -751,7 +753,7 @@ function WorldRenderHandle:update(desc)
     self._anim_cal, self._anim_x, self._anim_z, self._anim_eid = cal, desc.x_m or 0, desc.y_m or 0, desc.entity_id
     register_animated(self)
     self:_apply_pickup_pose(self._factory._anim_time_s or 0)
-    sync_pickup_halo(self, desc, us)
+    sync_pickup_halo(self, desc, us, defer_show)
     return
   end
   unregister_animated(self)
@@ -851,6 +853,7 @@ release_unit_to_pool = function(fac, u, pos, scale, mesh_id, rot_dirty)
     return destroy_raw_unit(u)
   end
   -- SE 池化约束：不修改 Name（防 Duplicated UnitID revoking），仅隐藏并按同 mesh 桶复用。
+  -- 回收入池即隐藏，借出时保持隐藏，待位姿、缩放与槽 1 染色全部写完后再显形。
   pcall(write_raw, u, "ModelVisible", nil, false)
   local buckets = fac._pool_buckets
   local bucket = buckets[mesh_id]
@@ -861,6 +864,7 @@ release_unit_to_pool = function(fac, u, pos, scale, mesh_id, rot_dirty)
   fac._pool_seq = (fac._pool_seq or 0) + 1
   bucket[#bucket + 1] = {
     unit = u, pos = pos, scale = scale, mesh_id = mesh_id, seq = fac._pool_seq, rot_dirty = rot_dirty == true,
+    released_frame = fac._frame or 0,
   }
   fac._pool_size = (fac._pool_size or 0) + 1
   while fac._pool_size > (fac._pool_capacity or RENDER_POOL_CAPACITY) do
@@ -873,12 +877,21 @@ acquire_pooled_unit = function(fac, mesh_id)
   if fac == nil or fac._disposing == true or type(mesh_id) ~= "string" or mesh_id == "" then return nil end
   local buckets = fac._pool_buckets
   local bucket = buckets ~= nil and buckets[mesh_id] or nil
-  if bucket == nil or #bucket == 0 then return nil end
-  local entry = bucket[#bucket]
-  bucket[#bucket] = nil
+  local count = bucket ~= nil and #bucket or 0
+  if count == 0 then return nil end
+  -- 优先借出上一逻辑帧前已隐藏结算的实例，避开同帧退池即复用的引擎复制竞态；无隔帧库存时回退末尾实例保持零新建。
+  local frame, picked = fac._frame or 0, nil
+  for i = 1, count do
+    if (bucket[i].released_frame or -1) < frame then
+      picked = i
+      break
+    end
+  end
+  picked = picked or count
+  local entry = bucket[picked]
+  if picked == count then bucket[count] = nil else table.remove(bucket, picked) end
   fac._pool_size = math.max(0, (fac._pool_size or 1) - 1)
   fac._pool_hits = (fac._pool_hits or 0) + 1
-  pcall(write_raw, entry.unit, "ModelVisible", nil, true)
   return entry
 end
 
@@ -973,6 +986,7 @@ end
 ---@field _successful_creates integer?
 ---@field _prewarm_idx integer?
 ---@field _prewarm_done boolean?
+---@field _frame integer?
 ---@field create fun(self: ClientWorldRenderFactory, desc: table): ClientWorldRenderHandle?
 ---@field advance_clock fun(self: ClientWorldRenderFactory, dt: number)
 ---@field step_animations fun(self: ClientWorldRenderFactory, dt: number)
@@ -1039,6 +1053,7 @@ local function step_visual_prewarm(fac, dt)
         fac._pool_seq = (fac._pool_seq or 0) + 1
         bucket[#bucket + 1] = {
           unit = u, pos = pos, scale = scale, mesh_id = mesh_id, seq = fac._pool_seq, rot_dirty = false,
+          released_frame = -1,
         }
         fac._pool_size = (fac._pool_size or 0) + 1
       end
@@ -1052,6 +1067,7 @@ local function step_visual_prewarm(fac, dt)
 end
 
 local function advance_visual_clock(fac, dt)
+  fac._frame = (fac._frame or 0) + 1
   if not is_finite(dt) or dt <= 0 then return end
   fac._anim_time_s = (fac._anim_time_s or 0) + dt
 end
@@ -1117,7 +1133,7 @@ local function create_render_handle(fac, desc)
       local pos, scale = new_vec3(0, 0, 0), new_vec3(isx, isy, isz)
       -- 禁用静态优化（eggy-se-perf）：客户端动态渲染实体需实时移动与旋转。
       local ok, u = pcall(fac._world.CreateUnit, fac._world, "RenderUnit", {
-        Position = pos, Scale = scale, ModelVisible = true, ModelAlpha = 1,
+        Position = pos, Scale = scale, ModelVisible = false, ModelAlpha = 1,
         UseSkinList = false, CastShadow = false, IsStaticOptimization = false, Parent = fac._parent,
       })
       if ok and u ~= nil then
@@ -1130,10 +1146,12 @@ local function create_render_handle(fac, desc)
       end
     end
   end
-  if #h._units == 0 or not pcall(h.update, h, desc) then
+  if #h._units == 0 or not pcall(h.update, h, desc, true) then
     destroy_handle_raw(h)
     return nil
   end
+  for i = 1, #h._units do pcall(write_raw, h._units[i], "ModelVisible", nil, true) end
+  if h._halo_unit ~= nil then pcall(write_raw, h._halo_unit, "ModelVisible", nil, true) end
   fac._successful_creates = (fac._successful_creates or 0) + 1
   return h
 end
@@ -2470,7 +2488,7 @@ function Bootstrap.create_visual_factory(options)
   return {
     _parent = o.parent, _world = world, _meters_to_units = m2u,
     _anim_time_s = 0, _animated_handles = {}, _cframe12_new = cf12_new,
-    _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0,
+    _pool_buckets = {}, _pool_capacity = RENDER_POOL_CAPACITY, _pool_size = 0, _pool_seq = 0, _frame = 0,
     _pool_failed_destroy = nil, _disposing = false,
     _create_unit_count = 0, _pool_hits = 0, _pool_misses = 0, _pool_evicts = 0,
     _successful_creates = 0, _prewarm_idx = 1, _prewarm_done = false,
