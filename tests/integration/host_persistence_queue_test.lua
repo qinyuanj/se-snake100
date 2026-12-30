@@ -352,6 +352,23 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     assert.is_nil(latest().self_entry)
   end)
 
+  it("运维广播拒绝含本人行的整包，刷新返回值不得污染后续接收者", function()
+    kills_s.data.first = 9
+    ok_t(Host.mount())
+    local ok, message = Host.refresh_leaderboard(KILLS)
+    ok_t(ok)
+    message.self_entry = { ranked = true, rank = 1, value = 9, display_name = "甲" }
+    assert.is_false(Host.broadcast(message))
+    eq(0, #fake:outbound(CH.LEADERBOARD))
+    message.entries[1].value = 1234
+    local second = fake:make_player("second")
+    HH.spawn_board_player(fake, second)
+    adv_s(fake)
+    local latest = HH.latest_player_leaderboard(fake, second, KILLS)
+    eq(9, latest.entries[1].value)
+    same({ ranked = false, value = 0 }, latest.self_entry)
+  end)
+
   it("榜单跨页同分停页、64 页硬上限拦截，及百人出生共享在途缓存与昵称免读库", function()
     local limit, exp = 100, {}
     kills_s.reverse_ties = true

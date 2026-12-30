@@ -228,6 +228,9 @@ end
 local function send_msg(s, message, player, is_broadcast)
   if not s then return false, "not_mounted" end
   if not is_broadcast and not player then return false, "invalid_player" end
+  if is_broadcast and type(message) == "table" and message.self_entry ~= nil then
+    return false, Protocol.ERRORS.INVALID_FIELD
+  end
   local env, err = encode_envelope(message)
   if not env then return false, err end
   local remote = s.outbound[message.channel]
@@ -1082,7 +1085,10 @@ function Host.refresh_leaderboard(board, limit)
     return false, nil, "invalid_leaderboard_limit"
   end
   local max_e = Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES
-  return enqueue_board_refresh(s, board, (limit == nil or limit >= max_e) and FULL_LEADERBOARD or limit, false)
+  local ok, message, err = enqueue_board_refresh(s, board, (limit == nil or limit >= max_e) and FULL_LEADERBOARD or limit, false)
+  if not ok or not message then return ok, message, err end
+  local public, invalid = Protocol.validate_message(message)
+  return public ~= nil, public, invalid
 end
 
 ---@return string
