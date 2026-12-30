@@ -233,6 +233,7 @@ UiNode.__index = UiNode
 
 -- 统一逻辑左上原点换算为引擎左下原点：顶层节点相对屏高，容器子节点相对父容器高。
 local function apply_position(ad)
+  if ad._parent_adapter and ad._parent_adapter._list then return true end
   local parent, layout = ad._parent_adapter, ad._factory._layout
   local ch = parent ~= nil and parent._height or (layout ~= nil and layout.height or 0)
   local x, y = ad._logical_x, ad._logical_y
@@ -361,7 +362,7 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   local node = fac:_create_unit(unit_type, values)
   if node == nil then return nil end
   local ad = setmetatable({
-    _factory = fac, _node = node, _parent_adapter = p_ad,
+    _factory = fac, _node = node, _parent_adapter = p_ad, _list = unit_type == "EUIListView",
     _logical_x = 0, _logical_y = 0, _width = 0, _height = 0, _fields = {}, _stretch = stretch,
   }, UiNode)
   if p_ad ~= nil then
@@ -371,7 +372,19 @@ local function create_unit_node(fac, unit_type, name, opts, def_z, values, col, 
   return ad
 end
 
-function EuiUiFactory:create_container(n, o) return create_unit_node(self, "EUILayout", n, o, T.Z.HUD_BG, {}) end
+function EuiUiFactory:create_container(name, opts)
+  if not (opts and opts.scroll) then return create_unit_node(self, "EUILayout", name, opts, T.Z.HUD_BG, {}) end
+  local direction = Enums and Enums.EUIScrollDirection
+  return create_unit_node(self, "EUIListView", name, opts, T.Z.MODAL_CONTENT, {
+    ScrollDirection = direction and direction.Vertical, ScrollEnabled = true, ClippingEnabled = true,
+    TouchEnabled = true, BounceEnabled = false, ItemsMargin = 0, BackgroundOpacity = 0,
+  })
+end
+
+function UiNode:reset_scroll()
+  if self._node.ScrollToPercent then return pcall(self._node.ScrollToPercent, self._node, 0, 0, false) end
+  return true
+end
 
 function EuiUiFactory:create_label(name, opts)
   local o, E = type(opts) == "table" and opts or {}, Enums

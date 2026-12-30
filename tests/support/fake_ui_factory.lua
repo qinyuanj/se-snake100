@@ -163,7 +163,14 @@ function Factory:_create(kind, name, opts)
   return node, opts
 end
 
-function Factory:create_container(name, options) return (self:_create("EUILayout", name, options)) end
+function Factory:create_container(name, options)
+  if not (options and options.scroll) then return (self:_create("EUILayout", name, options)) end
+  local node = self:_create("EUIListView", name, options)
+  node.ScrollEnabled, node.ClippingEnabled, node.TouchEnabled = true, true, true
+  return node
+end
+
+function Node:reset_scroll() self.scroll_percent = 0 end
 
 function Factory:create_label(name, options)
   local node, opts = self:_create("EUITextLabel", name, options)
