@@ -11,17 +11,17 @@ local rows = {
 }
 local axes = { { key = "x", label = "水平 " }, { key = "y", label = "垂直 " } }
 
-local function button(panel, name, text, click)
+local function button(panel, menu, name, text, click)
   local colors = Tokens.COLOR
-  local node = PanelBase.create_button(panel, name, {
+  local node = PanelBase.create_button(panel, menu.prefix .. name, {
     color = colors.GM_BTN, press_color = colors.GM_BTN_PRESS, text_color = colors.HUD_TEXT,
-    z_order = Tokens.Z.HUD_ACCENT,
+    z_order = menu.layer,
   }, text, "slot", true)
   assert(node:on_click(function()
-    if panel._disposed or not panel._visible:now() then return end
+    if panel._disposed or not menu.enabled or not panel._visible:now() then return end
     click()
     PanelBase.bump(panel._revision)
-    panel._factory:_flush_panel()
+    if panel._factory._flush_panel then panel._factory:_flush_panel() else PanelBase.sync(panel) end
   end), name)
   return node
 end
@@ -34,11 +34,14 @@ local function adjust(panel, menu, key, step)
   panel._factory.change_preferences(next_pref)
 end
 
-function Settings.Init(panel)
-  local menu = { open = false, rows = {}, axes = {} }
-  menu.toggle = button(panel, "btn_settings", "设置", function() menu.open = not menu.open end)
+function Settings.Init(panel, selecting)
+  local menu = {
+    open = false, rows = {}, axes = {}, selecting = selecting,
+    prefix = selecting and "color_" or "", layer = selecting and Tokens.Z.MODAL_LABEL or Tokens.Z.HUD_ACCENT,
+  }
+  menu.toggle = button(panel, menu, "btn_settings", "设置", function() menu.open = not menu.open end)
   for index, row in ipairs(rows) do
-    menu.rows[index] = button(panel, row[1], row[5], function()
+    menu.rows[index] = button(panel, menu, row[1], row[5], function()
       if not menu.open then return end
       local next_pref = Layout.preferences(panel._frame.preferences)
       next_pref[row[2]] = next_pref[row[2]] == row[3] and row[4] or row[3]
@@ -48,23 +51,23 @@ function Settings.Init(panel)
   for index, axis in ipairs(axes) do
     local name = "pref_" .. axis.key
     menu.axes[index] = {
-      label = PanelBase.create_label(panel, name .. "_text", nil, Tokens.COLOR.HUD_TEXT, true,
-        Tokens.FONT_SIZE.BUTTON, "center", Tokens.Z.HUD_ACCENT, ""),
-      minus = button(panel, name .. "_minus", "－", function() adjust(panel, menu, axis.key, -Layout.OFFSET_STEP) end),
-      plus = button(panel, name .. "_plus", "＋", function() adjust(panel, menu, axis.key, Layout.OFFSET_STEP) end),
+      label = PanelBase.create_label(panel, menu.prefix .. name .. "_text", nil, Tokens.COLOR.HUD_TEXT, true,
+        Tokens.FONT_SIZE.BUTTON, "center", menu.layer, ""),
+      minus = button(panel, menu, name .. "_minus", "－", function() adjust(panel, menu, axis.key, -Layout.OFFSET_STEP) end),
+      plus = button(panel, menu, name .. "_plus", "＋", function() adjust(panel, menu, axis.key, Layout.OFFSET_STEP) end),
     }
   end
   return menu
 end
 
 local function place(panel, node, frame, font, index, column)
-  local left, top, width, height = Layout.setting_row(frame, index, column)
+  local left, top, width, height = Layout.setting_row(frame, index, column, panel._settings.selecting)
   PanelBase.place(panel, node, left, top, width, height, font, frame.height)
 end
 
 function Settings.Relayout(panel, menu, frame)
   local font = Layout.Util.scaled_font(Tokens.FONT_SIZE.BUTTON, frame.scale, Layout.MIN_FONT_SIZE)
-  if panel._factory.right_joystick then
+  if not menu.selecting and panel._factory.right_joystick then
     PanelBase.place_rect(panel, panel._factory.right_joystick, frame.joystick, nil, frame.height)
   end
   PanelBase.place_rect(panel, menu.toggle, frame.settings_toggle, font, frame.height)
@@ -80,6 +83,7 @@ function Settings.Relayout(panel, menu, frame)
 end
 
 function Settings.Update(panel, menu, visible)
+  menu.enabled = visible
   if not visible then menu.open = false end
   local expect = PanelBase.expect
   expect(panel, menu.toggle, "set_visible", visible)

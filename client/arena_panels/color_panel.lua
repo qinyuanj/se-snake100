@@ -6,6 +6,7 @@ local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 local ReviveConfig = require("client.arena_panels.revive_config")
+local Settings = require("client.arena_panels.hud_settings")
 
 local COLOR_COUNT = Kernel.Config.PALETTE.COLOR_COUNT
 local LIMITS, PLAYER_KIND = Protocol.LIMITS, Protocol.ENTITY_KINDS.PLAYER
@@ -13,6 +14,7 @@ local expect, place_rect, set_visible_list = PanelBase.expect, PanelBase.place_r
 local scaled_font = Layout.Util.scaled_font
 local REQUIRED_METHODS = { "create_label", "create_image", "create_button" }
 local STATUS_PROMPT, STATUS_PENDING = "点击色卡入场", "正在入场…"
+local HAND_HINT = { right = "左手转向，右手放道具", left = "右手转向，左手放道具" }
 
 local function build_palette_entries(shared_palette)
   if type(shared_palette) ~= "table" then
@@ -103,7 +105,7 @@ function ColorPanel:Init()
     mask, bg,
     cl(self, "color_title", bg, C.TEXT_DARK, true, F.TITLE, "center", Z, "选择蛇体配色", "direct"),
     cl(self, "color_hint", bg, C.TEXT_SUB, false, F.CAPTION, "center", Z,
-      "左手转向，右手放道具", "direct"),
+      HAND_HINT.right, "direct"),
     cl(self, "color_status", bg, C.TEXT_GOLD, true, F.CAPTION, "center", Z, "", "direct_text"),
   }
   for i, def in ipairs(self._m.colors) do
@@ -127,6 +129,7 @@ function ColorPanel:Init()
     local idx = i
 
     local function trigger()
+      if self._settings and self._settings.open then return end
       local e = self._view.colors[idx]
       if not self._disposed and self._visible:now() and e ~= nil and e.enabled and self._m.on_select ~= nil then
         self._m.on_select(idx)
@@ -143,6 +146,7 @@ function ColorPanel:Init()
     z_order = Tokens.Z.MODAL_CONTENT, disabled = true,
   }, ReviveConfig.SHOP_TITLE, "slot", true, self._chrome)
   shop:on_click(function()
+    if self._settings and self._settings.open then return end
     if not self._disposed and self._visible:now() and self._m.shop_ready
       and self._view.pending_color_index == nil and self._m.on_shop then self._m.on_shop() end
   end)
@@ -155,6 +159,7 @@ function ColorPanel:Init()
   self._m.eye = PanelBase.create_image(self, "color_preview_eye", {
     parent = preview[#preview], image = Tokens.ASSET.CIRCLE, color = C.TEXT_DARK, touch_enabled = false, z_order = Z,
   }, "slot", self._chrome)
+  if self._factory.change_preferences then self._settings = Settings.Init(self, true) end
   self._initialized = true
   return self
 end
@@ -162,6 +167,7 @@ end
 local function layout_nodes(self, sw, sh)
   local grid, ch, scale = self._grid, self._chrome, self._frame.scale
   Layout.color_grid(self._frame, grid)
+  if self._settings then Settings.Relayout(self, self._settings, self._frame) end
   local title = scaled_font(Tokens.FONT_SIZE.TITLE, scale, Layout.MIN_FONT_SIZE)
   local caption = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE)
   local button = scaled_font(Tokens.FONT_SIZE.BUTTON, scale, Layout.MIN_FONT_SIZE)
@@ -188,8 +194,15 @@ local function project(self, width, height, visible)
   end
   PanelBase.apply_layout(self, width, height, layout_nodes)
   local view = self._view
+  local mask = visible
+  if self._settings then
+    Settings.Update(self, self._settings, visible and view.pending_color_index == nil)
+    visible = visible and not self._settings.open
+    expect(self, self._chrome[4], "set_text", HAND_HINT[self._frame.preferences.handedness])
+  end
   local disabled, selected = not visible or view.pending_color_index ~= nil, view.selected_color_index
-  set_visible_list(self, self._chrome, visible)
+  expect(self, self._chrome[1], "set_visible", mask)
+  for index = 2, #self._chrome do expect(self, self._chrome[index], "set_visible", visible) end
   for _, part in ipairs(self._m.preview) do expect(self, part, "set_rgba", self._m.tints[selected]) end
   expect(self, self._chrome[6], "set_disabled", disabled or not self._m.shop_ready)
   for i = 1, #self._options do

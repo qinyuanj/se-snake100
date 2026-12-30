@@ -396,11 +396,14 @@ local function persistent_info(frame)
   set_rect(frame.settings_toggle, floor4((frame.width - gmw) / 2), hud_top - gap - gmh, gmw, gmh)
 end
 
-function Layout.setting_row(frame, index, column)
+function Layout.setting_row(frame, index, column, selecting)
   local gap = s4(GAP_SM, frame.scale, Tokens.GRID)
   local height = frame.settings_height
-  local left, width = frame.hud_card.x, frame.hud_card.w
-  if frame.paired_settings then
+  local left, width, start = frame.hud_card.x, frame.hud_card.w, frame.hud_top
+  if selecting then
+    left = floor4((frame.width - width) / 2)
+    start = frame.modal_top + floor4((frame.modal_avail_height - (height + gap) * Layout.SETTINGS_ROWS + gap) / 2)
+  elseif frame.paired_settings then
     if index <= 4 then
       width = floor4((width - gap) / 2)
       left = left + ((index - 1) % 2) * (width + gap)
@@ -409,7 +412,7 @@ function Layout.setting_row(frame, index, column)
       index = index - 2
     end
   end
-  local top = frame.hud_top + (index - 1) * (height + gap)
+  local top = start + (index - 1) * (height + gap)
   if column == "minus" then return left, top, height, height end
   if column == "plus" then return left + width - height, top, height, height end
   if column == "label" then return left + height, top, width - height * 2, height end

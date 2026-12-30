@@ -924,12 +924,20 @@ describe("全态 UI 几何与 Token 守卫", function()
 
   it("选色长名称保留两侧留白，蛇体预览、引导与强化入口原地重排互不遮挡", function()
     local factory = FakeUiFactory.new()
+    local frame = UiKit.Layout.new_frame()
+    factory.layout_frame = frame
+    factory.change_preferences = function(value) frame.preferences = value end
     local panel = UiKit.ColorPanel.new(factory, { palette = ArenaViewApi.Config.PALETTE }):Init()
     panel:Update(nil)
     local count, nodes = factory.create_count, factory.nodes
-    for _, vp in ipairs(VIEWPORTS) do
+    for _, vp in ipairs({ { 844, 390 }, table.unpack(VIEWPORTS) }) do
       local tag = vp[1] .. "x" .. vp[2]
       assert.is_true(panel:Relayout(vp[1], vp[2]))
+      local toggle = nodes.color_btn_settings:world_rect()
+      for _, zone in ipairs({ frame.core_top_left, frame.core_top_right, frame.leaderboard_toggle,
+        nodes.color_modal_bg:world_rect(), nodes.color_open_shop_button:world_rect() }) do
+        assert.is_false(overlaps(toggle, zone), tag .. " 选色设置入口")
+      end
       assert.are.equal("莓果紫红", nodes.color_10_button._label.Text)
       local preview = {}
       for part = 1, 5 do
@@ -952,6 +960,21 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert_text_fits(nodes.color_hint, tag)
       assert_text_fits(nodes.color_status, tag)
       assert_text_fits(nodes.color_open_shop_button, tag, 8)
+      assert.is_true(nodes.color_btn_settings:simulate_click())
+      assert.is_false(nodes.color_1_card:simulate_click())
+      assert.is_false(nodes.color_preview_5:is_effectively_visible())
+      assert.is_false(nodes.color_open_shop_button:is_effectively_visible())
+      local occupied = { toggle, frame.leaderboard_toggle }
+      for _, name in ipairs({ "size", "hand", "density", "caption", "x_minus", "x_text", "x_plus",
+        "y_minus", "y_text", "y_plus" }) do
+        local node = nodes["color_pref_" .. name]
+        local rect = node:world_rect()
+        assert_text_fits(node, tag)
+        for _, other in ipairs(occupied) do assert.is_false(overlaps(other, rect), tag .. name) end
+        occupied[#occupied + 1] = rect
+      end
+      assert.is_true(nodes.color_btn_settings:simulate_click())
+      assert.is_true(nodes.color_preview_5:is_effectively_visible())
       assert.are.equal(count, factory.create_count)
     end
     panel:dispose()

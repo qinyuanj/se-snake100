@@ -2820,6 +2820,9 @@ install_auto_mount = function(builder, s, store)
         preferences:set(fallback)
       end
       s.mirrored = frame.preferences.handedness == "left"
+    elseif slot.key == "color_panel" then
+      fac.change_preferences = change_preferences
+      fac.right_joystick = s.right_joystick
     end
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
