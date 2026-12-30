@@ -279,7 +279,7 @@ local MESSAGE_DEFINITIONS = {
     { "mode", REVIVE_MODE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
   }),
   [MESSAGE_TYPES.PURCHASE_RESULT] = def_msg(CHANNELS.SHOP, {
-    { "request_id", REQ_ID }, { "entity_id", EID }, { "account_id", ACC_ID, true },
+    { "request_id", REQ_ID }, { "entity_id", EID, true }, { "account_id", ACC_ID, true },
     { "product", UPGRADE_ENUM }, { "ok", T_BOOL }, { "reason", REJECT_ENUM, true },
     { "level", LEVEL }, { "max_level", MAX_LEVEL }, { "cost", COUNT },
     { "currency", CURRENCY_ENUM }, { "balance", COUNT }, { "revive_remaining_ticks", TICKS, true },

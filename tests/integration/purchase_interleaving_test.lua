@@ -172,6 +172,49 @@ describe("购买交错时序", function()
     return first, paid
   end
 
+  local upgrades = { UP.SNAKE_BODY, UP.SIZE, UP.SPEED, UP.MAGNET, UP.REVIVE_TIME_CARD }
+
+  local function enter_color()
+    local player = fake:add_player(fake:make_player(ACC))
+    send(player, MT.ENTER_ROOM, "enter", {})
+    HH.advance_snapshots(fake)
+    return player
+  end
+
+  for _, product in ipairs(upgrades) do
+    it(product .. " 仅选色和复活等待可开窗，战斗直发拒绝", function()
+      local player = enter_color()
+      run(player, {
+        { "b", "before", product }, { "c", 1 }, { "p", product },
+        { "r", CH.SHOP, 1, { ok = true, level = 1, product = product } },
+      })
+      send(player, MT.SELECT_COLOR, "color", { color_index = 3 })
+      HH.advance_snapshots(fake)
+      run(player, {
+        { "b", "alive", product }, { "c", 1 },
+        { "r", CH.SHOP, 2, { request_id = "alive", reason = RS.INVALID_STATE } },
+        { "w" }, { "b", "dead", product }, { "c", 2 },
+      })
+    end)
+  end
+
+  for _, mode in ipairs({ MD.PARADISE_COIN, MD.KEEP_REVIVE }) do
+    it(mode .. " 选色与战斗直发均拒绝，仅复活等待可开窗", function()
+      local player = enter_color()
+      run(player, {
+        { "v", "before", mode }, { "c", 0 },
+        { "r", CH.REVIVE, 1, { request_id = "before", reason = RS.INVALID_STATE } },
+      })
+      send(player, MT.SELECT_COLOR, "color", { color_index = 3 })
+      HH.advance_snapshots(fake)
+      run(player, {
+        { "v", "alive", mode }, { "c", 0 },
+        { "r", CH.REVIVE, 2, { request_id = "alive", reason = RS.INVALID_STATE } },
+        { "w" }, { "v", "dead", mode }, { "c", 1 },
+      })
+    end)
+  end
+
   it("已裁超时重放、停售 ID 换商品及大量停售预检失败后追踪去重均不重开", function()
     local p = join()
     local orig, paid = stage_A_B(p)

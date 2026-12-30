@@ -100,7 +100,8 @@ local function build_failure_receipt(aid, rid, quote, reason)
       mode = prod, ok = false, reason = reason,
     }
   end
-  if not quote or not VALID_PRODUCTS[prod] or math.type(quote.entity_id) ~= "integer" or quote.entity_id < min_id then
+  if not quote or not VALID_PRODUCTS[prod] or (not quote.selecting
+    and (math.type(quote.entity_id) ~= "integer" or quote.entity_id < min_id)) then
     return nil
   end
   return {
