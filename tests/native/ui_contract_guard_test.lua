@@ -1394,4 +1394,27 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
     end
   end)
+
+  it("榜单最终几何由 ui_layout 产出，面板只投影消费矩形", function()
+    local L = UiKit.Layout
+    assert.is_function(L.new_leaderboard_grid)
+    local frame, grid, rect = L.new_frame(), L.new_leaderboard_grid(), L.new_rect()
+    assert.is_true(L.compute_into(1920, 1080, frame))
+    L.leaderboard_grid(frame, grid, rect, false)
+    assert.are.equal(grid.body_y + grid.podium_h + grid.gap, grid.list_rect.y)
+    assert.are.equal(grid.self_y - grid.gap - grid.list_rect.y, grid.list_rect.h)
+    assert.are.equal(grid.left, grid.list_rect.x)
+    assert.are.equal(grid.inner, grid.list_rect.w)
+    assert.are.equal(grid.left, grid.title_rect.x)
+    assert.are.equal(grid.podium_w, grid.podium_rects[2].w)
+    assert.are.equal(grid.podium_h, grid.podium_rects[1].h)
+    L.leaderboard_grid(frame, grid, rect, true)
+    assert.are.equal(grid.body_y, grid.list_rect.y)
+    local src = read_text("client/arena_panels/leaderboard_panel.lua")
+    for _, raw in ipairs({ "grid.self_y - grid.gap", "m.podium_h - offset", "math.floor(height / 3)", "m.left + column" }) do
+      assert.is_nil(src:find(raw, 1, true), raw)
+    end
+    assert.is_truthy(src:find("place_rect(self, st.title, m.title_rect", 1, true))
+    assert.is_truthy(src:find("place_rect(self, st.mine, m.self_rect", 1, true))
+  end)
 end)

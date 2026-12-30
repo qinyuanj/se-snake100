@@ -12,7 +12,7 @@ local PLAYER_KIND, NPC_KIND = Protocol.ENTITY_KINDS.PLAYER, Protocol.ENTITY_KIND
 local MAX_ENTRIES, MAX_RANK, MAX_SCORE = LIMITS.MAX_LEADERBOARD_ENTRIES, LIMITS.MAX_RANK, LIMITS.MAX_SCORE
 local MAX_ACCOUNT_ID_BYTES, MAX_DISPLAY_NAME_BYTES = LIMITS.MAX_ACCOUNT_ID_BYTES, LIMITS.MAX_DISPLAY_NAME_BYTES
 
-local expect, place = PanelBase.expect, PanelBase.place
+local expect, place, place_rect = PanelBase.expect, PanelBase.place, PanelBase.place_rect
 local valid_resolution = Layout.Util.valid_resolution
 local number_text, is_int_range = PanelBase.number_text, PanelBase.is_int_range
 local set_visible_list = PanelBase.set_visible_list
@@ -80,7 +80,8 @@ function LeaderboardPanel.new(factory, options)
     platform_boards = PanelBase.readonly(pviews),
   }
   return PanelBase.base(factory, "LeaderboardPanel", REQUIRED_METHODS, {
-    _m = { backing = backing, states = states, metrics = {}, chrome = {}, tabs = {}, rows = {}, podium = {},
+    _m = { backing = backing, states = states, metrics = Layout.new_leaderboard_grid(), chrome = {}, tabs = {},
+      rows = {}, podium = {},
       on_close = options.on_close, on_coins = options.on_coins, battle = Spoke.State.new(false), shown = 0,
       coins = { id = PLATFORM_META.COINS.id, entries = {}, entry_count = 0, revision = Spoke.State.new(0) } },
     _view = PanelBase.readonly(backing), _modal_rect = Layout.new_rect(),
@@ -261,31 +262,27 @@ local function layout_nodes(self, sw, sh, battle)
   local st, m = self._m, self._m.metrics
   Layout.leaderboard_grid(self._frame, m, self._modal_rect, battle)
   place(self, st.mask, 0, 0, sw, sh, nil, sh)
-  PanelBase.place_rect(self, st.bg, self._modal_rect, nil, sh)
-  place(self, st.title, m.left, m.left, m.tf * 3, m.th, m.tf)
-  place(self, st.close, m.left + m.inner - m.close, m.left, m.close, m.th, m.sf)
+  place_rect(self, st.bg, self._modal_rect, nil, sh)
+  place_rect(self, st.title, m.title_rect, m.tf)
+  place_rect(self, st.close, m.close_rect, m.sf)
   for index, tab in ipairs(st.tabs) do
     if not battle or not tab.platform then
-      place(self, tab.button, Layout.tab_left(m, index), m.tab_y, m.tab_w, m.th, m.sf)
+      place_rect(self, tab.button, m.tab_rects[index], m.sf)
     end
   end
   if not battle then
     for index, row in ipairs(st.podium) do
-      local offset = index == 1 and 0 or m.gap
-      local column = index == 1 and 1 or (index == 2 and 0 or 2)
-      local width, height = m.podium_w, m.podium_h - offset
-      place(self, row.card, m.left + column * (width + m.gap), m.body_y + offset, width, height)
-      local stripe = math.floor(height / 3)
-      place(self, row.rank, 0, 0, width, stripe, m.sf)
-      place(self, row.player, 0, stripe, width, stripe, m.sf)
-      place(self, row.value, 0, stripe * 2, width, stripe, m.sf)
+      local cells = m.podium_cells[index]
+      place_rect(self, row.card, m.podium_rects[index])
+      place_rect(self, row.rank, cells[1], m.sf)
+      place_rect(self, row.player, cells[2], m.sf)
+      place_rect(self, row.value, cells[3], m.sf)
     end
   end
-  place(self, st.mine, m.left, m.self_y, m.inner, m.self_h)
-  local line = m.stack_self and m.self_h / 2 or m.self_h
-  place(self, st.rank, m.gap, 0, m.self_rank_w, line, m.sf)
-  place(self, st.value, m.inner - m.self_value_w - m.gap, m.self_h - line, m.self_value_w, line, m.sf)
-  place(self, st.empty, m.left, m.body_y, m.inner, m.rh, m.sf)
+  place_rect(self, st.mine, m.self_rect)
+  place_rect(self, st.rank, m.self_rank_rect, m.sf)
+  place_rect(self, st.value, m.self_value_rect, m.sf)
+  place_rect(self, st.empty, m.empty_rect, m.sf)
 end
 
 function LeaderboardPanel:set_battle(battle)
@@ -332,19 +329,18 @@ local function project_entries(panel, board, battle)
   expect(panel, state.list, "set_visible", count > 0)
   expect(panel, state.content, "set_visible", count > 0)
   if grid.inner and count > 0 then
-    local top = grid.body_y + (first > 0 and grid.podium_h + grid.gap or 0)
-    place(panel, state.list, grid.left, top, grid.inner, grid.self_y - grid.gap - top)
-    place(panel, state.content, nil, nil, grid.inner, count * grid.rh)
+    place_rect(panel, state.list, grid.list_rect)
+    place_rect(panel, state.content, Layout.leaderboard_content(grid, count))
     expect(panel, state.list, "reset_scroll", board.id, count)
   end
   for index = 1, math.max(state.shown, count) do
     local row = state.rows[index]
     project_row(panel, row, index <= count and board.entries[index + first] or nil)
     if grid.inner and index <= count then
-      local top = Layout.row_top(0, grid.rh, index)
-      place(panel, row.rank, 0, top, grid.rank_w, grid.rh, grid.sf)
-      place(panel, row.player, grid.rank_w + grid.gap, top, grid.player_w, grid.rh, grid.sf)
-      place(panel, row.value, grid.inner - grid.value_w, top, grid.value_w, grid.rh, grid.sf)
+      local rank_rect, player_rect, value_rect = Layout.leaderboard_row(grid, index)
+      place_rect(panel, row.rank, rank_rect, grid.sf)
+      place_rect(panel, row.player, player_rect, grid.sf)
+      place_rect(panel, row.value, value_rect, grid.sf)
     end
   end
   state.shown = count

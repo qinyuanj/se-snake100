@@ -621,6 +621,28 @@ local function battle_board(frame, rect, gap)
   set_rect(rect, left, top, width, floor4(math.min(frame.height * BOARD_HEIGHT_RATIO, bottom - top - gap)))
 end
 
+function Layout.new_leaderboard_grid()
+  local rect = Layout.new_rect
+  local tabs, podium, cells = {}, {}, {}
+  for index = 1, 4 do tabs[index] = rect() end
+  for index = 1, 3 do
+    podium[index] = rect()
+    cells[index] = { rect(), rect(), rect() }
+  end
+  return {
+    title_rect = rect(), close_rect = rect(), tab_rects = tabs,
+    podium_rects = podium, podium_cells = cells,
+    self_rect = rect(), self_rank_rect = rect(), self_value_rect = rect(),
+    empty_rect = rect(), list_rect = rect(), content_rect = rect(),
+    row_rank_rect = rect(), row_player_rect = rect(), row_value_rect = rect(),
+  }
+end
+
+local function ensure_leaderboard_rects(grid)
+  if grid.title_rect ~= nil then return end
+  for key, value in pairs(Layout.new_leaderboard_grid()) do grid[key] = value end
+end
+
 function Layout.leaderboard_grid(frame, grid, rect, battle)
   local scale, gap = frame.scale, s4(8, frame.scale, 4)
   if battle then
@@ -629,6 +651,7 @@ function Layout.leaderboard_grid(frame, grid, rect, battle)
     Layout.modal_frame(frame, 1360, 808, rect)
   end
   board_chrome(grid, scale, rect.w, battle)
+  ensure_leaderboard_rects(grid)
   local inner, small, pad = grid.inner, grid.sf, grid.left
   grid.self_value_w = grid.stack_self and (inner - gap * 2) or SELF_VALUE_CHARS * small
   grid.self_rank_w = grid.stack_self and grid.self_value_w or inner - gap * 2 - grid.self_value_w
@@ -638,6 +661,43 @@ function Layout.leaderboard_grid(frame, grid, rect, battle)
   grid.rank_w = small * 3
   grid.value_w = small * 6
   grid.player_w = inner - grid.rank_w - grid.value_w - gap * 2
+  set_rect(grid.title_rect, grid.left, grid.left, grid.tf * 3, grid.th)
+  set_rect(grid.close_rect, grid.left + inner - grid.close, grid.left, grid.close, grid.th)
+  for index = 1, #grid.tab_rects do
+    set_rect(grid.tab_rects[index], Layout.tab_left(grid, index), grid.tab_y, grid.tab_w, grid.th)
+  end
+  for index = 1, #grid.podium_rects do
+    local offset = index == 1 and 0 or gap
+    local column = index == 1 and 1 or (index == 2 and 0 or 2)
+    local width, height = grid.podium_w, grid.podium_h - offset
+    set_rect(grid.podium_rects[index], grid.left + column * (width + gap), grid.body_y + offset, width, height)
+    local stripe = math.floor(height / 3)
+    local cells = grid.podium_cells[index]
+    set_rect(cells[1], 0, 0, width, stripe)
+    set_rect(cells[2], 0, stripe, width, stripe)
+    set_rect(cells[3], 0, stripe * 2, width, stripe)
+  end
+  local line = grid.stack_self and grid.self_h / 2 or grid.self_h
+  set_rect(grid.self_rect, grid.left, grid.self_y, inner, grid.self_h)
+  set_rect(grid.self_rank_rect, gap, 0, grid.self_rank_w, line)
+  set_rect(grid.self_value_rect, inner - grid.self_value_w - gap, grid.self_h - line, grid.self_value_w, line)
+  set_rect(grid.empty_rect, grid.left, grid.body_y, inner, grid.rh)
+  local list_y = battle and grid.body_y or (grid.body_y + grid.podium_h + gap)
+  grid.list_y, grid.list_h = list_y, grid.self_y - gap - list_y
+  set_rect(grid.list_rect, grid.left, list_y, inner, grid.list_h)
+end
+
+function Layout.leaderboard_content(grid, count)
+  set_rect(grid.content_rect, 0, 0, grid.inner, count * grid.rh)
+  return grid.content_rect
+end
+
+function Layout.leaderboard_row(grid, index)
+  local top = Layout.row_top(0, grid.rh, index)
+  set_rect(grid.row_rank_rect, 0, top, grid.rank_w, grid.rh)
+  set_rect(grid.row_player_rect, grid.rank_w + grid.gap, top, grid.player_w, grid.rh)
+  set_rect(grid.row_value_rect, grid.inner - grid.value_w, top, grid.value_w, grid.rh)
+  return grid.row_rank_rect, grid.row_player_rect, grid.row_value_rect
 end
 
 ---@class ClientReviveLayout
