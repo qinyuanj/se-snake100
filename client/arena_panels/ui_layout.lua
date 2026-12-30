@@ -828,7 +828,8 @@ function Layout.compute_revive_into(sw, sh, out)
   local mode_price_h = math.max(round4(MODE_PRICE_HEIGHT * scale), round4(subtitle_font + Tokens.GRID))
   local mode_effect_h = math.max(round4(MODE_EFFECT_HEIGHT * scale), round4(body_font + 4))
   local mode_status_h = mode_effect_h
-  local button_h = math.max(MIN_BUTTON_HEIGHT, round4(BUTTON_HEIGHT * scale), round4(subtitle_font + 12))
+  local action_scale = frame.is_portrait and math.max(scale, sh / Layout.REFERENCE_HEIGHT) or scale
+  local button_h = math.max(MIN_BUTTON_HEIGHT, round4(BUTTON_HEIGHT * action_scale), round4(subtitle_font + 12))
   local mode_card_h = math.max(
     round4(MODE_CARD_HEIGHT * scale),
     card_pad * 2 + mode_title_h + mode_price_h + mode_effect_h + mode_status_h + button_h + card_gap * 4
@@ -837,7 +838,7 @@ function Layout.compute_revive_into(sw, sh, out)
   -- 保留 modal_top 顶栏安全线，取消剩余高度二次垂直居中，内容自 modal_top 按 4px 栅格顶对齐。
   local content_top = frame.modal_top
   local feedback_y = floor4(sh - math.max(frame.bottom_margin, round4(FEEDBACK_CLEARANCE * scale)) - feedback_h)
-  local nav_h, nav_w = round4(NAV_HEIGHT * scale), round4(NAV_WIDTH * scale)
+  local nav_h, nav_w = round4(NAV_HEIGHT * action_scale), round4(NAV_WIDTH * scale)
   local nav_y = feedback_y - gap_sm - nav_h
   local content_bottom = nav_y - gap_lg
   set_rect(out.navigation, floor4((sw - nav_w) / 2), nav_y, nav_w, nav_h)
@@ -858,7 +859,7 @@ function Layout.compute_revive_into(sw, sh, out)
     mode_gap = math.max(base_mode_gap, math.floor(spare / (mode_count - 1) / Tokens.GRID) * Tokens.GRID)
   end
   local mode_inner_w = math.max(1, mode_card_w - card_pad * 2)
-  local wrap_effect = frame.is_portrait or ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
+  local wrap_effect = ReviveConfig.MODE_EFFECT_CHARS * body_font > mode_inner_w
   if wrap_effect then
     mode_card_h = mode_card_h + mode_effect_h
     mode_effect_h = mode_effect_h * 2
