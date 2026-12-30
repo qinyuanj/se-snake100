@@ -862,7 +862,7 @@ describe("真实引擎宿主接入与入口启动", function()
     local inside = {
       "stat_score_caption", "hud_card_bg", "revive_countdown_caption", "revive_modal_bg",
       "color_1_button", "color_modal_bg", "color_4_button", "color_modal_bg",
-      "leaderboard_kills_title", "leaderboard_modal_bg", "leaderboard_revives_title", "leaderboard_modal_bg",
+      "leaderboard_tab_kills", "leaderboard_modal_bg", "leaderboard_tab_revives", "leaderboard_modal_bg",
       "skill_cast_icon", "skill_cast_button", "skill_cast_caption", "skill_cast_badge",
     }
     for _, vp in ipairs({
@@ -893,10 +893,10 @@ describe("真实引擎宿主接入与入口启动", function()
         end
       end
       for _, pair in ipairs({
-        { "color_1_button", "color_4_button" }, { "leaderboard_kills_title", "leaderboard_revives_title" },
+        { "color_1_button", "color_4_button" }, { "leaderboard_tab_kills", "leaderboard_tab_revives" },
       }) do
         local r1, r2 = rect(req(pair[1])), rect(req(pair[2]))
-        if portrait then
+        if portrait and pair[1] == "color_1_button" then
           ok_t(math.abs(r1.x - r2.x) <= 0.51 and r2.y < r1.y)
         else
           ok_t(math.abs(r1.y - r2.y) <= 0.51 and r2.x > r1.x)
@@ -939,7 +939,7 @@ describe("真实引擎宿主接入与入口启动", function()
     ok_t(Host.refresh_leaderboard(Protocol.LEADERBOARD_BOARDS.REVIVES))
     go(
       { "c", "btn_toggle_leaderboard" }, { "c", "leaderboard_tab_revives" },
-      { "u", { "leaderboard_revives_row_1_value", "1" } }, { "hd" }, { "rem", fake.local_player }
+      { "u", { "leaderboard_row_1_value", "1", "leaderboard_self_value", "1" } }, { "hd" }, { "rem", fake.local_player }
     )
 
     local max_up = {
@@ -980,11 +980,11 @@ describe("真实引擎宿主接入与入口启动", function()
     assert_mode(1, false)
     for _, step in ipairs({
       { 3, true, { "s", 1, nil, SKILLS.INK_BOMB } }, { 5, false, { "c", "gm_toggle" } },
-      { 4, false, { "c", "btn_toggle_leaderboard" } }, { 4, false, { "c", "gm_toggle" } },
+      { 3, true, { "c", "btn_toggle_leaderboard" } }, { 3, true, { "c", "gm_toggle" } },
       { 2, false, { "s", 2, "revive" } }, { 2, false, { "c", "btn_toggle_leaderboard" } },
       { 3, true, { "s", 3, nil, SKILLS.INK_BOMB } },
       { 5, false, { "c", "gm_toggle" } }, { 3, true, { "c", "gm_collapse" } },
-      { 4, false, { "c", "btn_toggle_leaderboard" } }, { 3, true, { "c", "btn_toggle_leaderboard" } },
+      { 3, true, { "c", "btn_toggle_leaderboard" } }, { 3, true, { "c", "leaderboard_close" } },
     }) do
       go(step[3])
       assert_mode(step[1], step[2])
@@ -1001,8 +1001,8 @@ describe("真实引擎宿主接入与入口启动", function()
 
     go({ "c", "gm_toggle" }, { "u", { "gm_drawer", true } })
     for _, blk in ipairs({
-      { "gm_drawer", "leaderboard_modal_mask", { "c", "btn_toggle_leaderboard" } },
-      { "leaderboard_modal_mask", "revive_modal_mask", { "s", 4, "revive" } },
+      { "gm_drawer", "leaderboard_modal_bg", { "c", "btn_toggle_leaderboard" } },
+      { "leaderboard_modal_bg", "revive_modal_mask", { "s", 4, "revive" } },
     }) do
       local fh = fail_on(req(blk[1]), "Visible", "hide")
       go(blk[3], { "u", { blk[1], true, blk[2], false } })
@@ -1028,12 +1028,12 @@ describe("真实引擎宿主接入与入口启动", function()
     local manual_mask = engine.nodes[count + 1]
     assert_fields(manual_mask, { Name = "leaderboard_modal_mask", Visible = false })
     go({ "s", 1 }, { "c", "btn_toggle_leaderboard" }, { "p", 1, "kills", 2, 17 })
-    same({ true, "17", 17, false }, {
-      auto_mask.Visible, req("leaderboard_kills_row_1_value").Text,
+    same({ false, "17", 17, false }, {
+      auto_mask.Visible, req("leaderboard_row_1_value").Text,
       manual:view().boards_by_id.kills.entries[1].value, manual_mask.Visible,
     })
     go(
-      { "c", "btn_toggle_leaderboard" }, { "m", manual, "set_visible", true },
+      { "c", "leaderboard_close" }, { "m", manual, "set_visible", true },
       { "u", { manual_mask, true, auto_mask, false } }, { "s", 2 },
       { "u", { manual_mask, true, auto_mask, false } }
     )
@@ -1058,7 +1058,7 @@ describe("真实引擎宿主接入与入口启动", function()
     go(
       { "c", "gm_toggle" }, { "c", "gm_tab_body" }, { "u", { "gm_page_body", true, "gm_body_score_value", "30" } },
       { "c", "btn_toggle_leaderboard" }, { "p", 1, "kills", 1, 11 },
-      { "u", { "leaderboard_kills_row_1_value", { Visible = true, Text = "11" } } },
+      { "u", { "leaderboard_row_1_value", { Visible = true, Text = "11" } } },
       { "s", 31, "revive", nil, nil, nil, 7, 9 }, { "u", { "revive_modal_mask", true } },
       { "s", 32, nil, nil, 42, nil, 7, 9 }, { "u", { "stat_score_value", { Visible = true, Text = "42" } } }
     )
@@ -1207,6 +1207,8 @@ describe("真实引擎宿主接入与入口启动", function()
   it("自绘技能按钮启用与榜单触摸首次拒写后在下一帧恢复，同值快照不重复写入", function()
     boot(ACC_AUTO)
     local toggle = req("btn_toggle_leaderboard")
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_modal_mask", true, "color_modal_mask", false })
     local btn = skill_btn()
     local touch = fail_on(btn, "TouchEnabled", "once")
     local board_touch = fail_on(toggle, "TouchEnabled", "once")
@@ -1236,9 +1238,9 @@ describe("真实引擎宿主接入与入口启动", function()
     same({}, writes)
     click("btn_toggle_leaderboard")
     assert_no_jump_native()
-    assert.is_false(skill_btn_ready())
-    eq("关闭榜单", req("btn_toggle_leaderboard_text").Text)
-    same({ "Text" }, writes)
+    assert.is_true(skill_btn_ready())
+    expect_ui({ "leaderboard_close", true, "btn_toggle_leaderboard", false })
+    for _, field in ipairs(writes) do assert.are_not.equal("Text", field) end
   end)
 
   it("技能道具三处共用原色图与职能角标", function()
@@ -1555,7 +1557,7 @@ describe("真实引擎宿主接入与入口启动", function()
     go({ "a", 1.01 })
     same({ 0, { 1, 1, 1, 2, 1 }, false }, { jump_lcount(), input_lcounts(), jump_enabled() })
     expect_ui({ "hud_card_bg", "*" })
-    go({ "c", "btn_toggle_leaderboard" })
+    go({ "c", "leaderboard_close" })
     assert_skill_ui(SKILLS.INK_BOMB)
     local casts = collect_cmds(MSG.CAST_SKILL)
     click_skill_btn()
@@ -1669,7 +1671,7 @@ describe("真实引擎宿主接入与入口启动", function()
 
     local tracked = {
       "stat_score_value", "color_1_card", "gm_tab_attr", "gm_tab_attr_text",
-      "gm_body_score_value", "gm_status", "leaderboard_tab_kills", "leaderboard_kills_row_1_value",
+      "gm_body_score_value", "gm_status", "leaderboard_tab_kills", "leaderboard_row_1_value",
     }
     local counts, score_tw = {}, 0
     for _, n in ipairs(tracked) do counts[n] = 0 end
@@ -1689,7 +1691,7 @@ describe("真实引擎宿主接入与入口启动", function()
       )
       assert.is_not_nil(fake.remote_events[DevConfig.GM_CHANNEL])
       local wire, before_c, tab = push_board(1, "kills", 1, 8), {}, req("leaderboard_tab_kills")
-      expect_ui({ "leaderboard_kills_row_1_value", "8" })
+      expect_ui({ "leaderboard_row_1_value", "8" })
       for _, k in ipairs(tracked) do before_c[k] = counts[k] end
       local cb = col.calls
       go(
@@ -1698,7 +1700,7 @@ describe("真实引擎宿主接入与入口启动", function()
         { "f", tab.OnClicked, fake.local_player }, { "f", tab.OnTouchEnded }
       )
       same({ before_c, cb }, { counts, col.calls })
-      click("btn_toggle_leaderboard")
+      click("leaderboard_close")
       local sb = score_tw
       go(
         { "s", 5, nil, SKILLS.INK_BOMB, 42, DT },
@@ -2056,7 +2058,7 @@ describe("真实引擎宿主接入与入口启动", function()
     missing = false
     go(
       { "a", 1.2 }, { "c", "btn_toggle_leaderboard", true },
-      { "u", { "btn_toggle_leaderboard_text", "关闭榜单" }, true }
+      { "u", { "leaderboard_close", true }, true }
     )
 
     local refuse = true
@@ -2073,28 +2075,19 @@ describe("真实引擎宿主接入与入口启动", function()
     refuse = false
     go(
       { "a", 1.2 }, { "u", { "leaderboard_modal_mask", false }, true }, { "s", 1 },
-      { "c", "btn_toggle_leaderboard", true }, { "u", { "leaderboard_modal_mask", true }, true },
+      { "c", "btn_toggle_leaderboard", true }, { "u", { "leaderboard_modal_mask", false, "leaderboard_title", true }, true },
       { "p", 1, "kills", 1, 17 }, { "p", 2, "revives", 1, 23 }
     )
-    local boards = {
-      { "kills", "leaderboard_kills_row_1_value", "17" },
-      { "revives", "leaderboard_revives_row_1_value", "23" },
-      { "contribution", "leaderboard_platform_contribution_source", nil, "平台默认" },
-      { "coins", "leaderboard_platform_coins_source", nil, "不自建" },
-    }
+    local boards = { { "kills", "17" }, { "revives", "23" } }
     for i = 1, #boards do
       local sel = boards[i % #boards + 1]
       click("leaderboard_tab_" .. sel[1], true)
       for _, b in ipairs(boards) do
-        local act, tab, ct = b[1] == sel[1], req("leaderboard_tab_" .. b[1], true), req(b[2], true)
+        local act, tab = b[1] == sel[1], req("leaderboard_tab_" .. b[1], true)
         local tint = UiTokens.COLOR.CARD_WHITE
         if act then tint = UiTokens.COLOR.CARD_SELECTED end
-        same({ rgba_t(tint), act }, { tab.Color, ct.Visible }, b[1])
-        if act and b[3] ~= nil then
-          eq(b[3], ct.Text)
-        elseif act then
-          assert.is_not_nil(ct.Text:find(b[4], 1, true))
-        end
+        same(rgba_t(tint), tab.Color, b[1])
+        expect_ui({ "leaderboard_row_1_value", sel[2], "leaderboard_platform_coins", false }, true)
       end
     end
 
@@ -2117,8 +2110,8 @@ describe("真实引擎宿主接入与入口启动", function()
     end
     go(
       { "u", { cmask, true, assert(amask), false, mmask, false } },
-      { "s", 1 }, { "c", "btn_toggle_leaderboard", true }, { "u", { amask, true, cmask, false, mmask, false } },
-      { "c", "btn_toggle_leaderboard", true }, { "m", manual, "set_visible", true }, { "u", { mmask, true } },
+      { "s", 1 }, { "c", "btn_toggle_leaderboard", true }, { "u", { amask, false, cmask, false, mmask, false } },
+      { "c", "leaderboard_close", true }, { "m", manual, "set_visible", true }, { "u", { mmask, true } },
       { "s", 2 }, { "u", { mmask, true } },
       { "m", manual, "set_visible", false }, { "u", { mmask, false, amask, false } }
     )
@@ -2212,6 +2205,121 @@ describe("真实引擎宿主接入与入口启动", function()
     local after_dispose = { Visible = true }
     p_online.CharacterAdded:Fire(after_dispose)
     assert.is_true(after_dispose.Visible)
+  end)
+
+  it("平台入口按需读取投币榜且保留平台顺序，贡献未映射不冒用付费榜", function()
+    local queries = {}
+    fake.services.RankService = {
+      GetEmbedRankListAsync = function(_, kind)
+        queries[#queries + 1] = kind
+        return {
+          { rank_key = "zeta", ranking = 1, score = 13 },
+          { rank_key = "alpha", ranking = 2, score = 13 },
+        }
+      end,
+    }
+    boot(AUTO, { host = true })
+    local count = #engine.nodes
+    click("btn_toggle_leaderboard")
+    click("leaderboard_platform_contribution")
+    expect_ui({ "leaderboard_empty", "平台贡献榜暂未开放", "leaderboard_self", false })
+    same({}, queries)
+    click("leaderboard_platform_coins")
+    same({ "coin" }, queries)
+    expect_ui({ "leaderboard_podium_1_player", "zeta", "leaderboard_podium_2_player", "alpha",
+      "leaderboard_podium_2_value", "13", "leaderboard_self", false })
+    click("leaderboard_tab_revives")
+    click("leaderboard_platform_coins")
+    eq(1, #queries)
+    eq(count, #engine.nodes)
+  end)
+
+  it("选色未出生也能主动查两榜，完整榜领奖台与本人复用出生缓存", function()
+    fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, nil, 3, 17)
+    local kills, revives = fake:ordered_store("snake_kills"), fake:ordered_store("snake_revives")
+    kills.data["acc-1"], revives.data["acc-1"], revives.data.other = 17, 3, 6
+    boot(AUTO, { host = true })
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_modal_mask", true, "leaderboard_podium_1_value", "17",
+      "leaderboard_self_rank", "我的名次 1", "leaderboard_self_value", "17" })
+    click("leaderboard_tab_revives")
+    expect_ui({ "leaderboard_podium_1_player", "other", "leaderboard_self_rank", "我的名次 2",
+      "leaderboard_self_value", "3" })
+    key_down("Escape")
+    expect_ui({ "color_modal_mask", true })
+    click("color_3_button", false, "snap")
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_row_1_value", "6", "leaderboard_modal_mask", false })
+    same({ 1, 1 }, { HH.count_store_calls(kills, "GetSortedAsync"), HH.count_store_calls(revives, "GetSortedAsync") })
+  end)
+
+  it("战斗开榜期间近场空格预缓冲保持 150 ms，完整榜仍阻断操控", function()
+    for _, case in ipairs({ { 2, 0.149, 1 }, { 2, 0.151, 0 }, { 10, 0.1, 0 } }) do
+      local input, dirs = mount_joystick(false)
+      local casts = collect_cmds(MSG.CAST_SKILL)
+      click("btn_toggle_leaderboard")
+      expect_ui({ "leaderboard_modal_mask", true, "leaderboard_platform_contribution", true,
+        "leaderboard_platform_coins", true, "color_modal_mask", false })
+      key_down("W")
+      input.JoystickMove:Fire(1, 0, 1)
+      key_down("Space")
+      click_skill_btn()
+      same({ false, 0, 0 }, { js_enabled(), #dirs, #casts })
+      input.JoystickEnd:Fire()
+      key_up("W")
+      key_up("Space")
+      click("leaderboard_close")
+      expect_ui({ "color_modal_mask", true })
+      local message = make_snap(1)
+      message.pickups = {
+        { entity_id = 77, pickup_kind = SKILLS.FIRE_RING, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = case[1], y_m = 0 },
+      }
+      fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(message)))
+      adv()
+      click("btn_toggle_leaderboard")
+      key_down("Space")
+      adv(case[2])
+      snap(2, nil, SKILLS.FIRE_RING)
+      eq(case[3], #casts, tostring(case[2]))
+    end
+  end)
+
+  it("战斗开榜不断向，摇杆、键鼠与技能按钮并发可用，关闭和 Escape 不切战斗态", function()
+    local input, dirs = mount_joystick(true)
+    local casts = collect_cmds(MSG.CAST_SKILL)
+    snap(2, nil, SKILLS.INK_BOMB)
+    key_down("W")
+    adv()
+    click("btn_toggle_leaderboard")
+    same({ { 0, -1 } }, dirs)
+    assert.is_true(js_enabled() and skill_btn_ready())
+    expect_ui({ "leaderboard_modal_mask", false, "leaderboard_title", true, "hud_card_bg", true,
+      "leaderboard_platform_coins", false, "leaderboard_close", true })
+    input.JoystickMove:Fire(1, 0, 1)
+    same({ -1, 0 }, dirs[#dirs])
+    adv()
+    input.JoystickEnd:Fire()
+    same({ 0, -1 }, dirs[#dirs])
+    click_skill_btn()
+    key_down("Space")
+    eq(1, #casts)
+    key_up("Space")
+    adv()
+    key_up("W")
+    same({ 0, 0 }, dirs[#dirs])
+    snap(3, nil, SKILLS.FIRE_RING)
+    key_down("Space")
+    eq(2, #casts)
+    eq(SKILLS.FIRE_RING, casts[2].skill)
+    key_down("Escape", true)
+    expect_ui({ "leaderboard_title", true })
+    key_up("Escape")
+    key_down("Escape")
+    expect_ui({ "leaderboard_title", false, "btn_toggle_leaderboard", true })
+    click("btn_toggle_leaderboard")
+    click("leaderboard_close")
+    expect_ui({ "leaderboard_title", false, "hud_card_bg", true })
+    assert.is_true(js_enabled())
   end)
 
   it("PC 端 WASD 方向映射、过滤、摇杆仲裁、五模式门控、失焦防卡键与回滚清理", function()
@@ -2367,7 +2475,6 @@ describe("真实引擎宿主接入与入口启动", function()
     key_up("D")
     expect_last(0, 0, "松开 D 归零")
 
-    -- 6. 五模式门控：SelectColor / DevGM / Leaderboard / ReviveWaiting / left 拦截与释放，切回 HUD 自动同步。
     boot(ACC_AUTO, { gm = true })
     local gate_dirs = {}
     fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
@@ -2388,26 +2495,30 @@ describe("真实引擎宿主接入与入口启动", function()
     key_down("D")
     eq(n_gm, #gate_dirs, "DevGM 模式下忽略按下")
 
-    -- 切入 Leaderboard 忽略按键；切出期间松开 W 与 D，回到 HUD 无残留。
+    adv()
     click("btn_toggle_leaderboard")
+    ok_t(#gate_dirs > n_gm)
+    adv()
     key_down("A")
-    eq(n_gm, #gate_dirs, "Leaderboard 模式下忽略按下")
+    same({ 0, -1 }, gate_dirs[#gate_dirs], "开榜后 A 抵消 D，保留 W")
+    adv()
     key_up("W")
+    adv()
     key_up("D")
+    adv()
     key_up("A")
-    click("btn_toggle_leaderboard")
-    eq(n_gm, #gate_dirs, "切出期间松键后回到 HUD 无残留方向")
+    click("leaderboard_close")
+    same({ 0, 0 }, gate_dirs[#gate_dirs], "榜内松键后无残留方向")
 
-    -- HUD 下按 D，切入 Leaderboard 归零，不松手再关榜回 HUD 自动恢复 D。
     adv()
     key_down("D")
     same({ -1, 0 }, gate_dirs[#gate_dirs], "HUD 按 D 生效")
     adv()
     click("btn_toggle_leaderboard")
-    same({ 0, 0 }, gate_dirs[#gate_dirs], "切入 Leaderboard 立刻归零")
+    same({ -1, 0 }, gate_dirs[#gate_dirs], "切入 Leaderboard 保持 D")
     adv()
-    click("btn_toggle_leaderboard")
-    same({ -1, 0 }, gate_dirs[#gate_dirs], "未松手切回 HUD 自动恢复 D")
+    click("leaderboard_close")
+    same({ -1, 0 }, gate_dirs[#gate_dirs], "未松手关榜保持 D")
 
     -- 阵亡进 ReviveWaiting 立刻归零，期间忽略按键；松开 D 回 HUD 无残留。
     adv()
@@ -2586,7 +2697,6 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(base_c + 4, #casts, "跨 30 帧后应正常放行且同帧二次触发仍被防重")
     key_up("Space")
 
-    -- 4. 五态门控与纯边沿触发：SelectColor / DevGM / Leaderboard / ReviveWaiting 下按住 Space 切回 HUD 不自动触发，松开重按才释放。
     boot(ACC_AUTO, { gm = true })
     uis = engine.user_input_service
     local edge_casts = collect_cmds(MSG.CAST_SKILL)
@@ -2628,21 +2738,20 @@ describe("真实引擎宿主接入与入口启动", function()
     eq(2, #edge_casts, "从 DevGM 回 HUD 松开重按 Space 才释放")
     key_up("Space")
 
-    -- 4c. Leaderboard 期间按下并持续按住 Space，关闭榜单回到 HUD 不自动释放。
-    adv(DT, 6)
-    click("btn_toggle_leaderboard")
-    assert.is_false(skill_btn_ready())
-    key_down("Space")
-    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
-    eq(2, #edge_casts, "Leaderboard 下按 Space 不上报")
+    adv(1.01)
     click("btn_toggle_leaderboard")
     assert.is_true(skill_btn_ready())
-    adv(DT, 2)
-    eq(2, #edge_casts, "Leaderboard 持续按住 Space 切回 HUD 不自动释放")
-    key_up("Space")
-    adv()
     key_down("Space")
-    eq(3, #edge_casts, "从 Leaderboard 回 HUD 松开重按 Space 才释放")
+    ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
+    eq(3, #edge_casts, "战斗榜下按 Space 上报")
+    click("leaderboard_close")
+    assert.is_false(skill_btn_ready(), "关榜不能解除技能等待确认")
+    adv(DT, 2)
+    eq(3, #edge_casts, "持续按住 Space 关榜不重复释放")
+    key_up("Space")
+    adv(1.01)
+    key_down("Space")
+    eq(4, #edge_casts, "关榜松开重按 Space 可释放")
     key_up("Space")
 
     -- 4d. ReviveWaiting 期间按下并持续按住 Space，复活带技能回 HUD 不自动释放；离场（left）也不释放。
@@ -2651,23 +2760,23 @@ describe("真实引擎宿主接入与入口启动", function()
     assert.is_false(skill_btn_ready())
     key_down("Space")
     ok_t(uis:IsKeyDown(_G.Enums.KeyCode.Space))
-    eq(3, #edge_casts, "ReviveWaiting 下按 Space 不上报")
+    eq(4, #edge_casts, "ReviveWaiting 下按 Space 不上报")
     snap(3, nil, SKILLS.SPEED_BOOTS, 10, DT)
     assert.is_true(skill_btn_ready())
     adv(DT, 2)
-    eq(3, #edge_casts, "ReviveWaiting 持续按住 Space 复活回 HUD 不自动释放")
+    eq(4, #edge_casts, "ReviveWaiting 持续按住 Space 复活回 HUD 不自动释放")
     key_up("Space")
     adv()
     key_down("Space")
-    eq(4, #edge_casts, "复活回 HUD 松开重按 Space 才释放")
-    eq(SKILLS.SPEED_BOOTS, edge_casts[4].skill)
+    eq(5, #edge_casts, "复活回 HUD 松开重按 Space 才释放")
+    eq(SKILLS.SPEED_BOOTS, edge_casts[5].skill)
     key_up("Space")
 
     adv(DT, 6)
     snap(4, "left", nil, 10, DT)
     assert.is_false(skill_btn_ready())
     key_down("Space")
-    eq(4, #edge_casts, "离场状态下按 Space 不上报")
+    eq(5, #edge_casts, "离场状态下按 Space 不上报")
     key_up("Space")
 
     -- 5. skill_input 的 InputBegan.Connect 失败须回滚自身且不影响 move_input；重试后恢复；dispose 断开全部监听且无副作用。

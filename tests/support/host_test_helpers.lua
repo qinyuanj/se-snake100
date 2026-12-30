@@ -110,12 +110,12 @@ function H.collect_channel(fake, channel, filter_fn)
   return messages
 end
 
-function H.leaderboard_broadcasts(fake, board)
+function H.leaderboard_updates(fake, player, board)
   local messages = {}
   for _, entry in ipairs(fake:outbound(Protocol.CHANNELS.LEADERBOARD)) do
-    if entry.broadcast == true then
+    if entry.player == player then
       local decoded = assert(Protocol.decode(entry.payload))
-      if decoded.board == board then messages[#messages + 1] = decoded end
+      if decoded.board == board and decoded.data_version > 0 then messages[#messages + 1] = decoded end
     end
   end
   return messages
