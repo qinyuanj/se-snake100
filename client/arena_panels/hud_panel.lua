@@ -4,6 +4,7 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
+local Settings = require("client.arena_panels.hud_settings")
 
 local TICK_RATE, skills = Kernel.Config.TICK_RATE, Tokens.SKILLS
 local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
@@ -269,23 +270,25 @@ function HudPanel:Init()
       time = cl(self, prefix .. "_time", badge, C.HUD_ACCENT, true, F.CAPTION, "center", ZC, EMPTY_TEXT, "direct_text"),
     }
   end
+  if self._factory.change_preferences then self._settings = Settings.Init(self) end
   self._initialized = true
   return self
 end
 
 local function layout_nodes(self, _, sh)
   local f = self._frame
+  if self._settings then Settings.Relayout(self, self._settings, f) end
   local cap_f = scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
   PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
   for index, row in ipairs(self._stat_rows) do
-    local left, top, label_w, value_x, value_w, height, caption, value = Layout.hud_stat(f, index)
+    local left, top, label_w, value_x, value_w, height, caption, value, value_top = Layout.hud_stat(f, index)
     place(self, row.caption, left, top, label_w, height, caption)
-    place(self, row.value, value_x, top, value_w, height, value)
+    place(self, row.value, value_x, value_top or top, value_w, height, value)
   end
   PanelBase.place_rect(self, self._status_bg, f.hud_status, nil, sh)
   for index, badge in ipairs(self._badges) do
     place(self, badge.background, Layout.hud_badge(f, index))
-    if badge.icon then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
+    if badge.icon and not f.tight_hud then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
     PanelBase.place_rect(self, badge.name, badge.icon and f.badge_name or f.badge_protection_name, cap_f)
     PanelBase.place_rect(self, badge.time, f.badge_time, cap_f)
   end
@@ -304,8 +307,9 @@ local function project_cast(self, visible)
   expect(self, button, "set_visible", shown)
   expect(self, image, "set_visible", shown)
   expect(self, disc, "set_visible", shown)
-  expect(self, badge, "set_visible", shown or success)
-  expect(self, caption, "set_visible", shown or success)
+  local caption_visible = (shown or success) and frame.preferences.skill_caption_mode == "caption"
+  expect(self, badge, "set_visible", caption_visible)
+  expect(self, caption, "set_visible", caption_visible)
   expect(self, wave, "set_visible", success)
   if success then
     local left, top, width, height = Layout.skill_wave(frame, remaining / CAST_WAVE_S)
@@ -343,8 +347,10 @@ project = function(self, width, height, visible, mask)
   end
   local reflow = PanelBase.apply_layout(self, width, height, layout_nodes) or self._badge_mask ~= mask
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
-  set_visible_list(self, self._stat_vis, visible)
+  if self._settings then Settings.Update(self, self._settings, visible) end
   project_cast(self, visible)
+  visible = visible and not (self._settings and self._settings.open)
+  set_visible_list(self, self._stat_vis, visible)
 
   local active = 0
   expect(self, self._status_bg, "set_visible", visible and mask ~= 0)
@@ -358,7 +364,7 @@ project = function(self, width, height, visible, mask)
     expect(self, badge.background, "set_visible", shown)
     expect(self, badge.name, "set_visible", shown)
     expect(self, badge.time, "set_visible", shown)
-    if badge.icon then expect(self, badge.icon, "set_visible", shown) end
+    if badge.icon then expect(self, badge.icon, "set_visible", shown and not self._frame.tight_hud) end
     expect(self, badge.time, "set_text", entry.active and entry.text or EMPTY_TEXT)
   end
   self._badge_mask = mask

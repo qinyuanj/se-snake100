@@ -502,6 +502,7 @@ local UI_INPLACE_REFLOW_FILES = {
   "client/arena_panels/color_panel.lua",
   "client/arena_panels/gm_panel.lua",
   "client/arena_panels/hud_panel.lua",
+  "client/arena_panels/hud_settings.lua",
   "client/arena_panels/leaderboard_panel.lua",
   "client/arena_panels/revive_panel.lua",
   "client/arena_panels/revive_shop.lua",

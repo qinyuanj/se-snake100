@@ -321,6 +321,9 @@ function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTou
 ---@field _world table
 ---@field _layout { width: number, height: number }
 ---@field layout_frame ClientUiLayoutFrame?
+---@field layout_preferences SpokeState?
+---@field right_joystick ClientEuiNode?
+---@field change_preferences fun(value: table)?
 ---@field _cleanups unknown[]
 ---@field _session ClientBootstrapSession?
 ---@field _slot_key string?
@@ -1515,7 +1518,7 @@ end
 
 local function sync_joystick_and_buffer_on_hud_enter(s)
   local mi = s.move_input
-  if mi == nil or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
+  if mi == nil or s.mirrored or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
   local vx, vy, len = read_joystick_snapshot(mi.uis)
   if vx ~= nil and vy ~= nil then
     local wx, wz = map_screen_direction(vx, vy, len, resolve_world(true))
@@ -1554,8 +1557,15 @@ local function project_joystick(s, vis)
   if not vis then clear_move_input(s) end
   local mi = s.move_input
   if mi == nil then return end
-  if mi.visible ~= vis then mi.visible, mi.synced = vis, false end
-  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", vis) end
+  local native = vis and not s.mirrored
+  if mi.visible ~= native then mi.visible, mi.synced = native, false end
+  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", native) end
+  if s.right_joystick then
+    local active = vis and s.mirrored and mi.synced
+    local touch = s.right_joystick:set_disabled(not active)
+    local shown = s.right_joystick:set_visible(active)
+    mi.synced = mi.synced and touch and shown
+  end
 end
 
 local function hide_combat_banner(s)
@@ -1843,6 +1853,29 @@ local function refresh_resolution(s)
   end
 end
 
+local function steer(s, mi, wx, wz)
+  mi.buf_active = false
+  mi.joy_active, mi.joy_x, mi.joy_z = wx ~= 0 or wz ~= 0, wx, wz
+  sync_move_direction(s)
+end
+
+local function mount_right_joystick(s, fac)
+  local node = create_unit_node(fac, "EUIJoystick", "right_joystick", nil, T.Z.HUD_ACCENT, {
+    Enabled = true, TouchEnabled = false, SwallowTouchEnabled = true,
+  })
+  if not node then return nil end
+  local connection = fac:connect(node._node.OnValueChanged, function(angle, distance)
+    local mi = s.move_input
+    if active_session ~= s or not s.mirrored or not mi or not mi.synced or s.active_ui_mode ~= M_HUD
+      or s.release_capture or not is_finite(angle) or not is_finite(distance) then return end
+    local radians = math.rad(angle)
+    local wx, wz = map_screen_direction(distance * math.sin(radians), distance * math.cos(radians),
+      distance, resolve_world(true))
+    if wx ~= nil then steer(s, mi, wx, wz) end
+  end)
+  if connection then fac.right_joystick = node end
+end
+
 local function mount_move_input(s, scope)
   local uis = get_service("UserInputService")
   assert(uis ~= nil, "move_input_unavailable")
@@ -1861,7 +1894,7 @@ local function mount_move_input(s, scope)
   -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
   connect_sig(uis.JoystickStart, function() end)
   connect_sig(uis.JoystickMove, function(x, y, length)
-    if active_session ~= s or s.input == nil or s.move_input ~= mi then return end
+    if active_session ~= s or s.mirrored or s.input == nil or s.move_input ~= mi then return end
     local wx, wz = map_screen_direction(x, y, length, resolve_world(true))
     if wx == nil then return end
     if s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
@@ -1876,19 +1909,11 @@ local function mount_move_input(s, scope)
       end
       return
     end
-    mi.buf_active = false
-    if wx == 0 and wz == 0 then
-      mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
-    else
-      mi.joy_active, mi.joy_x, mi.joy_z = true, wx, wz
-    end
-    sync_move_direction(s)
+    steer(s, mi, wx, wz)
   end)
   connect_sig(uis.JoystickEnd, function()
-    if active_session ~= s or s.move_input ~= mi then return end
-    mi.buf_active, mi.buf_x, mi.buf_z = false, 0, 0
-    mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
-    sync_move_direction(s)
+    if active_session ~= s or s.mirrored or s.move_input ~= mi then return end
+    steer(s, mi, 0, 0)
   end)
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
     if s.death_hold_active and active_session == s then
@@ -2055,7 +2080,7 @@ local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPS
 local channel = Channel.new()
 ---@type ClientArenaView?
 local pending_render_dispose = nil
----@type fun(builder: ClientPanelScope, s: ClientBootstrapSession)
+---@type fun(builder: ClientPanelScope, s: ClientBootstrapSession, store: table?)
 local install_auto_mount
 
 local function dispose_arena_view(av)
@@ -2343,7 +2368,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end
     pcall(refresh_resolution, s)
     if root.options.auto_mount == true then
-      install_auto_mount(builder, s)
+      install_auto_mount(builder, s, root.options.preference_store)
       s.waiting_for_room = true
     end
 
@@ -2734,9 +2759,24 @@ local function relayout_slot(slot, frame, w, h)
   slot.lw, slot.lh = w, h
 end
 
-install_auto_mount = function(builder, s)
+install_auto_mount = function(builder, s, store)
   -- 保留极简 Dock 托管动态槽位：冷启动延迟补挂发生在 Init 之后，必须经 Dock 创建未封存子 scope。
-  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(), PANEL_CREATORS
+  local loaded, saved = pcall(function() return store and store:read() end)
+  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(loaded and saved), PANEL_CREATORS
+  local preferences = Spoke.State.new(frame.preferences)
+  local function change_preferences(value)
+    if active_session ~= s then return end
+    if not s.right_joystick then value.handedness = "right" end
+    local mirrored = value.handedness == "left"
+    if s.mirrored ~= mirrored then
+      s.mirrored = mirrored
+      if s.move_input then steer(s, s.move_input, 0, 0) end
+      mark_sync(s)
+    end
+    frame.preferences = value
+    preferences:set(value)
+    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
+  end
   ---@type table[]
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
@@ -2767,6 +2807,23 @@ install_auto_mount = function(builder, s)
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
     fac.layout_frame = frame
+    fac.layout_preferences = preferences
+    if slot.key == "hud_panel" then
+      fac.change_preferences = change_preferences
+      local mounted, failure = pcall(mount_right_joystick, s, fac)
+      if not mounted then print("右侧摇杆不可用：" .. tostring(failure)) end
+      s.right_joystick = fac.right_joystick
+      if not s.right_joystick and frame.preferences.handedness == "left" then
+        local fallback = UiKit.Layout.preferences(frame.preferences)
+        fallback.handedness = "right"
+        frame.preferences = fallback
+        preferences:set(fallback)
+      end
+      s.mirrored = frame.preferences.handedness == "left"
+    elseif slot.key == "color_panel" then
+      fac.change_preferences = change_preferences
+      fac.right_joystick = s.right_joystick
+    end
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
     assert(res, err or "ui_slot_unavailable")
