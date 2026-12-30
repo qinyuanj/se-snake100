@@ -28,12 +28,15 @@ end
 
 function M.plan(paths, event)
   assert(type(paths) == "table", "缺少改动集")
+  local count = 0
   for index, path in pairs(paths) do
+    count = count + 1
     assert(math.type(index) == "integer" and index >= 1 and index <= #paths, "改动集必须是数组")
     local wrapped = "/" .. path .. "/"
     assert(type(path) == "string" and path:match("%S") and not path:find("[%c:\\]")
       and not wrapped:find("//", 1, true) and not wrapped:find("/%.%.?/"), "非法仓库路径：" .. path)
   end
+  assert(count == #paths, "改动集不可有空洞")
   local route = scope.classify(event or "pull_request", paths)
   local domain, flags, shared = route.scope, {}, #paths > 0
   for _, path in ipairs(paths) do
@@ -43,12 +46,17 @@ function M.plan(paths, event)
   if shared and (not event or event == "pull_request") then domain = "shared" end
   local full = domain == "full"
   local business = domain ~= "docs" and domain ~= "tools"
-  local items = {}
+  local items, profiles = {}, { edit = {}, precommit = {} }
   local function add(id, layer, required, condition)
     items[#items + 1] = {
       id = id, layer = layer, required = required == true,
       reason = (required and "命中：" or "未命中：") .. condition .. "（" .. domain .. "）",
     }
+    if required and (layer == "L0" or layer == "L1" or layer == "L2") then
+      if layer ~= "L2" then profiles.edit[#profiles.edit + 1] = id end
+      profiles.precommit[#profiles.precommit + 1] = id
+      if id == "static" then profiles.precommit[#profiles.precommit + 1] = "emmy" end
+    end
   end
   add("static", "L0", true, "每次检查工程契约")
   add("unit", "L1", domain ~= "docs", "非纯文档")
@@ -64,7 +72,8 @@ function M.plan(paths, event)
   add("core", "L4", flags.core, "玩法、输入或共享协议")
   add("matrix", "L4", flags.matrix, "布局、画幅或素材")
   add("pointer", "L4", flags.pointer, "输入或窗口交互，需人工签核")
-  return { version = 1, domain = domain, route = route, items = items, paths = paths }
+  return { version = 1, domain = domain, route = route, items = items, paths = paths, profiles = profiles,
+    cold = event ~= nil and event ~= "pull_request" }
 end
 
 local function same(actual, expected)
@@ -129,14 +138,16 @@ function M.resolve(paths, event)
   for id, entries in pairs(files) do
     if required[id] then assert(next(entries), "必跑项为空：" .. id) end
   end
-  return files
+  return files, plan
 end
 
 if arg and arg[0] and arg[0]:gsub("\\", "/"):match("tools/verification%.lua$") then
   local json = require("dkjson")
   local input = assert(json.decode(io.read("*a")))
-  local plan = M.plan(input.paths, input.event)
-  io.write(json.encode({ plan = plan, files = M.resolve(input.paths, input.event) }))
+  local files, plan = M.resolve(input.paths, input.event)
+  local versions = { _VERSION, require("luassert")._VERSION, json.version, require("lfs")._VERSION,
+    require("luacheck")._VERSION }
+  io.write(json.encode({ plan = plan, files = files, versions = versions }))
 end
 
 return M

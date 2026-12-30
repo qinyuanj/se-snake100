@@ -84,13 +84,18 @@ def selection(document, opts, files):
     required = {item["id"] for item in document["plan"]["items"] if item["required"]}
     if "static" not in required or (opts.item and opts.item not in required):
         raise ValueError("必跑项缺失或指定项不适用")
-    active = {opts.item} if opts.item else required.intersection(
-        ("static", "unit") if opts.profile == "edit" else ("static", "unit", "agnesse", "fixed"))
+    active = document["plan"]["profiles"]["precommit" if opts.item else opts.profile]
+    if opts.item:
+        active = [opts.item] if opts.item != "static" else ["static", "emmy"]
     groups = document["files"]
     base = (executable("lua"), Path(sys.executable), Path("tools/verify.py"), Path("tools/verification_runner.py"),
             Path("tools/verification.lua"), Path("tools/ci_scope.lua"), Path("tools/lua_scan.lua"))
     runner = (*base, Path(".busted"), Path("tests/native/helper.lua"), Path("tools/fast_runner.lua"))
-    for group in sorted(active):
+    for group in active:
+        if group == "emmy":
+            yield Check("emmy", "L0", ("lua", "tools/cli.lua", "emmylua"),
+                        (*base, executable("emmylua_check"), *files))
+            continue
         if not groups[group]:
             raise ValueError(f"必跑项为空：{group}")
         if group in ("static", "unit"):
@@ -101,9 +106,6 @@ def selection(document, opts, files):
                 else:
                     dependencies = tuple(map(Path, closure["paths"]))
                     yield Check(name, "L1", command, (*runner, *dependencies), closure["uncertain"])
-            if group == "static" and opts.profile != "edit":
-                yield Check("emmy", "L0", ("lua", "tools/cli.lua", "emmylua"),
-                            (*base, executable("emmylua_check"), *files))
         else:
             spec = "dst" if group == "fixed" else "agnesse"
             inputs = (*base, Path(f"specs/{spec}/manifest.json"),
@@ -118,12 +120,10 @@ def selection(document, opts, files):
             yield Check(group, "L2", command, inputs, groups[group]["uncertain"])
 
 
-def versions(deadline, files):
-    packages = ('print(_VERSION,require("luassert")._VERSION,require("dkjson").version,'
-                'require("lfs")._VERSION,require("luacheck")._VERSION)')
+def versions(document, files):
     env = {key: value for key, value in os.environ.items()
            if key.startswith(("LUA", "SE_AGNESSE_", "SNAKE_", "EGGY_", "JAVA_", "JDK_", "PYTHON"))}
-    return [sys.version, invoke(["lua", "-e", packages], deadline - time.monotonic()), env,
+    return [sys.version, document["versions"], env,
             digest(sorted((str(path), tracked) for path, tracked in files.items()))]
 
 
@@ -139,12 +139,13 @@ def main():
     snapshot = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
     document = generate(opts, deadline)
     checks = list(selection(document, opts, files))
-    tools = versions(deadline, files)
+    tools = versions(document, files)
     planning = time.monotonic() - start
     results = execute(checks, Path(".toolcache/verify"), versions=tools, files=files, snapshot=snapshot,
-                      no_cache=opts.no_cache or opts.event != "pull_request", timeout=deadline - time.monotonic())
+                      no_cache=opts.no_cache or document["plan"]["cold"], timeout=deadline - time.monotonic())
     if opts.json:
-        print(json.dumps({"plan": document["plan"], "planning": planning, "results": results}, sort_keys=True))
+        print(json.dumps({"plan": document["plan"], "plan_digest": digest(document), "profile": opts.profile,
+                          "item": opts.item, "planning": planning, "results": results}, sort_keys=True))
     else:
         for result in results:
             print(result["id"], "复用" if result["cached"] else "通过", result["count"], result["seconds"], "秒")
