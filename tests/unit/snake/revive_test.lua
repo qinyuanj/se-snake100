@@ -271,7 +271,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     }, 1, 7)
   end)
 
-  it("KeepRevive 立即复活并完整保留积分、蛇身长度、属性道具计数与头顶技能，不保留残余 Buff", function()
+  local function lose_growth_and_skill()
     local int_v, unit_v = {}, { 0.5, H.unit_for_spawn_x(80), 0.5 }
     for i, p in ipairs({
       { 6, Protocol.PICKUP_KINDS.FOOD5 }, { 12, Protocol.PICKUP_KINDS.FOOD5 },
@@ -282,7 +282,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
       unit_v[#unit_v + 1], unit_v[#unit_v + 2] = H.unit_for_natural_x(80 + (p[1] - 1) * H.BASE_STEP_M + 0.3), 0.5
     end
     local sim = alive_sim({
-      gold_beans = 12, paradise_coins = 20, lifetime_revive_count = 7, permanent_levels = { SIZE = 2, MAGNET = 3 },
+      gold_beans = 12, paradise_coins = 120, lifetime_revive_count = 7, permanent_levels = { SIZE = 2, MAGNET = 3 },
     }, FakeRng.new({ int_values = int_v, int_default = H.FOOD1_ROLL, unit_values = unit_v, unit_default = 0 }))
     H.step_to(sim, 25)
     assert.are.equal(Protocol.SKILLS.GIANTIZE, sim:snapshot().snakes[1].held_skill)
@@ -298,13 +298,42 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     assert.is_true(#before.segments == 2 and before.buffs.giantize_ticks > 0)
 
     local dt = SPAWN_TICK + PROT_TICKS
+    H.step_to(sim, dt - 1)
+    assert.is_true(sim:snapshot().snakes[1].buffs.giantize_ticks > 0)
     H.kill_at(sim, "acc-1", dt)
     sim:drain_events()
     assert.is_true(#sim:snapshot().snakes == 0)
-    assert.are.same(ALL_MODES, lp(sim).revive.available_modes)
+    H.assert_fields(lp(sim).revive, {
+      available_modes = ALL_MODES, death_cause = "wall", pre_death_score = 20, pre_death_segments = 2,
+      pre_death_held_skill = "InkBomb",
+    })
+    return sim, dt, before.entity_id, kept
+  end
+
+  it("免费与乐园币复活均清除阵亡前的成长、持有技能和临时 Buff，仅保留永久强化", function()
+    for _, mode in ipairs({ MODES.FREE, MODES.PARADISE_COIN }) do
+      local sim, death_tick, old_id = lose_growth_and_skill()
+      local tick = death_tick + 1
+      if mode == MODES.FREE then
+        tick = H.step_until_revive(sim, "acc-1")
+        assert.are.equal(death_tick + WAIT_BASE, tick)
+      else
+        cmd_step(sim, H.choose_revive_message(4, "coin-revive", mode), tick)
+      end
+      verify_revived(sim, old_id, tick, mode, {
+        score = 10, held_skill = H.NIL, stat_pickup_counts = { speed = 0, size = 0, magnet = 0 },
+        attributes = { speed_tier = 0, size_tier = 2, magnet_tier = 3 },
+      }, 1, {
+        revive = H.NIL, upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 2, MAGNET = 3, REVIVE_TIME_CARD = 0 },
+      }, 1, 8)
+    end
+  end)
+
+  it("KeepRevive 立即复活并完整保留积分、蛇身长度、属性道具计数与头顶技能，不保留残余 Buff", function()
+    local sim, dt, old_id, kept = lose_growth_and_skill()
     cmd_step(sim, H.choose_revive_message(4, "keep-revive-1", MODES.KEEP_REVIVE), dt + 1)
-    local rev = verify_revived(sim, before.entity_id, dt + 1, MODES.KEEP_REVIVE, kept, 2, {
-      gold_beans = 12, paradise_coins = 20, session_revive_count = 1, lifetime_revive_count = 8,
+    local rev = verify_revived(sim, old_id, dt + 1, MODES.KEEP_REVIVE, kept, 2, {
+      gold_beans = 12, paradise_coins = 120, session_revive_count = 1, lifetime_revive_count = 8,
       revive = H.NIL, upgrades = { SNAKE_BODY = 0, SPEED = 0, SIZE = 2, MAGNET = 3, REVIVE_TIME_CARD = 0 },
     }, 1, 8)
     assert.is_near(Formulas.effectiveFollowSpacingM(2, 1, false), H.distance_between(rev, rev.segments[1]), H.EPSILON)
