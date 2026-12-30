@@ -101,6 +101,8 @@ busted --run=full
 
 见 [#203 切换验收](verification-cutover.md) 的复现命令、固定环境、冷/热 P50/P95 与最慢项。切换前的历史基准保留在 `a11c48d:docs/verification-plan.md`，不跨提交合算。
 
+双轴评审集中修复后在 `f2924d6` 的本地最新全量双跑为：`lua tools/cli.lua test full --no-cache --compact` 与 `busted --run=full` 均 920 成功、0 失败、0 错误、0 待决（87.94 秒 / 138.438 秒）；同一提交 `emmylua`、AgNesse `check`/`run`（6 页 / 89 断言）、`dst.lua fixed`（10 条 / 70 断言）及 Python 工具测试均通过。该结果不代表托管 `gate`、管理员引导或实机授权已完成。
+
 ## 实施记录
 
 1. 先用组合路径、非法清单和删项负例固定计划边界，再复用 `ci_scope` 分类，避免 Markdown 规格或桥接探针误入文档档。

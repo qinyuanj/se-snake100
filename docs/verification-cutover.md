@@ -4,7 +4,7 @@
 
 ## 1. 结论与范围
 
-- 切换前在 `a11c48d` 全量双运行器通过：`lua tools/cli.lua test full --no-cache --compact` 与 `busted --run=full` 均为 928 成功、0 失败、0 错误、0 待决。切换后在 `ab8cfe8` 双边均为 914 成功、0 失败、0 错误、0 待决。
+- 切换前在 `a11c48d` 全量双运行器通过：`lua tools/cli.lua test full --no-cache --compact` 与 `busted --run=full` 均为 928 成功、0 失败、0 错误、0 待决。切换后在 `ab8cfe8` 双边均为 914 成功、0 失败、0 错误、0 待决。双轴评审集中修复后（`task/194-review-fix`，见第 8 节）双边最新均为 920 成功、0 失败、0 错误、0 待决。
 - 914 比 928 少 14 项，逐项为：整条删除的购买迟到付款集成用例 1 项、已删的 Lua 结果缓存测试 7 项、旧矩阵路由契约 1 项、`ci_scope_test.lua` 移除旧路由与脚本契约后净减 5 项。AgNesse 6 页 / 89 断言与 DST 固定回归 10 条 / 70 断言单列，不计入 Lua 数量。
 - 本地六条离线车道在 `ab8cfe8` 全部退出 0；定向变异 10/10 命中指定业务失败；编辑、提交前与全量双跑均有固定环境冷/热实测。
 - 保留专用静态与工具检查、原生与集成分片、统一验证计划、六车道和唯一 `gate`。没有删除生产导出，没有修改购买、复活或榜单产品语义。
@@ -105,7 +105,7 @@ python tools/verify_bench.py dual --samples 2 --output evidence/203/dual.json
 
 - Lua 结果缓存实现、`.toolcache` 结果读取与写入、由旧结果驱动的跳过路径；删除 `tests/native/test_cache_test.lua` 7 项测试。`test quick` 车道撤下；`--no-cache`、`--fresh` 仅保留为兼容参数。分片权重不再取历史成功耗时。
 - `.github/scripts/ci-scope.ps1` 与旧 `scope`、`static-and-native`、`unit` 作业矩阵；删除 `tests/native/ci_gate_contract_test.lua`，裁掉 `ci_scope_test.lua` 中只验证已删脚本、旧输出字段与旧路由的 5 项。
-- `purchase_interleaving_test.lua` 的整条重复迟到付款用例和三处重叠断言；`host_persistence_queue_test.lua` 的单账号源值与补写后投影重复断言。原文件其余 23 项集成用例保留。
+- `purchase_interleaving_test.lua` 的整条重复迟到付款用例和三处重叠断言；`host_persistence_queue_test.lua` 的单账号源值与补写后投影重复断言。原文件其余 23 项集成用例保留。双轴评审集中修复后，`purchase_interleaving_test.lua:488` 已补回三种升级同时开窗期间第二模式付费复活被拒绝的组合断言，见第 8 节。
 
 保留：
 
@@ -121,4 +121,27 @@ python tools/verify_bench.py dual --samples 2 --output evidence/203/dual.json
 - 管理员独立引导、`SE_TRUSTED_VERIFIER` 配置、可信工作流与核验器复核尚未提供；候选分支的托管结果、独立核验与分支保护检查仍待外部完成。本分支未推送、未并入目标分支，不宣称已合并或上线。
 - 本地验证计划要求 `quick`、`core`、`pointer` 三个 L4 档位，但没有真实编辑器探针、前台输入或独立实机回执与授权；`matrix` 未被本次计划要求。没有实机验收结论。
 - 切换前首个原生分片在 120 秒预算内超时，说明全量原生阶段在主机负载下存在超时风险；未放宽超时，重跑成功单独记录。
-- 全量双跑、基准与六车道证据对应 `ab8cfe8`。后续仅同步运行说明、契约与本报告，不重复用纯文档提交采样，避免把不同提交时间混算；文档提交只做轻量静态与文档契约复核。
+- 全量双跑、基准与六车道证据对应 `ab8cfe8`；双轴评审集中修复后的最新双跑证据对应 `f2924d6`（见第 8 节），随后仅做文档同步，不重复用纯文档提交采样，避免把不同提交时间混算。
+- 双轴评审集中修复未执行管理员引导、`SE_TRUSTED_VERIFIER` 配置、托管 CI 或实机授权；本分支未推送、未并入目标分支。修复触及受信任执行入口和实机工具闭包，按新的 Stage 3 规则候选本身须经受保护 `ci-verifier` 独立复核后才可由 `gate` 采信，不能宣称远端闸口已通过或实机档位已获授权。
+
+## 8. 双轴评审集中修复后的复核（task/194-review-fix）
+
+在 `integrate/spec-194`（`b5cb44c`）派生的 `task/194-review-fix` 完成双轴评审修复，按小步提交保留每项红绿证据。本机在 `f2924d6` 实跑：
+
+| 验证项 | 结果 |
+|---|---|
+| `python -m unittest discover -s tests/verification` | 31 项通过 |
+| `python -m unittest discover -s tests/agnesse` | 8 项通过 |
+| `python tools/agnesse/run.py check` / `run` | 6 页通过 / 89 断言，逐页明细与清单逐项匹配 |
+| `lua tools/dst.lua fixed` | 10 条种子通过 / 70 断言 |
+| `lua tools/cli.lua emmylua` | 门禁通过，0 条存量诊断 |
+| `lua tools/cli.lua test full --no-cache --compact` | 920 成功 / 0 失败 / 0 错误 / 0 待决（87.94 秒） |
+| `busted --run=full` | 920 成功 / 0 失败 / 0 错误 / 0 待决（138.438 秒） |
+
+本次修复范围与边界：
+
+- Stage 3 的 `gate` 逐字节核对 `test.yml`、`verify-lane`/工具链 Action、计划器、执行器、AgNesse 运行器与校验器、`dst.lua`、夹具等全部受信任执行入口和校验器，候选相对可信检出的任何未审计差异均被拒绝；改动执行器须走受保护 `ci-verifier` 引导版本审计，不静默采信候选执行器。
+- 可信核验器对 AgNesse 与固定回归的逐页/逐种子明细做精确集合与各自断言下限校验，拒绝缺失、重复、多余、单项未通过、单项少断言及汇总与逐项不符；工作流 `gate` 作业的 PowerShell 变量绑定与 `jobs.json` 构造已由端到端负例覆盖。
+- 实机回执把实机工具入口纳入静态传递依赖闭包，拒绝缺失/空白 `sdk_version` 及未完成窗口（`runWindowComplete == false` 或 `windowComplete == false`）；`tools/verification.lua` 直接复用逐档位闭包作为档位路由单一真源。
+- DST 合法输入在场景驱动内抛出运行期异常时保留异常前轨迹与稳定 `failure_id` 并可回放；补回升级并存期间双付费复活互锁组合断言；补齐暂存守卫、AgNesse 独立失败信号与冷跑回执三处变异回归；清理重复计划逻辑、`isolated_environment` 源码形状匹配与 L1 真实仓库依赖扫描。
+- 以上仅为本地离线与静态证据；管理员引导、远端 `gate` 执行、实机授权和 `SE_TRUSTED_VERIFIER` 配置仍未完成，不因本次修复而宣称已上线或已获实机验收。
