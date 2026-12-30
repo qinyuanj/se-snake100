@@ -566,6 +566,9 @@ local function reset_snake_runtime(s)
   s.ai_self_turn_target_rad, s.ai_self_turn_cooldown_ticks = 0, 0
 end
 
+local SNAKE_HASH_RESERVE_KEYS = {}
+for i = 1, 16 do SNAKE_HASH_RESERVE_KEYS[i] = "__snake_hash_reserve_" .. i end
+
 local function new_snake_slot()
   local segment_grid_next = {}
   for i = 1, SEGMENT_STRIDE do segment_grid_next[i] = 0 end
@@ -574,6 +577,9 @@ local function new_snake_slot()
     segment_grid_next = segment_grid_next, path_x_m = nil, path_y_m = nil, path_capacity = 0,
   }
   reset_snake_runtime(snake)
+  -- 预扩哈希容量，覆盖运行期与阵亡结算字段，避免边界拍重哈希分配。
+  for i = 1, #SNAKE_HASH_RESERVE_KEYS do snake[SNAKE_HASH_RESERVE_KEYS[i]] = true end
+  for i = 1, #SNAKE_HASH_RESERVE_KEYS do snake[SNAKE_HASH_RESERVE_KEYS[i]] = nil end
   return snake
 end
 
