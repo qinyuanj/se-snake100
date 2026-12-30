@@ -25,10 +25,10 @@
 | check | receipt count | 1 |
 | buy; | C | SPEED |
 | check | receipt at; | 2 | C:false:conflict |
-| check | payment panels | 2 |
 | resume late payment |
 | check | receipt at; | 3 | A:true:1 |
 | check | receipt at; | 4 | B:true:1 |
+| check | payment panels | 2 |
 | check | receipt count | 4 |
 | check | saved level; | SIZE | 1 |
 | check | saved level; | SPEED | 1 |
