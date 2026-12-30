@@ -1665,6 +1665,60 @@ describe("真实引擎宿主接入与入口启动", function()
     for _, node in ipairs(engine.nodes) do ok_t(node.removed_from_parent, node.Name) end
   end)
 
+  it("启动预建场景技能图标池，战斗运行期池满安全降级且不新建 EUI 节点", function()
+    boot(ACC_AUTO)
+    local scenes = {}
+    for _, node in ipairs(engine.nodes) do
+      if type(node.Name) == "string" and node.Name:match("^skill_scene_%d+$") then
+        scenes[#scenes + 1] = node
+      end
+    end
+    ok_t(#scenes > 1 and #scenes <= 64, "启动应预建一个有界场景图标池")
+    local function visible_scenes()
+      local count = 0
+      for _, node in ipairs(scenes) do
+        if node.Visible then count = count + 1 end
+      end
+      return count
+    end
+    local base = #engine.nodes
+    local kinds = {
+      SKILLS.INK_BOMB, SKILLS.FIRE_RING, SKILLS.MUD_SWAMP, SKILLS.AUTO_TURRET, SKILLS.SCALPEL,
+      SKILLS.GOLDEN_BELL, SKILLS.VACUUM, SKILLS.SPEED_BOOTS, SKILLS.GIANTIZE, SKILLS.DISGUISE_MINE,
+    }
+    local message = make_snap(1)
+    message.pickups = {}
+    for i = 1, #scenes + 4 do
+      message.pickups[i] = {
+        entity_id = 100 + i, pickup_kind = kinds[(i - 1) % #kinds + 1],
+        pool = Protocol.PICKUP_POOLS.NATURAL, x_m = (i % 6) * 2 - 5, y_m = math.floor((i - 1) / 6) * 2 - 3,
+      }
+    end
+    fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(message)))
+    adv(SNAP_DT)
+    same({ base, #scenes }, { #engine.nodes, visible_scenes() })
+    local cleared = make_snap(2)
+    cleared.pickups = {}
+    fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(cleared)))
+    adv(SNAP_DT)
+    same({ base, 0 }, { #engine.nodes, visible_scenes() })
+    local reused = make_snap(3)
+    reused.pickups = { {
+      entity_id = 301, pickup_kind = SKILLS.FIRE_RING,
+      pool = Protocol.PICKUP_POOLS.NATURAL, x_m = 1, y_m = 2,
+    } }
+    fake:remote(CH.SNAPSHOT):FireAllClients(assert(enc_env(reused)))
+    adv(SNAP_DT)
+    local shown = nil
+    for _, node in ipairs(scenes) do
+      if node.Visible then shown = node end
+    end
+    ok_t(shown ~= nil)
+    same({ base, 1, SKILL_UI.FireRing[2] }, {
+      #engine.nodes, visible_scenes(), req(shown.Name .. "_icon").Image,
+    })
+  end)
+
   it("场景拒写换图时不显示旧技能，恢复后原地显示最新技能", function()
     boot(ACC_AUTO)
     snap(1, nil, SKILLS.INK_BOMB, nil, SNAP_DT)
@@ -1690,8 +1744,16 @@ describe("真实引擎宿主接入与入口启动", function()
     ok_t(req("skill_scene_1_icon").removed_from_parent)
     snap(1, nil, SKILLS.FIRE_RING, nil, SNAP_DT)
     assert_skill_ui(SKILLS.FIRE_RING)
-    ok_t(#engine.render_units > 0 and req("skill_scene_1", true).Visible)
-    eq(SKILL_UI.FireRing[2], req("skill_scene_1_icon", true).Image)
+    local shown = nil
+    for _, node in ipairs(engine.nodes) do
+      if type(node.Name) == "string" and node.Name:match("^skill_scene_%d+$")
+        and not node.removed_from_parent and node.Visible
+      then
+        shown = node
+      end
+    end
+    ok_t(#engine.render_units > 0 and shown ~= nil)
+    eq(SKILL_UI.FireRing[2], req(shown.Name .. "_icon", true).Image)
   end)
 
   it("场景图标节点释放失败保留引用，dispose 返回错误并可重试完成", function()

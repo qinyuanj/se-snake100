@@ -19,6 +19,8 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 416
 local PREWARM_BUDGET_S, PREWARM_MAX_PER_FRAME, PREWARM_MAX_FRAME_DT_S = 0.0025, 6, 0.025
+-- 自然刷新池 100 件中技能类权重占 20%，满额约 20 件；为阵亡爆出等场景留出余量后作为启动预建上限。
+local SCENE_SKILL_POOL_LIMIT = 24
 -- 实机高频及技能拾取物 RenderUnit 错峰预热目标（总计 352 <= RENDER_POOL_CAPACITY 416，避免爆豆、技能入镜与切视野触发 CreateUnit 尖峰）。
 ---@type string[]
 local PREWARM_MESHES = {
@@ -781,8 +783,10 @@ function SceneSkills.build(factory, manager, slot_id)
 end
 
 function SceneSkills.create(pool)
+  local slot_id = (pool.next_id or 0) + 1
+  pool.next_id = slot_id
   local factory = new_ui_factory(nil, pool.world, 0, 0)
-  local ok, slot = pcall(SceneSkills.build, factory, pool.manager, pool.count + 1)
+  local ok, slot = pcall(SceneSkills.build, factory, pool.manager, slot_id)
   if not ok then
     local disposed, derr = factory:dispose()
     if not disposed then retain(pool.cleanups, EuiUiFactory.dispose, factory) end
@@ -818,18 +822,15 @@ end
 
 function SceneSkills.sync(handle, desc, units)
   local pool = handle._factory._scene_skills
-  if not pool or handle._skill_scene_failed then return end
+  if not pool then return end
   local skill = desc.pickup_kind or desc.skill
   local spec = T.SKILLS[skill]
   if not spec then return SceneSkills.release(handle) end
   local slot = handle._skill_scene
   local show = not slot
   if not slot then
-    slot = table.remove(pool.free) or SceneSkills.create(pool)
-    if not slot then
-      handle._skill_scene_failed = true
-      return
-    end
+    slot = #pool.free > 0 and table.remove(pool.free) or nil
+    if not slot then return end
     handle._skill_scene = slot
   end
   if slot.skill ~= skill then
@@ -2784,9 +2785,18 @@ function Bootstrap.create_visual_factory(options)
   local cf12_new = PickupPose.verify_cframe12_fastpath(CFrame) and CFrame.New or nil
   local scene = get_service("SceneGui")
   local skills = scene and scene.EuiManager and {
-    manager = scene.EuiManager, world = world, cleanups = {}, free = {}, count = 0,
+    manager = scene.EuiManager, world = world, cleanups = {}, free = {}, count = 0, next_id = 0,
   }
-  if skills then skills.free[1] = SceneSkills.create(skills) end
+  if skills then
+    for _ = 1, SCENE_SKILL_POOL_LIMIT do
+      local slot = SceneSkills.create(skills)
+      if slot ~= nil then skills.free[#skills.free + 1] = slot end
+    end
+    local count = #skills.free
+    for i = 1, math.floor(count / 2) do
+      skills.free[i], skills.free[count - i + 1] = skills.free[count - i + 1], skills.free[i]
+    end
+  end
   return {
     _scene_skills = skills,
     _parent = o.parent, _world = world, _meters_to_units = m2u,
