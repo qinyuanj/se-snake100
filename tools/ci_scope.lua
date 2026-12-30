@@ -41,6 +41,9 @@ function M.scope_list_csv() return table.concat(M.SCOPES, ", ") end
 local CORE_TOOLS = {
   ["tools/test.lua"] = true, ["tools/fast_runner.lua"] = true, ["tools/seam.lua"] = true,
   ["tools/ci_scope.lua"] = true, ["tools/lua_scan.lua"] = true, ["tools/cli.lua"] = true,
+  ["tools/verification.lua"] = true, ["tools/verify.py"] = true, ["tools/git_hooks.lua"] = true,
+  ["tests/native/repo_contracts_test.lua"] = true, ["tests/native/lint_test.lua"] = true,
+  ["tests/native/ui_contract_guard_test.lua"] = true, ["tests/native/verification_test.lua"] = true,
 }
 local T2_PLAN = { client = M.ROUTES.T2a, gate = M.ROUTES.T2b, arena = M.ROUTES.T2c }
 local WORDS = {
@@ -247,10 +250,12 @@ function M.filter_files(files, scope, opts)
   return out
 end
 
-local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/" }
+local T3_PREFIXES = { ".github/", "common/", "data/", "types/", "tests/support/", "tests/native/slow/",
+  "specs/", "tools/agnesse/", "tools/arch_policy/" }
 
 local function is_forced_full(rel)
-  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or CORE_TOOLS[rel] then return true end
+  if rel == ".busted" or rel == ".luacheckrc" or rel == ".emmyrc.json" or rel == "tools/dst.lua"
+    or CORE_TOOLS[rel] then return true end
   for _, p in ipairs(T3_PREFIXES) do
     if starts(rel, p) or rel == p:sub(1, -2) then return true end
   end
