@@ -1,7 +1,7 @@
 # 交易确定性模拟、调度轨迹与固定回归（#197、#199、#201）
 
 在仓库根用 Lua 5.4 和仓库已有的 `dkjson` 运行；写新反例或种子还需 `lfs`。不需要编辑器、JVM 或 `tools/cli.lua`。
-这是 [ADR-0007](adr/0007-multi-dimensional-verification-and-device-fast-loop.md) 的交易切片；不替换现行门禁。
+这是 [ADR-0007](adr/0007-multi-dimensional-verification-and-device-fast-loop.md) 的交易切片；L2 固定回归与 L3 探索通过[统一计划](verification-plan.md)接入。
 
 ```sh
 lua tools/dst.lua run docs/examples/dst_failure.json dst-trace.json
@@ -72,7 +72,7 @@ lua tools/dst.lua replay dst-trace.json
 
 ## 从有界探索到快速回归
 
-日常只跑目标 L2 固定种子，不启动随机探索、缩减或外部服务：
+日常只跑 L2 固定种子，不启动随机探索、缩减或外部服务：
 
 ```sh
 lua tools/dst.lua fixed
@@ -138,9 +138,9 @@ assert(not result.failure_id and result.executed == #entries)
 ```
 
 `Fixed.plan([domain[, manifest]])` 返回有序条目；`Fixed.run(entry[, on_step])` 在独立宿主上重跑输入，
-而不是比较历史失败观察。#200 可按域直接调用 `fixed`，回执输入需包含清单、命中种子、命令及模拟器和业务实现的
-传递依赖（含 `dst_host.lua` 私有加载的模块）；依赖不确定不可复用。本命令不自建缓存，也未接入钩子或 CI。
-#201 可按同样格式注册更多域；新增事件或观察需同步更新 `dst_spec.lua`、`dst_host.lua` 与对应测试。
+而不是比较历史失败观察。提交前和 CI 用 `fixed` 执行完整清单，回执输入需包含清单、命中种子、命令及模拟器和业务实现的
+传递依赖（含 `dst_host.lua` 私有加载的模块）；依赖不确定不可复用。本命令不自建缓存；仅本地提交前档位可复用规格回执。
+可按同样格式注册更多域；新增事件或观察需同步更新 `dst_spec.lua`、`dst_host.lua` 与对应测试。
 
 `Dst.run(spec[, on_step])` 返回新轨迹，不改输入；可通过 `on_step(step, assertions)` 在外层协程逐步交错场景。
 内存探索允许纯观察，调用者须检查 `assertions`。`failure_id` 为 `false` 或 `expect:<id>:<field>`，

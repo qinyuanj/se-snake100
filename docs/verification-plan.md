@@ -1,6 +1,6 @@
-# 验证计划、本地档位与 CI（#200、#202）
+# 验证计划、本地档位与 CI（#200、#202、#203）
 
-本页沿用[目标分层 L0–L4](testing-pyramid.md)。`tools/verification.lua` 复用 `tools/ci_scope.lua` 的路径分类与静态依赖图，决定检查、依据和档位。钩子、按项执行和分阶段 CI 只消费同一份计划，不另写分支表。
+本页沿用[验证层 L0–L4](testing-pyramid.md)。`tools/verification.lua` 复用 `tools/ci_scope.lua` 的路径分类与静态依赖图，决定检查、依据和档位。钩子、按项执行和分阶段 CI 只消费同一份计划，不另写分支表。
 
 ## 从仓库根目录运行
 
@@ -16,9 +16,9 @@ python tools/verify.py precommit --no-cache --event push
 - 默认取相对 `HEAD` 的暂存及未暂存差异，加未忽略的新文件。`--staged` 只取索引差异；存在未暂存改动或未跟踪文件时阻断，避免用工作树替暂存内容背书。部分暂存请先隔离其它改动。改名取删除和新增两端。
 - `edit` 只跑 L0 静态契约与受影响 L1，不启动 JVM、编辑器或远程服务。`precommit` 加 EmmyLua；业务命中时执行 `python tools/agnesse/run.py run` 与 `lua tools/dst.lua fixed`。两者均**不传域筛选**，从各自清单扩域，核对执行量与正断言数。当前为 6 页和 10 条[固定种子](dst.md)，不计入 Lua 用例。
 - `--no-cache` 只改变复用策略，不扩域。`push`、`schedule` 强制全量离线范围及冷跑；档位仍限制实际执行层级。默认总超时 120 秒，可用 `--timeout` 设正秒数。超时、非零退出、缺少证据、空断言均失败；3/15 秒是热路径性能目标，不是超时后放行的条件。
-- `lua tools/cli.lua git-hook-init` 安装或升级仓库管理的钩子，不覆盖他人钩子。安装位置遵从 Git 的 `core.hooksPath`，普通 worktree 可能共享，实验请在独立克隆中执行。旧 `test quick` 不参与上述命令。
+- `lua tools/cli.lua git-hook-init` 安装或升级仓库管理的钩子，不覆盖他人钩子。安装位置遵从 Git 的 `core.hooksPath`，普通 worktree 可能共享，实验请在独立克隆中执行。旧 `test quick` 已撤下，不能再用该命令安装或模拟提交钩子。
 
-## #202 机械接口
+## 计划与按项执行
 
 用 Git 生成 UTF-8、NUL 结尾的路径流。直接使用 `--output` 避免 shell 改编码，先检查 Git 退出码。预建忽略目录 `evidence/`，把 `BASE` 换成实际基线。
 
@@ -32,7 +32,7 @@ python tools/verify.py run --item static --event pull_request --files-nul eviden
 
 | JSON 字段 | 消费规则 |
 |---|---|
-| `plan.version`、`plan.paths`、`plan.domain`、`plan.route`、`plan.cold` | 版本 1；路径去重排序；`route` 保留旧分片信息，不能用它重新推导检查清单 |
+| `plan.version`、`plan.paths`、`plan.domain`、`plan.route`、`plan.cold` | 版本 1；路径去重排序；`route` 只给出文件筛选作用域 `scope` 和分类依据 `reason`，不得代替 `items` |
 | `plan.items[]` | 逐项读 `id`、`layer`、`required`、`reason`。仅 `required=false` 可按该理由跳过 |
 | `plan.profiles` | `edit`、`precommit` 的有序组名；`emmy` 是 L0 的提交前子检查，不是独立 CI 作业 |
 | `files`、`versions` | 静态、单测、集成、传输的具体文件；业务组有 `paths`、`uncertain`、`cases`；工具版本参与重算 |
@@ -42,16 +42,16 @@ Stage 0 用 `run --item static`（含 EmmyLua）；Stage 1 分别用 `unit`、`a
 
 ## CI 四阶段和失败复现
 
-[test.yml](../.github/workflows/test.yml) 的 PR 唯一必需检查仍是 **`gate`**。过渡期旧 `scope`、`static-and-native` 和 `unit` 矩阵仍独立运行，`gate` 先验原有六档结果元组，再验新证据；两边必须同时通过。旧链路不能替代新链路，#203 完成双运行器对账前不拆。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
+[test.yml](../.github/workflows/test.yml) 的 PR 唯一必需检查仍是 **`gate`**。仅运行下表六条离线车道和一个汇聚作业。`rules` 对应证据车道 `unit`。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
 
 | 阶段 | 工作流作业与证据 |
 |---|---|
 | 0 | `plan` 在 Windows 检出候选合并提交，以 PR 基线和头提交独立取三点差异（含改名前后路径）。重算计划、列明理由，冷跑三组静态契约及 EmmyLua；上传 `verify-plan`。 |
-| 1 | `rules`（车道 `unit`，区别于旧矩阵）、`agnesse`、`fixed`、`special` 并行，各自重新取改动和计划，与 Stage 0 比对。交易守卫或夜间才执行 `mutate`，基线先绿，隔离副本中的每个破坏必须命中预期规格或 DST 断言。TLA+ 准入表为空，不安装、不启动 TLC，也不宣称已证明真实系统；新增模型须先说明有限状态、参与者、步数、公平性假设及未覆盖的真实行为，并补执行器和证据契约。 |
+| 1 | `rules`、`agnesse`、`fixed`、`special` 并行，各自重新取改动和计划，与 Stage 0 比对。交易守卫或夜间才执行 `mutate`，基线先绿，隔离副本中的每个破坏必须命中预期规格或 DST 断言。TLA+ 准入表为空，不安装、不启动 TLC，也不宣称已证明真实系统；新增模型须先说明有限状态、参与者、步数、公平性假设及未覆盖的真实行为，并补执行器和证据契约。 |
 | 2 | `deep` 仅在 Stage 1 必跑作业成功且其余按计划跳过后运行。按计划跑 [支付交错探索](../specs/exploration/payment-race.json)、满房性能、相关整房集成及工具传输。性能文件只执行一次。传输包括 Python 工具套件、真实 CLI 子进程和 JVM/Slim/Lua 能力探针（含空套件、空断言、断桥）。 |
 | 3 | `gate` 使用 `always()` 汇聚，在独立新作业检出 `trusted` 和 `candidate`。从前者加载工具链、Python、Lua 和全部核验依赖；后者只读数据。独立重算路径、计划、清单和跳过原因，核对所有上游状态、原始计划、提交、摘要、执行集合和正断言，再按[实机复核流程](device-smoke.md#独立复核与撤销)取 L4。任何缺失均失败。 |
 
-`main` 推送和主线手动触发用 `push`，全量离线冷跑。定时入口同一工作流每天 18:23 UTC 在默认主线运行 `schedule`，独立 run、不取消或依赖 PR；预算从 64 扩到 1024，强制巡检变异。新车道一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
+`main` 推送和主线手动触发用 `push`，全量离线冷跑。定时入口同一工作流每天 18:23 UTC 在默认主线运行 `schedule`，独立 run、不取消或依赖 PR；预算从 64 扩到 1024，强制巡检变异。CI 一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
 
 每条车道用 `actions/upload-artifact` 在失败时也上传 `verify-<车道>`（静态用 `verify-plan`）。展开查看 `runner.log`、适用的 `failure.log`、探针日志和 `result.json`；成功结果含 `sha`、`lane`、`plan_digest`、`passed`，缺失不得补造。若探索找到反例，下载 `verify-deep/counterexample.json`，在同一提交执行 `lua tools/dst.lua replay <轨迹>` 和 `lua tools/dst.lua shrink <轨迹> <新文件>`，按 [DST 说明](dst.md)复核最小失败标识再评审入库，不自动改 PR。
 
@@ -79,32 +79,27 @@ python -m unittest discover -s tests/agnesse
 
 ## 缓存边界
 
-- L0/L1 仅用 `.toolcache/verify/executor`，直接执行 `fast_runner.lua` 或 EmmyLua，不读旧分片缓存，不在 Luacheck 内再次跳过。L2 仅用 `.toolcache/verify/receipt`。L3 和实机不用这些记录。
+- L0/L1 仅用 `.toolcache/verify/executor`，直接执行 `fast_runner.lua` 或 EmmyLua，不在 Luacheck 内再次跳过。L2 仅用 `.toolcache/verify/receipt`。L3 和实机不用这些记录。
 - 键含检查与命令参数、版本、解释器和工具、相关环境、输入路径和索引信息、文件内容。静态契约扫描整仓；单测按传递闭包；L2 包括清单、规格页或种子、夹具与业务闭包，AgNesse 另含桥接代码、jar、Slim、JDK。私有宿主的 `isolated_environment` 加载器按 LF 归一后校验摘要，只将已审定的 `env.require` 映射回普通依赖扫描。加载器变化须重新审查，未知加载不能复用。
-- 每批前后核对文件清单、索引元数据及内容；缺失、冲突或漂移阻断。依赖不确定实跑且不发回执；执行失败撤销该批记录。冷跑不读或发布成功缓存。`lua tools/cli.lua test full --no-cache --compact` 也绕过旧分片缓存。
+- 每批前后核对文件清单、索引元数据及内容；缺失、冲突或漂移阻断。依赖不确定实跑且不发回执；执行失败撤销该批记录。冷跑不读或发布成功缓存。Lua 套件不再读写结果缓存，`--no-cache` 和 `--fresh` 仅为兼容参数。分片按历史权重或文件字节数分配，不用历史成功数。
+
+## 专项、分片与全量对账
+
+```text
+lua tools/cli.lua test native --compact
+lua tools/cli.lua test integration --compact
+lua tools/cli.lua test unit --scope gate --shard 1/2 --jobs 2 --compact
+lua tools/cli.lua test unit --scope gate --shard 2/2 --jobs 2 --compact
+python tools/agnesse/run.py mutate --out evidence/mutation
+lua tools/cli.lua test full --no-cache --compact
+busted --run=full
+```
+
+`fast` 只选 `tests/native/` 顶层与 `tests/unit/snake/`；`native` 含慢传输，`unit` 含整房与集成，两者不交且并集为 `full`。先筛选再分桶，必须跑齐所有桶；空桶不能充当 CI 必跑证据。含 `shard_runner_test` 时默认最多两路，超时保留日志并失败。全量双跑须两边成功总数同为正整数且相等，失败、错误、待决均为零。L2 页数与固定种子数各自单列；核验器以可信检出的清单为下限逐项比较，拒绝删项、挪用断言预算或总断言数不足。
 
 ## 固定环境基准
 
-```text
-python tools/verify_bench.py edit --path server/gate/purchase.lua --samples 3 --output evidence/edit.json
-python tools/verify_bench.py precommit --path server/gate/purchase.lua --samples 3 --output evidence/precommit.json
-python tools/verify_bench.py dual --samples 2 --output evidence/dual.json
-```
-
-Windows 11 26220、Ryzen 5 5500（12 逻辑线程）、Python 3.12.10、Lua 5.4.6、Busted 2.3.0、luassert 1.8.0、dkjson 2.11、LuaFileSystem 1.9.0、Luacheck 1.2.0、EmmyLua 0.25.1、JDK 21.0.13.1、AgNesse `13961544`。同机隔离克隆，未独占 CPU。按外层进程墙钟计秒，近秩分位数，最慢项取全部样本的单项最大值；并发项不可相加。
-
-| 场景与提交 | 路径 | n | P50 | P95 | 最慢项（秒） |
-|---|---|---:|---:|---:|---|
-| 编辑 `61fd1b6` | 冷 | 3 | 10.516 | 11.988 | `lint_test.lua` 10.063 |
-| 编辑 `61fd1b6` | 热 | 3 | 1.130 | 1.969 | 计划与输入准备 1.016 |
-| 提交前 `61fd1b6` | 冷 | 3 | 10.164 | 10.233 | `lint_test.lua` 9.312 |
-| 提交前 `61fd1b6` | 热 | 3 | 0.984 | 1.095 | 计划与输入准备 0.781 |
-| 全量双跑 `0588cf8` | 冷 | 2 | 265.328 | 290.049 | `busted` 208.386 |
-| 全量双跑 `0588cf8` | 热 | 1 | 245.984 | 245.984 | `busted` 159.794 |
-
-快速档固定购买域；冷跑禁用结果复用，热跑先预热一次再保持输入不变。两档热 P95 分别低于 3 秒和 15 秒，**不是每次编辑后都能命中**。静态守卫读全仓，输入变更后可能重付全仓 Luacheck 成本；已消除内层重复跳过、按闭包复用单测和规格，下一步可在执行器内按文件拆分 Luacheck，保留全仓语法与工程契约。热提交前复用 6 页 / 88 断言、10 条 / 70 断言。
-
-双跑每次都串行执行 `full --no-cache` 与 `busted --run=full`，热指已跑过的环境，不允许靠跳过用例提速；没有清空 OS 页缓存。扩域前每边 923 个成功，冷样本为 290.049、265.328 秒，热样本另采一次。另有一次分片超过 120 秒，按失败处理，未放宽超时或计入成功样本。合入 #201 后在 `a30c214` 复核冷跑：95.159 + 163.195 秒（总计 258.353 秒），双方各 928 个成功，失败、错误、待定均为零。不同提交不混算分位数；小样本仅作基线，终态由 #203 重测。
+见 [#203 切换验收](verification-cutover.md) 的复现命令、固定环境、冷/热 P50/P95 与最慢项。切换前的历史基准保留在 `a11c48d:docs/verification-plan.md`，不跨提交合算。
 
 ## 实施记录
 
@@ -113,7 +108,7 @@ Windows 11 26220、Ryzen 5 5500（12 逻辑线程）、Python 3.12.10、Lua 5.4.
 3. 在独立 Git 仓库重复安装钩子、透传失败码并实跑冷热档；未暂存差异触发阻断。验证不依赖共享钩子或全局配置。
 4. 合并 #201 后从两个全域清单取得输入与执行量，补齐私有宿主传递依赖，核验少跑时即使子进程退出零也不给回执。具体命令与原因可按 #200 分支提交历史追溯。
 
-### #202 接线记录
+### #202 接线记录（切换前）
 
 - 先用候选树替换脚本、计划删项、上游异常、少跑和跳过负例固定边界，再让受保护计划器只读候选输入，逐作业重算和对账。原有 `tools/verification_`、`tools/verify_` 已强制扩域，未新增重复路径表。
 - 保留旧六档与 39 组矩阵契约；为首个主线无计划器的 PR 分离离线执行和独立核验。用实际工作流的 PowerShell 测错号、未保护、错 SHA、直接指向 PR、非主线手动运行；用离线 API 样本验证原始字节、错档、过期、非独立身份及并发撤销。
