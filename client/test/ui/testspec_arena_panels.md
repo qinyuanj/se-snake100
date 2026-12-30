@@ -6,7 +6,7 @@
 - 所在端：客户端（`client/`）
 - 运行时入口：地图 `client/main.lua` 启动时经 `client/gate/bootstrap.lua` 装配并创建面板节点
 - 面板实现：`client/arena_panels/{color,hud,leaderboard,revive,gm}_panel.lua`（自包含状态模型与视图）
-- 面板基座：`client/arena_panels/panel_base.lua`（公共投影调度、写槽重试与技能名真源）
+- 面板基座：`client/arena_panels/panel_base.lua`（公共投影调度、写槽重试与技能名查询）
 - 视觉真源：`client/arena_panels/ui_tokens.lua`（资源 URI、字号、Z 层、圆角九宫格、配色）
 - 几何真源：`client/arena_panels/ui_layout.lua`（多画幅双轴缩放、安全区、HUD/控件矩形）
 
@@ -38,6 +38,7 @@
 | `stat_magnet_caption` / `stat_magnet_value` | EUITextLabel | `hud_card_bg` | 吸收行 |
 | `skill_cast_button` | EUIImage | 无 | 右下圆形技能施放触控底环（`official://image/11018`，`frame.skill_button` 内 1:1 等比），点击直接施放当前持有的头顶技能 |
 | `skill_cast_icon` | EUIImage | `skill_cast_button` | 1:1 方形原色技能图标子节点（`TINT_WHITE`），取自 10 技能单一真源并原地切换 |
+| `skill_cast_icon_mark_1` 至 `_5` | EUIImage | `skill_cast_icon` | 职能色圆底与原创轮廓，不拦截触控，切换时隐藏多余笔画 |
 | `skill_cast_caption` | EUITextLabel | `skill_cast_button` | 底部一行受控 `CAPTION` 字阶技能名小标 |
 | `status_<id>_icon` / `status_<id>_name` / `status_<id>_time` | EUIImage / EUITextLabel | `hud_status_bg` | 六行增益减益 |
 | （蛋仔原生摇杆 / PC WASD） | CoreGuiType.Joystick + UserInputService | 宿主原生 | 移动由蛋仔原生摇杆（`CoreGuiType.Joystick` + `UserInputService.JoystickStart/Move/End`）与 PC 端 WASD（`UserInputService.InputBegan/InputEnded` + `IsKeyDown` 失焦纠偏）共同控制，共用相机基底映射与 HUD 门控，摇杆优先于键盘，无自定义 `joystick_move` EUI 节点 |
@@ -96,7 +97,8 @@
 
 - **选色**：单击 `color_N_swatch` 或 `color_N_button` 即刻发送选色指令，无二次确认；服务端确认后面板隐藏，战斗 HUD 出现。
 - **HUD 布局**：统计卡与状态卡左对齐。购物车进入左栏时，两张卡一起避开原生购物车，GM 入口和抽屉跟随统计卡右缘。竖屏下统计卡已低于购物车时，左栏沿用屏幕边距。
-- **HUD**：数值与状态行随快照刷新；仅当处于战斗 HUD 且权威快照 `held_skill ~= nil` 时，右下自绘圆形技能按钮（`skill_cast_button` + `skill_cast_icon` + `skill_cast_caption`）整按钮可见且 `TouchEnabled = true`，图标与技能名统一取自 `SKILL_SPECS / SKILL_ICONS / SKILL_NAMES` 单一真源原地切换，`OnTouchBegan / OnTouchEnded` 提供按下态染色反馈，`OnClicked` 与 PC 端 `Space` 共用 `trigger_skill_cast` 入口（同帧防重、纯边沿触发、不做本地乐观消费，保留 150ms 条件预缓冲）。空手、权威清空、选色、复活等待、榜单、DevGM 模式及 `dispose()` 后整按钮隐藏且不可触发；原生 `CoreGuiType.JumpButton` 与其余 5 个动作/复位按钮全模式永久禁用且不订阅 `ClickEggyJump`；右上独立头顶技能卡已移除，蛇头上方 3D 技能模型保持不变。
+- **HUD**：数值与状态行随快照刷新；仅当处于战斗 HUD 且权威快照 `held_skill ~= nil` 时，右下自绘圆形技能按钮（`skill_cast_button` + `skill_cast_icon` + `skill_cast_caption`）整按钮可见且 `TouchEnabled = true`，图标与技能名统一取自 `Tokens.SKILL_SPECS` 原地切换，`OnTouchBegan / OnTouchEnded` 提供按下态染色反馈，`OnClicked` 与 PC 端 `Space` 共用 `trigger_skill_cast` 入口（同帧防重、纯边沿触发、不做本地乐观消费，保留 150ms 条件预缓冲）。空手、权威清空、选色、复活等待、榜单、DevGM 模式及 `dispose()` 后整按钮隐藏且不可触发；原生 `CoreGuiType.JumpButton` 与其余 5 个动作/复位按钮全模式永久禁用且不订阅 `ClickEggyJump`；右上独立头顶技能卡已移除，蛇头上方 3D 技能模型保持不变。
+- **技能图标实机复核（#205）**：对照地面道具、蛇头持有图（`SceneGui` 下 `skill_scene_<序号>`）和技能键，逐一检查十种原色主图、同系轮廓和四色角标。确认角标随持有者移动，换成巨大化时无旧笔画，施放确认后无残图；未拾取的伪装地雷可辨，布设后与 `Food5` 一致且不带图标。
 - **榜单**：`btn_toggle_leaderboard` 点击切换榜单模态；榜单展开时收起 GM 抽屉并隐藏 GM 入口。4 个榜签互斥切换：同一时刻只显示一个人屠/复活子卡或一张平台展示卡；满 10 条数据时按模态安全高度计算可见行数（横屏目标画幅 10 行全显），所有行与子卡不得越出底板安全区。
 - **榜单满数据自测**：`leaderboard_playtest` 在真实 4 Tab 联动断言后关闭自动榜单，用公开 `Bootstrap.create_leaderboard_panel` 创建手动实例并注入两榜各 10 条合法榜单消息；脚本通过按节点稳定 `UnitId` 对 `GetRootNode():GetDescendants()` 做的创建前后差集收集本实例节点，避免与自动实例同名节点混淆，脚本结束后随下一轮试玩重启回收。
 - **复活**：玩家阵亡后 `revive_root` 全屏展示倒计时自动复活区（顶部）、复活商城、乐园币与保级两张付费复活卡及底部反馈，不展示免费复活卡与合并惩罚卡。倒计时归零后服务端自动触发免费复活并关闭面板；商城按钮动态文案在子标签 `revive_shop_<KEY>_button_text`（「购买 / 已满级 / 待确认 / 不可用」），`_status` 为静态效果说明；方式卡效果说明在 `_effect`，可用时 `_status.Text=""`，任一付费复活提交后两张卡同时显示「待确认」并禁用，服务端禁止时显示「不可用」；存在待确认项时底部反馈栏显示非报错等待提示。七处价格图标原图均为 156×156，白色原色渲染，按 1:1 缩放，与右侧纯数字金额垂直居中，检查横竖屏下完整可读、无重叠、无越界。自测脚本先经真实 GM 击杀验证服务端正倒计时严格递减、两张付费卡实时状态与全屏底板和内部卡片安全区，再用公开 `Bootstrap.create_revive_panel` 手动实例先验默认 Z 层顺序，再临时 `+1000` 局部 Z 避免与底层自动复活面板叠绘，验证保级复活待确认时两张卡都禁用、失败后恢复，再覆盖商城「已满级 / 不可用 / 待确认 / 购买」组合态并截图；可用/禁用态同时核对 `TouchEnabled` 与按钮颜色（`BTN_GOLD`/`BTN_BLUE` vs `BTN_DISABLED`）。

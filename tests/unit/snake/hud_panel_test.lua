@@ -229,10 +229,10 @@ describe("client.arena_panels HUD 面板", function()
     end
   end)
 
-  it("Init 建齐 33 节点且幂等，原生同步写入几何积分并在双 dispose 后停投", function()
+  it("Init 建齐技能角标等节点且幂等，原生同步写入几何积分并在双 dispose 后停投", function()
     local f, p, n = boot_hud(false)
     local first_cnt, card, score = f.create_count, n.hud_card_bg, n.stat_score_value
-    assert.are.equal(33, first_cnt)
+    assert.are.equal(SkillUiExpectations.hud_node_count, first_cnt)
     for _, item in ipairs(f.order) do assert.is_false(item.Visible, item.name) end
     for _, name in ipairs({
       "hud_card_bg", "hud_status_bg", "skill_cast_button", "skill_cast_icon", "skill_cast_caption",
@@ -622,7 +622,7 @@ describe("client.arena_panels HUD 面板", function()
     for _, legacy in ipairs({ "hud_skill_bg", "skill_caption", "skill_slot_bg", "skill_icon", "skill_name" }) do
       assert.is_nil(n[legacy], legacy)
     end
-    assert.are.equal(33, f.create_count)
+    assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     assert.is_true(btn.kind == "EUIImage" and icon.kind == "EUIImage" and cap.kind == "EUITextLabel")
     assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
     assert.is_true(Tokens.ASSET_META[Tokens.ASSET.CIRCLE].icon == true)
@@ -643,7 +643,7 @@ describe("client.arena_panels HUD 面板", function()
       assert.is_true(btn:is_effectively_visible() and btn.TouchEnabled == true, sp.id)
       assert.is_true(btn.Image == Tokens.ASSET.CIRCLE and icon.Image == sp.image and cap.Text == sp.label, sp.id)
       assert.is_true(same_rgba(icon.Color, Tokens.COLOR.TINT_WHITE), sp[1])
-      assert.are.equal(33, f.create_count)
+      assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     end
     local img_writes = icon.set_image_calls
     p:Update(vsnake({ held_skill = "DisguiseMine" }))
@@ -699,7 +699,7 @@ describe("client.arena_panels HUD 面板", function()
       assert.is_true(cr.x >= br.x and cr.x + cr.w <= br.x + br.w and cr.y + cr.h <= br.y + br.h, "cap inside")
       assert.are.equal(spec[2], cap.FontSize)
       assert.are.equal(Tokens.ASSET.CIRCLE, btn.Image)
-      assert.are.equal(33, f.create_count)
+      assert.are.equal(SkillUiExpectations.hud_node_count, f.create_count)
     end
 
     p:dispose()

@@ -8,7 +8,7 @@ local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
 
-local TICK_RATE, SKILL_ICONS = Kernel.Config.TICK_RATE, PanelBase.SKILL_ICONS
+local TICK_RATE, skills = Kernel.Config.TICK_RATE, Tokens.SKILLS
 local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
 local scaled_font = Layout.Util.scaled_font
 
@@ -22,11 +22,11 @@ local STAT_ROWS = {
   { id = "magnet", label = "吸收", accent = true },
 }
 local STATUS_ROWS = {
-  { id = "speed_boots", label = "飞毛腿", icon = SKILL_ICONS.SpeedBoots, field = "speed_boots_ticks" },
-  { id = "giantize", label = "巨大化", icon = SKILL_ICONS.Giantize, field = "giantize_ticks" },
-  { id = "vacuum", label = "吸尘器", icon = SKILL_ICONS.Vacuum, field = "vacuum_ticks" },
-  { id = "golden_bell", label = "金钟罩", icon = SKILL_ICONS.GoldenBell, field = "golden_bell_ticks" },
-  { id = "mud_swamp", label = "泥巴沼泽", icon = SKILL_ICONS.MudSwamp, field = "mud_slowed", mud = true },
+  { id = "speed_boots", label = skills.SpeedBoots.label, icon = skills.SpeedBoots.icon, field = "speed_boots_ticks" },
+  { id = "giantize", label = skills.Giantize.label, icon = skills.Giantize.icon, field = "giantize_ticks" },
+  { id = "vacuum", label = skills.Vacuum.label, icon = skills.Vacuum.icon, field = "vacuum_ticks" },
+  { id = "golden_bell", label = skills.GoldenBell.label, icon = skills.GoldenBell.icon, field = "golden_bell_ticks" },
+  { id = "mud_swamp", label = skills.MudSwamp.label, icon = skills.MudSwamp.icon, field = "mud_slowed", mud = true },
   { id = "protection", label = "出生保护", field = "protection_ticks" },
 }
 local EMPTY_BUFFS = {
@@ -156,6 +156,12 @@ function HudPanel:Init()
     parent = sk_btn, image = EMPTY_TEXT, color = C.TINT_WHITE, z_order = Z.HUD_ACCENT,
   }, "direct")
   if sk_icon.set_image ~= nil then sk_icon:set_image(EMPTY_TEXT) end
+  self._skill_marks = {}
+  for index = 1, Tokens.SKILL_MARK_COUNT do
+    self._skill_marks[index] = PanelBase.create_image(self, "skill_cast_icon_mark_" .. index, {
+      parent = sk_icon, image = Tokens.ASSET.BLOCK, z_order = Z.HUD_ACCENT + index,
+    }, "direct")
+  end
   local sk_cap = cl(self, "skill_cast_caption", sk_btn, C.HUD_TEXT, true, F.CAPTION, "center", Z.HUD_ACCENT,
     EMPTY_TEXT, "direct_text")
   self._skill_cast_nodes = { sk_btn, sk_icon, sk_cap }
@@ -247,7 +253,7 @@ project = function(self, width, height, visible, mask)
     sl.mask = mask
   end
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
-  local icon, skill_shown = SKILL_ICONS[view.held_skill], visible and view.held_skill ~= nil
+  local spec, skill_shown = skills[view.held_skill], visible and view.held_skill ~= nil
   set_visible_list(self, self._stat_vis, visible)
   set_visible_list(self, sn, skill_shown)
   if not skill_shown and self._skill_cast_pressed then self._skill_cast_pressed = false end
@@ -256,8 +262,18 @@ project = function(self, width, height, visible, mask)
       (skill_shown and self._skill_cast_pressed) and Tokens.COLOR.HUD_SKILL_RING_PRESS or Tokens.COLOR.HUD_SKILL_RING)
   end
   if sn[1].set_disabled ~= nil then expect(self, sn[1], "set_disabled", not skill_shown) end
-  expect(self, sn[2], "set_image", icon or EMPTY_TEXT)
+  expect(self, sn[2], "set_image", view.held_skill_icon or EMPTY_TEXT)
   expect(self, sn[3], "set_text", view.held_skill_name or EMPTY_TEXT)
+  local marks = skill_shown and spec and spec.marks or nil
+  for index, node in ipairs(self._skill_marks) do
+    local layer = marks and marks[index]
+    expect(self, node, "set_visible", layer ~= nil)
+    if layer then
+      expect(self, node, "set_image", layer[1])
+      expect(self, node, "set_rgba", layer[2])
+      place(self, node, Layout.skill_mark_rect(layer, self._frame.skill_button_icon.w))
+    end
+  end
 
   local shown_mask = visible and mask or 0
   expect(self, self._status_bg, "set_visible", visible and shown_mask ~= 0)
@@ -302,7 +318,7 @@ function HudPanel:Update(source)
   local changed = PanelBase.sync_snake_stats(b, m.attr, snake) or b.held_skill ~= skill
   b.held_skill = skill
   b.held_skill_name = skill ~= nil and PanelBase.skill_name(skill) or nil
-  b.held_skill_icon = skill ~= nil and SKILL_ICONS[skill] or nil
+  b.held_skill_icon = skills[skill] and skills[skill].icon or nil
 
   local mask = 0
   for i = 1, #STATUS_ROWS do
