@@ -17,7 +17,7 @@
 
 | 新规格与固定种子 | 可观察业务断言 | 旧用例和删除边界 |
 | --- | --- | --- |
-| [PAID-REVIVE](../specs/agnesse/ReviveShop/PaidRevive.md)；`paid-revive-exclusive` | 同一次等待只开一个面板，另一个模式回执冲突；重复付款不增加回执或复活次数，下一次阵亡可选另一模式。 | [`purchase_interleaving_test.lua:488`](../tests/integration/purchase_interleaving_test.lua#L488) 已移除第二模式请求和冲突断言；保留其他商品并行、超时与商品路由。 [`commerce_repurchase_test.lua:162`](../tests/integration/commerce_repurchase_test.lua#L162) 保留面板状态、实际商品 ID、两种模式各自复购与余额。 |
+| [PAID-REVIVE](../specs/agnesse/ReviveShop/PaidRevive.md)；`paid-revive-exclusive` | 同一次等待只开一个面板，另一个模式回执冲突；重复付款不增加回执或复活次数，下一次阵亡可选另一模式。 | [`purchase_interleaving_test.lua:488`](../tests/integration/purchase_interleaving_test.lua#L488) 保留三种升级同时开窗期间第二模式付费复活仍被拒绝的冲突断言；保留其他商品并行、超时与商品路由。 [`commerce_repurchase_test.lua:162`](../tests/integration/commerce_repurchase_test.lua#L162) 保留面板状态、实际商品 ID、两种模式各自复购与余额。 |
 | [STALE-REVIVE](../specs/agnesse/ReviveShop/StaleRevive.md)；`paid-revive-old-generation` / `paid-revive-old-session` | 两种模式的旧订单在免费复活后的下一次等待均只记一条原订单复核和一条拒绝回执；蛇体、等待、会话与累计次数保持不变。重连后，旧指令不开窗、旧回调不认领新订单；只允许新订单自己的回调成功。 | **已整条删除**：`a11c48d:tests/integration/purchase_interleaving_test.lua:855`，「付费复活离开当次复活等待后的迟到付款仍入复核账本且不触发二次复活」。两种模式、订单/模式/原因、唯一复核和拒绝回执、同蛇体与两种复活计数均逐项接替。 |
 | `PURCHASE-PAID-QUEUE`（#196 已迁）及以上两页 | 前序写挂起时，已付款的后序订单不会再超时；指定冲突分支只有两次开窗，两项各加一级。 | [`purchase_interleaving_test.lua:547`](../tests/integration/purchase_interleaving_test.lua#L546) 补齐存储端口的 `A,B` 订单顺序后移除 `conflict = true` 分支；保留 `conflict = false` 面板抛错、减时等级下的下一轮等待边界，以及尚未单独证明等价的混合断言。 |
 

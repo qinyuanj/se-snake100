@@ -485,13 +485,15 @@ describe("购买交错时序", function()
     same({ false, false }, { pn4:view().visible, nd4.revive_countdown_value.Visible })
   end)
 
-  it("单品与复活组独立槽位：跨商品立即开窗、各自超时释放并按 goodsId 路由迟到完成", function()
+  it("单品与复活组独立槽位：跨商品立即开窗、双复活互锁、各自超时释放并按 goodsId 路由迟到完成", function()
     local p = join()
     run(p, {
       { "b", "size-a", UP.SIZE }, { "c", 1, 0 },
       { "b", "size-dup", UP.SIZE },
       { "r", CH.SHOP, 1, { request_id = "size-dup", product = UP.SIZE, reason = RS.CONFLICT } },
       { "b", "speed-a", UP.SPEED }, { "v", "keep-a", MD.KEEP_REVIVE }, { "b", "magnet-a", UP.MAGNET },
+      { "v", "coin-a", MD.PARADISE_COIN },
+      { "r", CH.REVIVE, 1, { request_id = "coin-a", mode = MD.PARADISE_COIN, reason = RS.CONFLICT } },
       { "c", 4 },
       { "p", UP.SIZE }, { "p", UP.SPEED }, { "p", UP.MAGNET },
       { "r", CH.SHOP, 2, { request_id = "size-a", product = UP.SIZE, ok = true, level = 1 } },
@@ -499,7 +501,7 @@ describe("购买交错时序", function()
       { "r", CH.SHOP, 4, { request_id = "magnet-a", product = UP.MAGNET, ok = true, level = 1 } },
       { "c", nil, 4 },
       { "p", MD.KEEP_REVIVE },
-      { "r", CH.REVIVE, 1, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
+      { "r", CH.REVIVE, 2, { request_id = "keep-a", mode = MD.KEEP_REVIVE, ok = true } },
       { "c", nil, nil, { "size-a", "speed-a", "magnet-a" }, { SIZE = 1, SPEED = 1, MAGNET = 1 } },
     })
 
