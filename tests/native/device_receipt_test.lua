@@ -1,6 +1,8 @@
 local device = require("tools.device_receipt")
 local smoke = require("tools.smoke")
 local seam = require("tools.seam")
+local json = require("dkjson")
+local sha256 = require("tools.sha256")
 
 describe("实机内容与回执", function()
   local root, opts, environment
@@ -8,6 +10,15 @@ describe("实机内容与回执", function()
   local function write(path, body)
     seam.ensure_dir(root .. "/" .. path:match("^(.+)/"))
     assert(seam.write_file(root .. "/" .. path, body))
+  end
+
+  local function passing(content, session)
+    return {
+      schema = "se-snake100.smoke-report/v1", status = "passed", ok = true, passed = 3, failed = 0,
+      tier = content.tier, mode = { server_gm_enabled = true, client_gm_enabled = true },
+      summary = { errorCount = 0, warningCount = 0 }, editor_verified = true, purpose = "acceptance",
+      previous_session = "old", play_session = session, final_session = session, content_digest = content.digest,
+    }
   end
 
   before_each(function()
@@ -77,5 +88,88 @@ describe("实机内容与回执", function()
     local pointer = digest()
     write("tools/pointer_input.ps1", "echo 2")
     assert.are_not.equal(pointer, digest())
+  end)
+
+  it("从原始报告重建正式回执，独立核对可信运行或授权复核", function()
+    local content = device.content(root, opts, environment)
+    local report = json.encode(passing(content, "new"))
+    local receipt = device.issue(content, report)
+    local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
+      receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
+    local function verify()
+      return device.verify(root, { "--expect-mode", "dev" }, environment, receipt, report, authority)
+    end
+    assert.is_true(verify())
+    authority.kind = "review"
+    assert.is_true(verify())
+    authority.actor = "AUTHOR"
+    assert.is_nil(verify())
+    authority.actor, authority.kind = "station", "self"
+    assert.is_nil(verify())
+    authority.kind, authority.sessions = "run", { "old" }
+    assert.is_nil(verify())
+    authority.sessions, authority.receipt_sha256 = { "new" }, "other"
+    assert.is_nil(verify())
+    authority.receipt_sha256 = sha256.hex(receipt)
+    report = report .. " "
+    assert.is_nil(verify())
+    report = report:sub(1, -2)
+    write("common/protocol.lua", "return 6")
+    assert.is_nil(verify())
+    write("common/protocol.lua", "return 1")
+    assert.is_true(verify())
+    authority = nil
+    assert.is_nil(verify())
+    receipt = nil
+    assert.is_nil(verify())
+  end)
+
+  it("即使有来源也拒绝缺失、旧会话、错配、热调、未校验和空断言", function()
+    local content = device.content(root, opts, environment)
+    local report = passing(content, "new")
+    local raw = json.encode(report)
+    local receipt = device.issue(content, raw)
+    local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
+      receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
+    local function check(args, bytes)
+      return device.verify(root, args, environment, bytes, raw, authority)
+    end
+    local dev = { "--expect-mode", "dev" }
+    assert.is_true(check(dev, receipt))
+    assert.is_nil(check(dev, nil))
+    assert.is_nil(check({ "--expect-mode", "prod" }, receipt))
+    for _, flag in ipairs({ "--no-restart", "--release-check", "--allow-warnings", "--screenshot" }) do
+      assert.is_nil(check({ "--expect-mode", "dev", flag }, receipt), flag)
+    end
+    for field, invalid in pairs({ previous_session = "new", final_session = "other", play_session = "",
+      tier = "core", editor_verified = false, purpose = "tuning", status = "skipped", passed = 0,
+      failed = 1, mode = { server_gm_enabled = false, client_gm_enabled = true } }) do
+      local value = report[field]
+      report[field] = invalid
+      assert.has_error(function() device.issue(content, json.encode(report)) end, nil, field)
+      report[field] = value
+    end
+  end)
+
+  it("逐轮验收画幅与场景，缺轮或复用会话不可签收", function()
+    opts = assert(smoke.parse_args({ "--tier", "matrix", "--expect-mode", "dev", "--scenes", "hud" }))
+    write("client/test/ui/hud_playtest.lua", "return 1")
+    local content = device.content(root, opts, environment)
+    local report = passing(content)
+    local first, second = passing(content, "a"), passing(content, "b")
+    first.viewport, second.viewport = "4x3", "1280x720"
+    first.scene, second.scene = "hud", "hud"
+    first.stop_ok, second.stop_ok = true, true
+    first.final_logs_ok, second.final_logs_ok = true, true
+    report.rounds = { first, second }
+    local function issue() return device.issue(content, json.encode(report)) end
+    local _, sessions = issue()
+    assert.are.same({ "a", "b" }, sessions)
+    second.viewport = "4x3"
+    assert.has_error(issue)
+    second.viewport, second.play_session, second.final_session = "1280x720", "a", "a"
+    assert.has_error(issue)
+    report.rounds[2] = nil
+    assert.has_error(issue)
   end)
 end)
