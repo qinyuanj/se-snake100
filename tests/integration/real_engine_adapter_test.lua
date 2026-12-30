@@ -1748,7 +1748,7 @@ describe("真实引擎宿主接入与入口启动", function()
         if name == "revive_shop_title" and tw[name] == 1 then error("引擎拒绝文案") end
       end, "Text")
     end })
-    expect_ui({ "revive_countdown_caption", "复活倒计时", "revive_shop_title", "" })
+    expect_ui({ "revive_countdown_caption", "免费复活倒计时", "revive_shop_title", "" })
     same({ revive_countdown_caption = 1, revive_shop_title = 1 }, tw)
     go({ "a", 1 / 60 }, { "u", { "revive_shop_title", "永久强化" } })
     same({ revive_countdown_caption = 1, revive_shop_title = 2 }, tw)
