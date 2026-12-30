@@ -51,8 +51,10 @@ local Tokens = require("client.arena_panels.ui_tokens")
 ---@field hud_card ClientUiRect
 ---@field hud_status ClientUiRect
 ---@field leaderboard_toggle ClientUiRect
----@field joystick ClientUiRect -- 左下原生摇杆预留禁区（供 GM 抽屉避让与布局契约校验）
----@field skill_button ClientUiRect -- 右下自绘技能按钮区（几何真源并供 GM 抽屉避让与布局契约校验）
+---@field settings_toggle ClientUiRect
+---@field settings_height number
+---@field joystick ClientUiRect
+---@field skill_button ClientUiRect
 ---@field skill_button_disc ClientUiRect
 ---@field skill_button_icon ClientUiRect
 ---@field skill_button_caption ClientUiRect
@@ -98,6 +100,7 @@ local Layout = {
   SKILL_CENTER_RIGHT = 224, SKILL_CENTER_BOTTOM = 204, SKILL_DISC_SIZE = 208, SKILL_ICON_SIZE = 144,
   SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4, LARGE_BUTTON_SIZE = 264,
   OFFSET_LIMIT = 48, OFFSET_STEP = 16,
+  SETTINGS_ROWS = 6, SETTINGS_MIN_HEIGHT = 28,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
   GM_TOGGLE_WIDTH = 128, GM_TOGGLE_HEIGHT = 52, GM_TOGGLE_MIN_HEIGHT = 36, GAP = 12,
 }
@@ -166,7 +169,7 @@ function Layout.new_frame(raw)
     width = 0, height = 0, scale = 1, core_scale = 1, is_wide = false, is_portrait = false,
     safe_x = 0, safe_bottom = 0, margin = 0, bottom_margin = 0, top_left_inset = 0, top_right_inset = 0,
     modal_top = 0, modal_avail_width = 0, modal_avail_height = 0, content_left = 0,
-    scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(), settings_toggle = Layout.new_rect(),
+    scene_core = Layout.new_rect(), combat_banner = Layout.new_rect(), settings_toggle = Layout.new_rect(), settings_height = 0,
     hud_top = 0, hud_pad = 0, hud_primary_height = 0, hud_attribute_height = 0, hud_row_gap = 0,
     badge_width = 0, badge_height = 0, badge_gap = 0,
     badge_icon = Layout.new_rect(), badge_name = Layout.new_rect(),
@@ -226,6 +229,15 @@ function Layout.skill_wave(frame, remaining)
   return hit.x + inset, hit.y + inset, size, size
 end
 
+local function reserve_settings(frame, bottom)
+  local gap = s4(GAP_SM, frame.scale, Tokens.GRID)
+  local available = bottom - Layout.GAP - frame.modal_top
+  local step = floor4((available + gap) / Layout.SETTINGS_ROWS)
+  local ideal = round4(Layout.TOGGLE_HEIGHT * frame.scale)
+  frame.settings_height = math.max(Layout.SETTINGS_MIN_HEIGHT, math.min(ideal, step - gap))
+  return frame.modal_top + (frame.settings_height + gap) * Layout.SETTINGS_ROWS - gap + Layout.GAP
+end
+
 local function hand_controls(frame)
   local sw, sh = frame.width, frame.height
   local margin, bmargin = frame.margin, frame.bottom_margin
@@ -242,15 +254,19 @@ local function hand_controls(frame)
   local cx = (mirrored and anchor or sw - anchor) + round4(shift.x * base)
   cx = math.max(margin + side / 2, math.min(sw - margin - side / 2, cx))
   local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * base) - round4(shift.y * base), bmargin + side / 2)
-  set_rect(frame.skill_button, cx - side / 2, cy - side / 2, side, side)
   centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
   centered_square(frame.skill_button_icon, side, round4(Layout.SKILL_ICON_SIZE * scale))
   frame.skill_caption_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Layout.MIN_FONT_SIZE)
   local pad = s4(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Tokens.SPACE.LG)
   local width = Layout.SKILL_CAPTION_CHARS * frame.skill_caption_font + 2 * pad
   local height = round4(Layout.SKILL_CAPTION_HEIGHT * frame.scale)
-  set_rect(frame.skill_button_caption, cx - width / 2, frame.skill_button.y - s4(GAP_SM, scale, Tokens.GRID) - height,
-    width, height)
+  local above = height + s4(GAP_SM, scale, Tokens.GRID)
+  local bottom = sh - bmargin - side - above
+  local min_top = reserve_settings(frame, mirrored and bottom or frame.joystick.y)
+  local top = cy - side / 2 - above
+  if mirrored then top = math.min(bottom, math.max(top, min_top)) end
+  set_rect(frame.skill_button, cx - side / 2, top + above, side, side)
+  set_rect(frame.skill_button_caption, cx - width / 2, top, width, height)
 end
 
 local function protect_scene(frame)
@@ -265,7 +281,9 @@ local function badge_grid(frame, top)
   local columns, rows = Layout.HUD_BADGE_COLUMNS, Layout.HUD_BADGE_ROWS
   local width = floor4((card.w - (columns - 1) * gap) / columns)
   local line = s4(Tokens.FONT_SIZE.CAPTION + Tokens.GRID, scale, 20)
-  local room = floor4((frame.joystick.y - Layout.GAP - top - (rows - 1) * gap) / rows)
+  local limit = frame.preferences.handedness == "left" and frame.skill_button_caption.y or frame.joystick.y
+  local room = floor4((limit - Layout.GAP - top - (rows - 1) * gap) / rows)
+  if room < line * 2 + Tokens.GRID * 3 then line = LayoutUtil.scaled_font(Tokens.FONT_SIZE.CAPTION, scale, Layout.MIN_FONT_SIZE) end
   local icon = math.max(Tokens.GRID, math.min(s4(32, scale, 16), room - line * 2 - Tokens.GRID * 2))
   local height = line * 2 + icon + Tokens.GRID * 2
   frame.badge_width, frame.badge_height, frame.badge_gap = width, height, gap
@@ -297,12 +315,12 @@ local function persistent_info(frame)
   local gmw = s4(Layout.GM_TOGGLE_WIDTH, scale, 80)
   local gmh = s4(Layout.GM_TOGGLE_HEIGHT, scale, Layout.GM_TOGGLE_MIN_HEIGHT)
   set_rect(frame.gm_toggle, Layout.rect_right(frame.hud_card) + gap, hud_top, gmw, gmh)
-  set_rect(frame.settings_toggle, Layout.rect_right(frame.gm_toggle) + gap, hud_top, gmw, gmh)
+  set_rect(frame.settings_toggle, floor4((frame.width - gmw) / 2), hud_top - gap - gmh, gmw, gmh)
 end
 
 function Layout.setting_row(frame, index, column)
   local gap = s4(GAP_SM, frame.scale, Tokens.GRID)
-  local height = s4(Layout.TOGGLE_HEIGHT, frame.scale, 28)
+  local height = frame.settings_height
   local left, width = frame.hud_card.x, frame.hud_card.w
   local top = frame.hud_top + (index - 1) * (height + gap)
   if column == "minus" then return left, top, height, height end
@@ -315,9 +333,10 @@ local function overlays(frame)
   local sw, scale, gap = frame.width, frame.scale, s4(Layout.GAP, frame.scale, 8)
   frame.modal_avail_width = sw - frame.margin * 2
   frame.modal_avail_height = frame.height - frame.modal_top - frame.bottom_margin
-  local left, right = Layout.rect_right(frame.settings_toggle) + gap, frame.leaderboard_toggle.x - gap
-  local bw = math.max(1, math.min(floor4(right - left), round4(420 * scale)))
-  local bx = math.max(left, math.min(right - bw, round4((sw - bw) * 0.5)))
+  local left, right = Layout.rect_right(frame.gm_toggle) + gap, frame.leaderboard_toggle.x - gap
+  local banner_right = math.min(right, Layout.rect_right(frame.scene_core))
+  local bw = math.max(1, math.min(floor4(banner_right - left), round4(420 * scale)))
+  local bx = math.max(left, math.min(banner_right - bw, round4((sw - bw) * 0.5)))
   set_rect(frame.combat_banner, bx, frame.modal_top, bw, s4(48, scale, 36))
   local mirrored = frame.preferences.handedness == "left"
   local gm_x = frame.gm_toggle.x

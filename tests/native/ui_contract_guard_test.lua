@@ -948,6 +948,66 @@ describe("全态 UI 几何与 Token 守卫", function()
     end
   end)
 
+  it("换手、完整成长卡、大号和四角极限微调在十二档视口原地重排，名签与操作区互不侵占", function()
+    local layout = UiKit.Layout
+    local function check(frame, nodes, tag)
+      local areas = {
+        joystick = frame.joystick, button = nodes.skill_cast_button:world_rect(),
+        caption = nodes.skill_cast_badge:world_rect(), settings = frame.settings_toggle,
+        gm = frame.gm_toggle, board = frame.leaderboard_toggle, banner = frame.combat_banner, scene = frame.scene_core,
+      }
+      assert.are.same(frame.skill_button, areas.button)
+      assert.are.same(frame.skill_button_caption, areas.caption)
+      assert.are.equal(frame.preferences.handedness == "left", areas.button.x < areas.joystick.x)
+      assert.is_true(areas.button.w >= 120 and areas.button.w == areas.button.h)
+      assert_text_fits(nodes.skill_cast_caption, tag, 12)
+      for key, rect in pairs(areas) do
+        assert.is_true(rect.x >= frame.margin and layout.rect_right(rect) <= frame.width - frame.margin
+          and rect.y >= 0 and layout.rect_bottom(rect) <= frame.height - frame.bottom_margin, tag .. key)
+        for other, box in pairs(areas) do
+          if key ~= other then assert.is_false(overlaps(rect, box), tag .. key .. "/" .. other) end
+        end
+        for _, zone in ipairs({ frame.core_top_left, frame.core_top_right, frame.hud_status, frame.hud_card }) do
+          assert.is_false(overlaps(rect, zone), tag .. key .. " 侵入原生区或成长卡")
+        end
+        for index = 1, 6 do
+          local left, top, width, height = layout.setting_row(frame, index)
+          assert.is_false(overlaps(rect, { x = left, y = top, w = width, h = height }), tag .. key .. " 侵入设置")
+        end
+      end
+      local badges = nodes.hud_status_bg:world_rect()
+      local last = nodes.status_protection_badge:world_rect()
+      assert.are.equal(layout.rect_bottom(badges), layout.rect_bottom(last))
+      assert.is_true(layout.rect_bottom(badges) + 12 <= math.min(areas.joystick.y,
+        frame.preferences.handedness == "left" and areas.caption.y or frame.height), tag .. " 徽章净距")
+      assert_text_fits(nodes.status_protection_name, tag)
+      assert_text_fits(nodes.status_speed_boots_time, tag)
+      for _, rect in ipairs({ areas.joystick, areas.button, areas.caption }) do
+        assert.is_false(overlaps(frame.gm_drawer, rect), tag .. " GM 侵入操作区")
+      end
+    end
+    for mask = 0, 31 do
+      local frame = layout.new_frame({
+        handedness = mask & 1 ~= 0 and "left" or "right",
+        hud_density = mask & 2 ~= 0 and "full" or "compact",
+        skill_button_size = mask & 4 ~= 0 and "large" or "standard",
+        skill_button_offset = { x = mask & 8 ~= 0 and 48 or -48, y = mask & 16 ~= 0 and 48 or -48 },
+      })
+      local factory = FakeUiFactory.new()
+      factory.layout_frame = frame
+      local hud = UiKit.HudPanel.new(factory):Init()
+      local count = factory.create_count
+      hud:Update(full_hud_snap())
+      for _, viewport in ipairs(VIEWPORTS) do
+        assert.is_true(hud:Relayout(viewport[1], viewport[2]))
+        check(frame, factory.nodes, viewport[1] .. "×" .. viewport[2] .. " 组合 " .. mask .. " ")
+        assert.are.equal(count, factory.create_count)
+      end
+      hud:dispose()
+      factory:dispose()
+    end
+  end)
+
   it("布局计算覆盖十二档视口，各热区零越界且互不重叠", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
