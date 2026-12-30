@@ -1,6 +1,6 @@
-# 交易确定性模拟与调度轨迹（#197）
+# 交易确定性模拟、调度轨迹与固定回归（#197、#199）
 
-在仓库根用 Lua 5.4 和仓库已有的 `dkjson` 运行。不需要编辑器、JVM 或 `tools/cli.lua`。
+在仓库根用 Lua 5.4 和仓库已有的 `dkjson` 运行；写新反例或种子还需 `lfs`。不需要编辑器、JVM 或 `tools/cli.lua`。
 这是 [ADR-0007](adr/0007-multi-dimensional-verification-and-device-fast-loop.md) 的交易切片；不替换现行门禁。
 
 ```sh
@@ -57,24 +57,80 @@ lua tools/dst.lua replay dst-trace.json
   模块缓存、引擎全局和 FakeHost，不改进程的 `package.loaded`、`math.randomseed` 或真实宿主。
   `loadfile` 仅在私有环境中加载仓库可信模块；轨迹只经 JSON 解码，不能指定模块、脚本或回调。
 
-## 给 #199 的接口
+## 从有界探索到快速回归
+
+日常只跑目标 L2 固定种子，不启动随机探索、缩减或外部服务：
+
+```sh
+lua tools/dst.lua fixed
+lua tools/dst.lua fixed revive-shop
+```
+
+第一条跑[清单](../specs/dst/manifest.json)全部条目，第二条仅跑对应域。`fixed [域 [清单.json]]` 按标识排序，
+返回 `executed`、`assertions`、`failure_id` 和每条的 `results`（标识、域、种子、步数、断言数、失败标识）。
+返回 **0** 才通过；首个业务失败立即返回 **1** 并附 `trace`。域未命中、输入缺失、版本不符、缺少调度选择、
+无断言或通过时实际断言数与清单不符均返回 **2**。不要只看进程有输出就放行。
+
+下面演示故意失败的场景；在仓库根使用未占用的文件名。前三条预期退出 **1**，最后一条预期 **0**，
+表示已固化而非问题已修复。不要把这个错误期望加入正常回归。
+
+```sh
+lua tools/dst.lua explore docs/examples/dst_failure.json 5 found.json
+lua tools/dst.lua shrink found.json short.json
+lua tools/dst.lua replay short.json
+lua tools/dst.lua pin short.json seed.json
+```
+
+### 有界调度采样
+
+`explore <场景.json> <样本预算> [新反例.json]` 只采样给定事件与故障下的调度和运行期随机流。
+保留场景显式 `choices` 前缀，想探索同刻顺序时应省略相应选择。首个样本沿用场景种子，后续从独立的
+32 位种子流抽取；不因某次失败而换种子重试。预算为 1–10000 的整数，按样本计，不是毫秒或唯一路径数。
+这是有界采样，重复调度也计入实际量，不证明穷举。
+
+- 标准输出 JSON 的 `seed`、`budget` 为起始种子与请求预算，`seeds` 依次列出已尝试的种子；`executed`
+  只计返回轨迹的样本（含业务失败）。`steps`、`assertions` 包含中断样本已完成的步骤和断言。
+- 全部样本通过才返回 **0**；首个业务失败返回 **1**，附 `failure_id` 和完整 `trace`，可另存为新文件。
+  零预算、任一样本空断言、运行中断或保存失败返回 **2**，报告附 `error`。文件无法读取或解码时直接报错退出 **2**。
+  例如示例预算 5，实际只跑种子 197 的 1 个样本、5 步、1 条断言。
+
+### 缩减与固化
+
+1. 在能复现的版本上执行 `shrink`。先严格回放原件，尝试只保留目标断言，再分块删事件，直至逐项尝试；
+   另试去掉 `delay_ms`、`pause_ms` 引入的让出。按来源事件、操作和出现顺序匹配同刻候选，重算一基序号，
+   没有历史匹配时用原种子抽样。只接收不增加实际步数、种子和初始状态不变、失败标识和失败字段实测值都一致的结果。
+   不改目标断言。非法候选不算复现。反复执行到没有可接受的单项删除，**不保证跨所有输入重写与调度排列的全局最短**。
+2. 最终轨迹再次严格回放；不能再删时仍返回已核验的轨迹。原件漂移或非失败输入返回 **2**。
+   `shrink`、`pin` 和 `explore` 的反例输出只用新路径，不覆盖原始证据。不同进程须使用各自的输出文件。
+3. 用另一个进程 `replay` 核验后，修复前用 `pin` 从失败轨迹提取 `version`、`initial`、`seed`、`events`、`choices`。
+   它只核验可复现性，不担保最小性。检查缩减后业务前置条件仍成立，再将种子放到 `specs/dst/`，
+   在清单增加稳定标识及 `domain`、仓库相对 `path`、预期正整数 `assertions`。修复前后分别跑 `fixed`，
+   应从指定失败变为通过；不要修改期望或用历史失败充当成功。修复若改变了调度形状，须复核并更新选择，不能随机补步放行。
+
+### 计划与扩域接口
 
 ```lua
 local Dst = require("tests.support.dst")
-local original = Dst.read("dst-trace.json")
-local replayed = Dst.replay(original)
-local candidate = Dst.run({
-  initial = original.initial, events = original.events, seed = original.seed, choices = original.choices,
-})
-assert(candidate.assertions > 0 and candidate.failure_id == replayed.failure_id)
-Dst.write("candidate.json", candidate)
+local Fixed = require("tests.support.dst_fixed")
+local report = Dst.explore(Dst.read("docs/examples/dst_failure.json"), 5)
+assert(not report.error and report.failure_id == "expect:twice:SIZE")
+local seed = Fixed.pin(Dst.shrink(report.trace))
+assert(Dst.run(seed).failure_id == report.failure_id)
+local entries = Fixed.plan("revive-shop")
+local result = Fixed.check("revive-shop")
+assert(not result.failure_id and result.executed == #entries)
 ```
 
-`Dst.run(spec[, on_step])` 返回新轨迹，不改输入；可通过 `on_step(step)` 在外层协程逐步交错场景。
+`Fixed.plan([domain[, manifest]])` 返回有序条目；`Fixed.run(entry[, on_step])` 在独立宿主上重跑输入，
+而不是比较历史失败观察。#200 可按域直接调用 `fixed`，回执输入需包含清单、命中种子、命令及模拟器和业务实现的
+传递依赖（含 `dst_host.lua` 私有加载的模块）；依赖不确定不可复用。本命令不自建缓存，也未接入钩子或 CI。
+#201 可按同样格式注册更多域；新增事件或观察需同步更新 `dst_spec.lua`、`dst_host.lua` 与对应测试。
+
+`Dst.run(spec[, on_step])` 返回新轨迹，不改输入；可通过 `on_step(step, assertions)` 在外层协程逐步交错场景。
 内存探索允许纯观察，调用者须检查 `assertions`。`failure_id` 为 `false` 或 `expect:<id>:<field>`，
 不依赖步号。缩减时保持断言及种子不变，删除事件后需同步调整选择；用 `run` 重算，不能拿旧观察冒充新轨迹。
 非法候选或运行器异常会抛错，不是业务反例。`replay` 用于完整证据核验，不能用作忽略漂移的执行器。
-缩减、预算探索和固定回归种子归 #199；不声称穷举或覆盖真实支付、存储配额、引擎性能及跨平台浮点差异。
+不声称覆盖真实支付、存储配额、引擎性能及跨平台浮点差异。
 
 ## 验证记录
 
@@ -83,8 +139,15 @@ Dst.write("candidate.json", candidate)
 3. 从重复付款单写开始，依次验证同刻反转、写入前后故障、协程排队、乱序丢包、旧会话回调和超时。
    单独复现心跳内写入未让出，修正为独立心跳协程。交错同名账号并逆序独跑，对比完整轨迹。
 4. 在子进程删除原场景后回放；篡改失败标识、观察、版本与选择，验证拒绝；用写哨兵文件的 Lua 文本确认不执行源码。
+5. #199 在 `98fef87` 跑原 DST 13 项作为基线。先验证缺少缩减命令，再验证同刻反序从 5 步减到 3 步，
+   保持 `expect:once:SIZE`。多面板用例暴露同标识下实测值从 2 变 0 的误缩，补上实测值约束。
+6. 先复现零预算误绿，再用种子 199、2418886522 验证第二次失败即停和中断计量。
+   对同账号种子逐步交错并与逆序执行比较完整轨迹，核对随机标识、时钟、等级和回执。
+7. 定向变异仅在隔离副本执行，每次只改 `server/gate/purchase.lua` 一处。原版 `fixed` 两项通过；
+   绕过 `processed_requests` 去重使 `expect:once:SIZE` 得到 2 而非 1，缩减固化后在原版恢复为 1；
+   单独将超时通知也记作最终回执使 `expect:late-paid:receipts` 得到 1 而非 2。两次命令均返回 1。
 
 ```sh
 busted tests/unit/snake/client_input_test.lua tests/unit/snake/purchase_state_machine_test.lua tests/integration/host_persistence_queue_test.lua
-busted tests/integration/dst_test.lua tests/native/slow/dst_replay_test.lua
+busted tests/integration/dst_test.lua tests/integration/dst_regression_test.lua tests/native/slow/dst_replay_test.lua
 ```
