@@ -45,7 +45,7 @@ local CORE_TOOLS = {
   ["tests/native/repo_contracts_test.lua"] = true, ["tests/native/lint_test.lua"] = true,
   ["tests/native/ui_contract_guard_test.lua"] = true, ["tests/native/verification_test.lua"] = true,
   ["tests/native/ci_scope_test.lua"] = true, ["tests/native/ci_gate_contract_test.lua"] = true,
-  ["tests/native/shard_runner_test.lua"] = true, ["tests/native/test_cache_test.lua"] = true,
+  ["tests/native/shard_runner_test.lua"] = true,
   ["tests/native/runner_assert_contract_test.lua"] = true, ["tests/native/helper.lua"] = true,
   ["tools/sha256.lua"] = true, ["tools/emmylua.lua"] = true,
 }
