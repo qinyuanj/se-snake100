@@ -903,6 +903,26 @@ describe("全态 UI 几何与 Token 守卫", function()
     factory:dispose()
   end)
 
+  it("矮屏与竖屏战斗榜至少显示一整行，极限个人名次和累计值不截字", function()
+    local factory = FakeUiFactory.new()
+    local panel = UiKit.LeaderboardPanel.new(factory):Init()
+    local nodes, message = factory.nodes, full_lb_msg("kills", 2)
+    message.self_entry = { ranked = true, rank = 1000000, value = 1000000000 }
+    panel:set_battle(true)
+    panel:apply_message(message)
+    for _, viewport in ipairs({ { 844, 390 }, { 720, 1280 }, { 960, 540 }, { 800, 480 }, { 1920, 1080 } }) do
+      local width, height = viewport[1], viewport[2]
+      assert.is_true(panel:Relayout(width, height))
+      local tag = width .. "x" .. height
+      assert.is_true(nodes.leaderboard_list:world_rect().h >= nodes.leaderboard_row_1_rank:world_rect().h, tag)
+      assert_text_fits(nodes.leaderboard_self_rank, tag)
+      assert_text_fits(nodes.leaderboard_self_value, tag)
+      assert_clean(factory.order, width, height, tag)
+    end
+    panel:dispose()
+    factory:dispose()
+  end)
+
   it("十二档画幅下四榜选择零越界零重叠且保持节点句柄", function()
     for _, vp in ipairs(VIEWPORTS) do
       local sw, sh, f = vp[1], vp[2], FakeUiFactory.new()

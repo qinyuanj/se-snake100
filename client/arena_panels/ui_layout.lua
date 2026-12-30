@@ -429,6 +429,8 @@ function Layout.color_grid(frame, out)
 end
 
 local BOARD_WIDTH_RATIO, BOARD_HEIGHT_RATIO, BOARD_MAX_WIDTH = 0.36, 0.47, 680
+local BOARD_LIMITS = require("common.arena_messages.api").Protocol.LIMITS
+local SELF_RANK_CHARS, SELF_VALUE_CHARS = 5 + #tostring(BOARD_LIMITS.MAX_RANK), #tostring(BOARD_LIMITS.MAX_SCORE)
 
 local function battle_board(frame, rect, gap)
   local right, top = frame.width - frame.margin, frame.leaderboard_toggle.y
@@ -454,8 +456,9 @@ function Layout.leaderboard_grid(frame, grid, rect, battle)
   local small = font(Tokens.FONT_SIZE.CAPTION, scale)
   local title = font(battle and Tokens.FONT_SIZE.SUBTITLE or Tokens.FONT_SIZE.TITLE, scale)
   local height = s4(battle and 44 or 56, scale, 32)
-  local close = math.max(height, small * 2 + gap * 2)
+  local close = math.max(height, small * 2 + gap)
   local tabs = battle and 2 or 4
+  if battle and inner <= small * 14 then title = small end
   local wrap = inner < title * 3 + close + gap + tabs * (small * 3 + 16 + gap)
   local start = wrap and pad or pad + title * 3 + gap
   local stop = wrap and rect.w - pad or rect.w - pad - close - gap
@@ -465,7 +468,10 @@ function Layout.leaderboard_grid(frame, grid, rect, battle)
   grid.tab_y = wrap and pad + height + gap or pad
   grid.body_y = grid.tab_y + height + gap
   grid.rh = s4(40, scale, 24)
-  grid.self_h = s4(52, scale, 32)
+  grid.stack_self = inner - gap * 2 < (SELF_RANK_CHARS + SELF_VALUE_CHARS) * small
+  grid.self_h = grid.stack_self and (small * 2 + gap * 2) or s4(52, scale, 32)
+  grid.self_value_w = grid.stack_self and (inner - gap * 2) or SELF_VALUE_CHARS * small
+  grid.self_rank_w = grid.stack_self and grid.self_value_w or inner - gap * 2 - grid.self_value_w
   grid.self_y = rect.h - pad - grid.self_h
   grid.podium_w = floor4((inner - gap * 2) / 3)
   grid.podium_h = math.min(s4(140, scale, small * 3 + gap), grid.self_y - grid.body_y - grid.rh - gap * 2)

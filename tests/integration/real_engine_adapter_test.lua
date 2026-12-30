@@ -2241,9 +2241,9 @@ describe("真实引擎宿主接入与入口启动", function()
     boot(AUTO, { host = true })
     click("btn_toggle_leaderboard")
     expect_ui({ "leaderboard_modal_mask", true, "leaderboard_podium_1_value", "17",
-      "leaderboard_self_rank", "我的名次  1", "leaderboard_self_value", "17" })
+      "leaderboard_self_rank", "我的名次 1", "leaderboard_self_value", "17" })
     click("leaderboard_tab_revives")
-    expect_ui({ "leaderboard_podium_1_player", "other", "leaderboard_self_rank", "我的名次  2",
+    expect_ui({ "leaderboard_podium_1_player", "other", "leaderboard_self_rank", "我的名次 2",
       "leaderboard_self_value", "3" })
     key_down("Escape")
     expect_ui({ "color_modal_mask", true })

@@ -278,8 +278,9 @@ local function layout_nodes(self, sw, sh, battle)
     end
   end
   place(self, st.mine, m.left, m.self_y, m.inner, m.self_h)
-  place(self, st.rank, m.gap, 0, m.inner - m.value_w - m.gap * 2, m.self_h, m.sf)
-  place(self, st.value, m.inner - m.value_w - m.gap, 0, m.value_w, m.self_h, m.sf)
+  local line = m.stack_self and m.self_h / 2 or m.self_h
+  place(self, st.rank, m.gap, 0, m.self_rank_w, line, m.sf)
+  place(self, st.value, m.inner - m.self_value_w - m.gap, m.self_h - line, m.self_value_w, line, m.sf)
   place(self, st.empty, m.left, m.body_y, m.inner, m.rh, m.sf)
 end
 
@@ -391,7 +392,7 @@ function LeaderboardPanel:attach_spoke(builder)
     project_entries(panel, board, battle)
     local mine = board and board.self_entry
     set_visible_list(panel, st.personal, st.states[id] ~= nil)
-    expect(panel, st.rank, "set_text", "我的名次  " .. personal_rank(mine))
+    expect(panel, st.rank, "set_text", "我的名次 " .. personal_rank(mine))
     expect(panel, st.value, "set_text", mine and number_text(mine.value) or "—")
   end)
 end
