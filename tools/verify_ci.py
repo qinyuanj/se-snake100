@@ -1,12 +1,14 @@
+import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import time
 
-from .verification_gate import LANES, PYTHON_SUITES, RACE, check_results, require, targets
+from .verification_gate import LANES, PYTHON_SUITES, RACE, check_results, render_summary, require, targets
 from .verification_runner import Check, digest, evidence, inventory, invoke, snapshot_inputs
-from .verify import validate
+from .verify import names, validate
 
 
 def resolve(event, paths, root=Path(".")):
@@ -85,6 +87,7 @@ def run_lane(lane, event, paths, sha, source, output):
     before = inputs()
     document = resolve(event, paths)
     if lane == "static":
+        source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
     require(digest(json.loads(source.read_bytes())) == digest(document), "计划与独立改动集不一致")
     passed = {}
@@ -103,3 +106,54 @@ def run_lane(lane, event, paths, sha, source, output):
     require(before == inputs(), f"{lane} 运行期间输入漂移")
     report = {"lane": lane, "sha": sha, "plan_digest": digest(document), "passed": passed}
     result.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
+    return document
+
+
+def stage_outputs(document):
+    required = {entry["id"] for entry in document["plan"]["items"] if entry["required"]}
+    flags = {
+        "run_unit": "unit" in required,
+        "run_agnesse": "agnesse" in required,
+        "run_fixed": "fixed" in required,
+        "run_special": bool(required.intersection(LANES["special"])),
+        "run_mutation": "mutation" in required,
+        "run_deep": bool(required.intersection(LANES["deep"])),
+        "run_transport": "transport" in required,
+    }
+    return {key: ("true" if value else "false") for key, value in flags.items()}
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="执行 CI 分阶段验证车道")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    lane = subparsers.add_parser("lane")
+    lane.add_argument("--lane", choices=tuple(LANES), required=True)
+    lane.add_argument("--event", choices=("pull_request", "push", "schedule"), required=True)
+    lane.add_argument("--files-nul", type=Path, required=True)
+    lane.add_argument("--sha", required=True)
+    lane.add_argument("--plan", type=Path, required=True)
+    lane.add_argument("--output", type=Path, required=True)
+    lane.add_argument("--github-output", type=Path)
+    lane.add_argument("--summary-file", type=Path)
+    return parser.parse_args()
+
+
+def main():
+    os.environ.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    opts = parse_args()
+    paths = names(opts.files_nul.read_bytes().decode("utf-8"))
+    document = run_lane(opts.lane, opts.event, paths, opts.sha, opts.plan, opts.output)
+    if opts.github_output:
+        lines = "".join(f"{key}={value}\n" for key, value in stage_outputs(document).items())
+        with opts.github_output.open("a", encoding="utf-8") as handle:
+            handle.write(lines)
+    if opts.summary_file:
+        with opts.summary_file.open("a", encoding="utf-8") as handle:
+            handle.write(render_summary(document, heading=f"### Stage `{opts.lane}` 验证清单"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        sys.exit(f"CI 车道阻断：{error}")

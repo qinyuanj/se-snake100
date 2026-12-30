@@ -1,8 +1,11 @@
+import argparse
+import json
 from pathlib import Path
+import sys
 
 from .agnesse.scenarios import SCENARIOS
 from .verification_runner import digest
-from .verify import validate
+from .verify import names, validate
 
 
 LANES = {
@@ -12,6 +15,14 @@ LANES = {
     "fixed": ("fixed",),
     "special": ("mutation", "tla"),
     "deep": ("dst", "load", "integration", "transport"),
+}
+JOB_FOR_LANE = {
+    "static": "plan",
+    "unit": "unit",
+    "agnesse": "agnesse",
+    "fixed": "fixed",
+    "special": "special",
+    "deep": "deep",
 }
 RACE = "specs/exploration/payment-race.json"
 LOAD = "tests/integration/performance_test.lua"
@@ -70,17 +81,92 @@ def check_results(document, item, results):
 
 
 def audit(document, reports, jobs, sha, root=Path(".")):
-    require(jobs == dict.fromkeys(("plan", "fast", "deep"), "success"), f"上游未全部通过：{jobs}")
     validate(document, document["plan"]["paths"], root)
     required = {item["id"] for item in document["plan"]["items"] if item["required"]}
-    require(reports.keys() == LANES.keys(), "阶段证据缺失或多余")
+    require(set(jobs) == set(JOB_FOR_LANE.values()), f"上游作业集合不完整：{jobs}")
+    require(set(reports) <= set(LANES), f"存在未知阶段证据：{sorted(set(reports) - set(LANES))}")
     expected_digest = digest(document)
     for lane, items in LANES.items():
+        job_name = JOB_FOR_LANE[lane]
+        needed = required.intersection(items)
+        expected_status = "success" if needed else "skipped"
+        actual_status = jobs.get(job_name)
+        require(actual_status == expected_status,
+                f"上游作业 {job_name} 状态异常：实际 {actual_status!r}，期望 {expected_status!r}")
+        if not needed:
+            if lane in reports:
+                require(reports[lane].get("passed") == {}, f"{lane} 应跳过却包含执行记录")
+            continue
+        require(lane in reports, f"缺少必跑阶段证据：{lane}")
         report = reports[lane]
         require(report["lane"] == lane and report["sha"] == sha and report["plan_digest"] == expected_digest,
                 f"{lane} 提交或计划不匹配")
         passed = report["passed"]
-        require(passed.keys() == required.intersection(items), f"{lane} 必跑项或跳过项不符")
+        require(isinstance(passed, dict) and set(passed) == needed, f"{lane} 必跑项或跳过项不符")
         for item, results in passed.items():
             check_results(document, item, results)
     return sorted(required.difference(*LANES.values()))
+
+
+def render_summary(document, heading="### 验证计划与合并闸口核验"):
+    lines = [heading, "", f"- 改动域：`{document['plan']['domain']}`（冷跑：`{document['plan']['cold']}`）", "",
+             "| 检查项 | 验证层 | 判定 | 依据 |", "|---|---|---|---|"]
+    for entry in document["plan"]["items"]:
+        decision = "必跑" if entry["required"] else "合法跳过"
+        lines.append(f"| `{entry['id']}` | `{entry['layer']}` | {decision} | {entry['reason']} |")
+    return "\n".join(lines) + "\n"
+
+
+def load_reports(artifacts_dir):
+    reports = {}
+    for lane, job_name in JOB_FOR_LANE.items():
+        candidate = artifacts_dir / f"verify-{job_name}/result.json"
+        if candidate.is_file():
+            reports[lane] = json.loads(candidate.read_text(encoding="utf-8"))
+    return reports
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Stage 3 唯一合并闸口（从受保护检出运行）")
+    parser.add_argument("--event", choices=("pull_request", "push", "schedule"), required=True)
+    parser.add_argument("--files-nul", type=Path, required=True)
+    parser.add_argument("--candidate-root", type=Path, required=True)
+    parser.add_argument("--artifacts-dir", type=Path, required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--jobs-json", type=Path, required=True)
+    parser.add_argument("--repository", default="")
+    parser.add_argument("--pr-number", type=int, default=0)
+    parser.add_argument("--pr-author-id", type=int, default=0)
+    parser.add_argument("--summary-file", type=Path)
+    return parser.parse_args()
+
+
+def main():
+    from .verification_device import sanitize_candidate, verify_devices
+    from .verify_ci import resolve
+
+    opts = parse_args()
+    sanitize_candidate(opts.candidate_root)
+    paths = names(opts.files_nul.read_bytes().decode("utf-8"))
+    document = resolve(opts.event, paths, opts.candidate_root)
+    jobs = json.loads(opts.jobs_json.read_text(encoding="utf-8"))
+    reports = load_reports(opts.artifacts_dir)
+    for entry in document["plan"]["items"]:
+        decision = "必跑" if entry["required"] else "合法跳过"
+        print(f"{decision} {entry['id']} ({entry['layer']}): {entry['reason']}", flush=True)
+    summary = render_summary(document)
+    if opts.summary_file:
+        with opts.summary_file.open("a", encoding="utf-8") as handle:
+            handle.write(summary)
+    device_tiers = audit(document, reports, jobs, opts.sha, opts.candidate_root)
+    if device_tiers:
+        pr = {"number": opts.pr_number, "user": {"id": opts.pr_author_id}}
+        verify_devices(opts.candidate_root, device_tiers, opts.repository, pr, verifier_root=Path.cwd())
+    print("gate 校验通过", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        sys.exit(f"gate 阻断：{error}")

@@ -1244,7 +1244,7 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(wf:find("group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}", 1, true))
     assert.is_not_nil(wf:find("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 1, true))
 
-    assert.are.equal(4, count_sub(wf, "runs-on:"), "只应有 scope、static-and-native、unit、gate 四个 Job")
+    assert.are.equal(10, count_sub(wf, "runs-on:"), "旧保护、六条验证车道和唯一 gate")
     assert.is_not_nil(wf:find("\n  scope:\n    name: scope\n    runs-on: ubuntu-latest", 1, true))
     assert.is_not_nil(wf:find("\n  static-and-native:\n", 1, true))
     assert.is_not_nil(wf:find("name: static-and-native\n    needs: [scope]\n    runs-on: windows-latest", 1, true))
@@ -1253,10 +1253,18 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(wf:find("name: unit (${{ needs.scope.outputs.scope }} ${{ matrix.shard }}/${{ needs.scope.outputs.unit_shard_count }})", 1, true))
     assert.is_not_nil(wf:find("fail-fast: false", 1, true))
     assert.is_not_nil(wf:find("shard: ${{ fromJSON(needs.scope.outputs.unit_shards) }}", 1, true))
-    assert.is_not_nil(wf:find("\n  gate:\n    name: gate\n    runs-on: ubuntu-latest\n    needs: [scope, static-and-native, unit]", 1, true))
-    assert.is_not_nil(wf:find("if: always()", 1, true))
+    assert.are.equal(1, count_sub(wf, "\n    name: gate\n"))
+    assert.is_not_nil(wf:find("\n  gate:\n    name: gate\n    runs-on: windows-latest\n    needs: [scope, static-and-native, unit, plan, rules, agnesse, fixed, special, deep]\n    if: always()", 1, true))
+    assert.is_not_nil(wf:find("  schedule:\n    - cron:", 1, true))
+    assert.is_not_nil(wf:find("needs: [plan, rules, agnesse, fixed, special]", 1, true))
+    for _, lane in ipairs({ "rules", "agnesse", "fixed", "special" }) do
+      local flag = lane == "rules" and "unit" or lane
+      assert.is_not_nil(wf:find("  " .. lane .. ":\n    needs: plan\n    if: needs.plan.outputs.run_" .. flag .. " == 'true'", 1, true))
+      assert.is_not_nil(wf:find("needs." .. lane .. ".result", 1, true))
+    end
     assert.is_nil(wf:find("test-full", 1, true))
-    assert.is_nil(wf:lower():find("mutat", 1, true), "工作流严禁接入变异测试或对应车道")
+    assert.is_nil(wf:lower():find("tlc", 1, true))
+    assert.is_nil(wf:find("continue-on-error", 1, true))
 
     -- 路由 7 键单一真源核对：ci_scope.OUTPUT_KEYS 全部在 scope.outputs 与 ci-scope.ps1 中声明。
     local scope_start = assert(wf:find("\n  scope:\n", 1, true))
@@ -1267,10 +1275,14 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(scope_ps1:find('"' .. key .. '"', 1, true), "ci-scope.ps1 缺少键 " .. key)
     end
 
-    assert.are.equal(3, count_sub(wf, "actions/checkout@v7"))
-    assert.are.equal(3, count_sub(wf, "persist-credentials: false"))
+    assert.are.equal(count_sub(wf, "actions/checkout@v7"), count_sub(wf, "persist-credentials: false"))
     assert.are.equal(2, count_sub(wf, "uses: ./.github/actions/setup-ci-toolchain"))
-    assert.are.equal(2, count_sub(wf, "token: ${{ github.token }}"))
+    assert.is_not_nil(wf:find("python-version: '3.12.10'", 1, true))
+    local lane_action = read_text(".github/actions/verify-lane/action.yml")
+    for _, token in ipairs({ "java-version: '21.0.13+1.2'", "SE_AGNESSE_CACHE", "tools/agnesse/run.py install",
+      "python -m tools.verify_ci lane", "actions/upload-artifact@", "if: always()", "if-no-files-found: error" }) do
+      assert.is_not_nil(lane_action:find(token, 1, true), token)
+    end
     local sha = "38565382384631F419BCC2C55CB97A43D0780F6658D1EFC7EEDAD3039BBCC792"
     assert.is_nil(wf:find(sha, 1, true), "test.yml 不得重复粘贴工具链 SHA-256")
     assert.is_nil(wf:find("gh release download", 1, true), "下载工具链逻辑必须收敛到复合 Action")
@@ -1313,10 +1325,13 @@ describe("repo mechanical contracts", function()
       "needs.scope.result", "needs.static-and-native.result", "needs.unit.result",
       "needs.scope.outputs.run_unit", "needs.scope.outputs.tier",
       "needs.scope.outputs.scope", "needs.scope.outputs.native_mode",
+      "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER", "ref: ${{ steps.trusted.outputs.sha }}",
+      "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
       "'T0'", "'T1'", "'T2a'", "'T2b'", "'T2c'", "'T3'",
     }) do
       assert.is_not_nil(gate_block:find(token, 1, true), "gate 缺少 " .. token)
     end
+    assert.is_nil(gate_block:find("uses: ./candidate/", 1, true))
   end)
 
   it("spoke 供应链契约：dacaae8 的 35 文件字节数与 SHA-256 账实相符、LF 无 BOM、零幽灵文件", function()

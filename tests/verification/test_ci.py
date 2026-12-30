@@ -1,10 +1,12 @@
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 from tools.verification_runner import digest
@@ -75,17 +77,19 @@ class Gate(unittest.TestCase):
     def test_docs_require_static_evidence_and_explicit_skips(self):
         from tools.verification_gate import audit
         document = plan("docs/dst.md")
-        jobs = dict.fromkeys(("plan", "fast", "deep"), "success")
-        reports = {}
-        for lane in ("static", "unit", "agnesse", "fixed", "special", "deep"):
-            reports[lane] = {"lane": lane, "sha": "head", "plan_digest": digest(document), "passed": {}}
-        reports["static"]["passed"]["static"] = [
-            {"id": name, "cached": False, "count": 1} for name in (
+        jobs = {"plan": "success", "unit": "skipped", "agnesse": "skipped",
+                "fixed": "skipped", "special": "skipped", "deep": "skipped"}
+        reports = {"static": {"lane": "static", "sha": "head", "plan_digest": digest(document), "passed": {
+            "static": [{"id": name, "cached": False, "count": 1} for name in (
                 "tests/native/lint_test.lua", "tests/native/repo_contracts_test.lua",
-                "tests/native/ui_contract_guard_test.lua", "emmy")]
+                "tests/native/ui_contract_guard_test.lua", "emmy")],
+        }}}
         self.assertEqual(audit(document, reports, jobs, "head"), [])
-        for job in jobs:
-            for result in ("skipped", "cancelled", "timed_out", "failure", ""):
+        for result in ("skipped", "cancelled", "timed_out", "failure", ""):
+            with self.subTest(plan=result), self.assertRaises(ValueError):
+                audit(document, reports, {**jobs, "plan": result}, "head")
+        for job in ("unit", "agnesse", "fixed", "special", "deep"):
+            for result in ("success", "cancelled", "timed_out", "failure", ""):
                 with self.subTest(job=job, result=result), self.assertRaises(ValueError):
                     audit(document, reports, {**jobs, job: result}, "head")
         for change in ({"count": 0}, {"count": True}, {"cached": True}, {"id": "emmy"}):
@@ -98,9 +102,44 @@ class Gate(unittest.TestCase):
             bad["static"].update(change)
             with self.assertRaises(ValueError):
                 audit(document, bad, jobs, "head")
-        reports["fixed"]["passed"]["fixed"] = []
+        with self.assertRaises(ValueError):
+            audit(plan("client/arena_panels/ui_layout.lua"), reports, jobs, "head")
+        reports["fixed"] = {"lane": "fixed", "sha": "head", "plan_digest": digest(document),
+                            "passed": {"fixed": []}}
         with self.assertRaises(ValueError):
             audit(document, reports, jobs, "head")
+
+    def test_lane_cli_emits_stage_outputs_and_rejects_truncated_changes(self):
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            root = Path(folder)
+            nul_file = root / "changes.nul"
+            plan_file = root / "plan.json"
+            gh_out = root / "github.out"
+            summary = root / "summary.md"
+            nul_file.write_bytes(b"server/gate/purchase.lua")
+            bad = subprocess.run([
+                sys.executable, "-m", "tools.verify_ci", "lane", "--lane", "fixed",
+                "--event", "pull_request", "--files-nul", str(nul_file),
+                "--sha", "a" * 40, "--plan", str(plan_file), "--output", str(root / "fixed"),
+            ], capture_output=True, encoding="utf-8")
+            self.assertNotEqual(bad.returncode, 0)
+            nul_file.write_bytes(b"server/gate/purchase.lua\0")
+            plan_file.write_text(json.dumps(plan("server/gate/purchase.lua")), encoding="utf-8")
+            ok = subprocess.run([
+                sys.executable, "-m", "tools.verify_ci", "lane", "--lane", "fixed",
+                "--event", "pull_request", "--files-nul", str(nul_file),
+                "--sha", "a" * 40, "--plan", str(plan_file), "--output", str(root / "fixed"),
+                "--github-output", str(gh_out), "--summary-file", str(summary),
+            ], capture_output=True, encoding="utf-8")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            lines = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(lines, {
+                "run_unit": "true", "run_agnesse": "true", "run_fixed": "true",
+                "run_special": "true", "run_mutation": "true",
+                "run_deep": "true", "run_transport": "false",
+            })
+            self.assertIn("mutation", summary.read_text(encoding="utf-8"))
 
 
 class TrustedPlan(unittest.TestCase):
@@ -117,3 +156,46 @@ class TrustedPlan(unittest.TestCase):
             }), capture_output=True, encoding="utf-8", check=True)
             files = json.loads(result.stdout)["files"]
             self.assertIn("tests/integration/extra_test.lua", list(files["integration"]))
+
+    def test_bootstrap_blocks_without_admin_pin_and_never_falls_back_to_pr_code(self):
+        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
+        block = workflow.split("id: trusted", 1)[1].split("run: |\n", 1)[1].split("\n      - ", 1)[0]
+        resolver = textwrap.dedent(block)
+        stub = """
+function gh {
+    if ($args[1] -ceq 'repos/test/demo/branches/ci-verifier') {
+        return $env:BRANCH
+    }
+    throw 'unexpected branch'
+}
+"""
+        Path("tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            script = Path(folder) / "resolver.ps1"
+            script.write_text(stub + resolver, encoding="utf-8")
+            output = Path(folder) / "github.out"
+            audited = "a" * 40
+            base = "b" * 40
+            pin = f"202:{audited}"
+            for value, protected, event, expected in (
+                ("", True, "pull_request", base),
+                (f"205:{audited}", True, "pull_request", base),
+                (pin, True, "pull_request", audited),
+                (pin, False, "pull_request", None),
+                (f"202:{base}", True, "pull_request", None),
+                ("202:main", True, "pull_request", None),
+                ("", True, "workflow_dispatch", None),
+            ):
+                output.unlink(missing_ok=True)
+                env = dict(os.environ, SE_TRUSTED_VERIFIER=value, GITHUB_REPOSITORY="test/demo",
+                           GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME=event, GITHUB_SHA="c" * 40,
+                           PR_NUMBER="202", BASE_SHA=base, GITHUB_BASE_REF="main", GITHUB_REF="refs/pull/202/merge",
+                           BRANCH=json.dumps({"protected": protected, "commit": {"sha": audited}}))
+                result = subprocess.run(["pwsh", "-NoProfile", "-File", script], env=env, capture_output=True)
+                with self.subTest(value=value, protected=protected, event=event):
+                    if expected:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(output.read_text().strip(), f"sha={expected}")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(output.exists())
