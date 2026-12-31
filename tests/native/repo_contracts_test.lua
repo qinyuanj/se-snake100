@@ -1206,7 +1206,7 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(usage:find("unit", 1, true))
     assert.is_not_nil(usage:find("integration", 1, true))
   end)
-  it("CI 工作流契约：四阶段共用计划与工具链，不恢复并行门禁", function()
+  it("CI 工作流契约：快速回归与全量共用计划和工具链", function()
     local wf = read_text(".github/workflows/test.yml")
     local action_path = ".github/actions/setup-ci-toolchain/action.yml"
     local act = read_text(action_path)
@@ -1244,6 +1244,16 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(wf:find("group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}", 1, true))
     assert.is_not_nil(wf:find("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 1, true))
 
+    for _, token in ipairs({
+      "types: [opened, synchronize, reopened, labeled]", "github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci-full')",
+      "full: ${{ env.VERIFY_EVENT != 'pull_request' }}",
+      "lua tools/fast_runner.lua --run=full --compact tests/integration/purchase_interleaving_test.lua",
+      "python -m unittest tests.verification.test_ci.Gate.test_migrated_assertions_cannot_shrink_even_with_all_cases_present",
+      "needs.plan.outputs.full == 'true' && needs.plan.outputs.run_deep == 'true'",
+    }) do
+      assert.is_not_nil(wf:find(token, 1, true), token)
+    end
+    assert.are.equal(5, count_sub(wf, "needs.plan.outputs.full == 'true'"))
     assert.are.equal(6, count_sub(wf, "runs-on:"), "六条验证车道")
     assert.are.equal(5, count_sub(wf, "steps: *verify"))
     assert.are.equal(1, count_sub(wf, "uses: ./.github/actions/verify-lane"))
