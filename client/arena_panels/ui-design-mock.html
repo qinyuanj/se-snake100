@@ -359,7 +359,7 @@ button { font: inherit; cursor: pointer; }
 .status-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--gm-pos); }
 .status-dot.debuff { background: var(--gm-neg); }
 .status-dot.shield { background: var(--gm-accent); }
-.btn-settings, .btn-lb-toggle {
+.btn-shop, .btn-lb-toggle {
   position: absolute;
   right: var(--hud-right);
   top: var(--hud-top);
@@ -373,7 +373,7 @@ button { font: inherit; cursor: pointer; }
   font-weight: 700;
 }
 
-.btn-settings { right: calc(var(--hud-right) + var(--board-width) + 12px); width: 128px; }
+.btn-shop { right: calc(var(--hud-right) + var(--board-width) + 12px); width: 160px; }
 .joystick-sim {
   position: absolute;
   left: max(48px, 2.5%);
@@ -623,8 +623,8 @@ button { font: inherit; cursor: pointer; }
   .hud-row, .hud-row + .hud-row { height: 22px; font-size: 16px; margin-top: 0; }
   .hud-row .k, .status-item, .skill-btn-sim .skill-btn-caption { font-size: 16px; }
   .hud-status { top: 120px; gap: var(--grid); }
-  .btn-settings, .btn-lb-toggle { top: 12px; width: 96px; height: 40px; font-size: 16px; }
-  .btn-settings { right: 168px; width: 72px; }
+  .btn-shop, .btn-lb-toggle { top: 12px; width: 96px; height: 40px; font-size: 16px; }
+  .btn-shop { right: 168px; }
   .gm-chip { width: 72px; height: 36px; }
   .gm-drawer { width: 280px; }
   .joystick-sim, .skill-btn-sim { width: 120px; height: 120px; }
@@ -744,7 +744,7 @@ body[data-view="revive"] #view-revive { display: block; }
             <div class="status-item"><span class="status-badge"><span class="status-dot"></span>飞毛腿</span><strong>18.2s</strong></div>
             <div class="status-item"><span class="status-badge"><span class="status-dot debuff"></span>泥沼</span><strong>生效中</strong></div>
           </div>
-          <button class="btn-settings">设置</button>
+          <button class="btn-shop">永久强化</button>
           <button class="btn-lb-toggle">榜单</button>
           <div class="gm-chip">GM</div>
           <div class="joystick-sim"><div class="joystick-knob"></div></div>

@@ -186,14 +186,37 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       and #rev.segments == Formulas.segmentsFromScore(Formulas.initialScore(5)))
   end)
 
-  it("存活中购买请求被拒绝，等待态购买不受历史余额影响且重复 request_id 幂等", function()
+  for _, mode in ipairs({ Protocol.REVIVE_MODES.FREE, Protocol.REVIVE_MODES.PARADISE_COIN, Protocol.REVIVE_MODES.KEEP_REVIVE }) do
+    it("战斗中五项强化入账，当前蛇沿用出生属性，下次出生应用新等级 " .. mode, function()
+      local sim = alive_sim({ permanent_levels = { SNAKE_BODY = 1 } })
+      local id = lp(sim).entity_id
+      for i, product in ipairs({ BODY, SPD, "SIZE", "MAGNET", CARD }) do
+        local tick = SPAWN_TICK + 1 + (i - 1) * 15
+        H.step_to(sim, tick - 1)
+        buy_expect(sim, "acc-1", i + 2, "alive-" .. product, product, tick, id, true,
+          product == BODY and 2 or 1, UP[product].MAX_LEVELS)
+      end
+      assert.are.same({ SNAKE_BODY = 2, SPEED = 1, SIZE = 1, MAGNET = 1, REVIVE_TIME_CARD = 1 }, lp(sim).upgrades)
+      local snake = sim:snapshot().snakes[1]
+      assert.are.same({ 20, 2, { speed_tier = 0, size_tier = 0, magnet_tier = 0 } },
+        { snake.score, #snake.segments, snake.attributes })
+      local death = SPAWN_TICK + PROT_TICKS
+      H.kill_at(sim, "acc-1", death)
+      assert.are.equal(WAIT_BASE - 5 * Config.TICK_RATE, lp(sim).revive.total_ticks)
+      if mode == Protocol.REVIVE_MODES.FREE then
+        H.step_until_revive(sim, "acc-1")
+      else
+        assert.is_true(sim:submit("acc-1", H.choose_revive_message(10, "paid", mode), death + 1))
+        sim:step()
+      end
+      local revived = assert(sim:snapshot().snakes[1])
+      assert.are.same({ 30, 3, { speed_tier = 1, size_tier = 1, magnet_tier = 1 } },
+        { revived.score, #revived.segments, revived.attributes })
+    end)
+  end
+
+  it("等待态购买不受历史余额影响且重复 request_id 幂等", function()
     local cfg = UP.SNAKE_BODY
-    local alive = alive_sim({ gold_beans = 100 })
-    buy_expect(
-      alive, "acc-1", 3, "buy-while-alive", BODY, 2, alive:snapshot().snakes[1].entity_id,
-      false, 0, cfg.MAX_LEVELS, Protocol.REJECTION_REASONS.INVALID_STATE
-    )
-    assert.is_true(lp(alive).gold_beans == 100 and lp(alive).upgrades.SNAKE_BODY == 0)
     local poor, dt, dead_id, w = dead_sim({ gold_beans = cfg.PRICE_GOLD_BEANS - 1 })
     buy_expect(poor, "acc-1", 3, "buy-insufficient", BODY, dt + 1, dead_id, true, 1, cfg.MAX_LEVELS)
     assert.is_true(lp(poor).gold_beans == cfg.PRICE_GOLD_BEANS - 1 and lp(poor).upgrades.SNAKE_BODY == 1
@@ -270,7 +293,8 @@ describe("server.arena 公开门面：ReviveShop 永久强化与购买校验", f
       local ok, err = sim:set_account_context("acc-1", { permanent_levels = lv })
       assert.is_true(ok == false and type(err) == "string")
     end
-    H.assert_fields(sim:validate_purchase("acc-1", BODY), {
+    H.assert_fields(sim:validate_purchase("acc-1", BODY), { ok = true, level = 0, entity_id = dead_id })
+    H.assert_fields(sim:validate_purchase("absent", BODY), {
       ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE, balance = 0,
     })
     assert.are.equal(SPAWN_TICK, sim:snapshot().tick)

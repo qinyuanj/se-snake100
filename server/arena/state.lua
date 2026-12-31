@@ -365,11 +365,11 @@ function Revive.begin_waiting(state, snake)
   return true
 end
 
--- 同一次复活等待身份：等待中的阵亡实体与死亡拍在该次等待内保持不变。
+-- 战斗订单只有实体 ID，每次出生分配新 ID。等待中下单还须匹配阵亡拍。
 function Revive.is_same_waiting(session, entity_id, death_tick)
   if not Revive.is_waiting(session) then return false end
   local waiting = session.revive_waiting
-  return session.entity_id == entity_id and waiting.death_tick == death_tick
+  return session.entity_id == entity_id and (death_tick == nil or waiting.death_tick == death_tick)
 end
 
 function Revive.refresh_waiting(state, account_id, waiting_entity_id, waiting_death_tick)

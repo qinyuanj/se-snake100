@@ -201,17 +201,27 @@ local function can_click(panel, in_shop)
     and (view.shop_source ~= nil) == in_shop
 end
 
-local function set_color_shop(panel, open)
+local function set_shop_source(panel, source)
   local model = panel._m
-  model.backing.visible = open
-  model.backing.shop_source = open and "color" or nil
+  model.backing.visible = source ~= nil
+  model.backing.shop_source = source
   for _, row in ipairs(SHOP_ROWS) do refresh_shop_one(model, row.id) end
   return commit(panel)
 end
 
 function RevivePanel:open_color_shop()
   if self._disposed or not self._m.selecting or self._view.visible then return false end
-  return set_color_shop(self, true)
+  return set_shop_source(self, "color")
+end
+
+function RevivePanel:open_battle_shop()
+  if self._disposed or not self._m.entity_id or self._m.waiting or self._view.visible then return false end
+  return set_shop_source(self, "battle")
+end
+
+function RevivePanel:close_battle_shop()
+  if self._disposed or self._view.shop_source ~= "battle" then return false end
+  return set_shop_source(self, nil)
 end
 
 ---@return ClientRevivePanel
@@ -253,8 +263,8 @@ function RevivePanel:Init()
 
   local function navigate(in_shop)
     if not can_click(self, in_shop) then return end
-    if m.backing.shop_source == "color" then
-      set_color_shop(self, false)
+    if m.backing.shop_source == "battle" or m.backing.shop_source == "color" then
+      set_shop_source(self, nil)
       if m.on_color_back then m.on_color_back() end
       return
     end
@@ -317,10 +327,10 @@ end
 local function layout_nodes(self, sw, sh)
   local m = self._m
   local frame = m.layout
-  Layout.compute_revive_into(sw, sh, frame)
+  Layout.compute_revive_into(sw, sh, frame, m.backing.shop_source == "battle")
   place_rect(self, m.root, frame.screen, nil, sh)
   place_rect(self, m.mask, frame.screen)
-  place_rect(self, m.bg, frame.screen)
+  place_rect(self, m.bg, frame.battle and frame.battle_box or frame.screen)
   place_rect(self, m.open_shop, frame.navigation, frame.subtitle_font)
   ReviveShop.Relayout(m.shop_page, frame)
   place_rect(self, m.cd_card, frame.countdown_card)
@@ -359,10 +369,13 @@ project = function(panel, width, height, visible)
     width, height = panel._width:now(), panel._height:now()
     visible = panel._mode_visible:now() ~= false and view.visible == true
   end
+  local battle = view.shop_source == "battle"
+  if m.layout.battle ~= battle then panel._layout_width = nil end
   PanelBase.apply_layout(panel, width, height, layout_nodes)
   local waiting = visible and view.shop_source == nil
   local shopping = visible and view.shop_source ~= nil
   set_visible_list(panel, m.vis, visible)
+  expect(panel, m.mask, "set_visible", visible and not battle)
   set_visible_list(panel, m.waiting_vis, waiting)
   ReviveShop.Update(m.shop_page, view, shopping)
   expect(panel, m.open_shop, "set_disabled", not waiting)
@@ -372,6 +385,9 @@ project = function(panel, width, height, visible)
   expect(panel, m.skill, "set_text", view.skill_text)
   expect(panel, m.cd_val, "set_text", view.countdown_text)
   local fb = (not view.visible and view.feedback_text ~= STATUS_REVIVE_OK) and EMPTY_TEXT or view.feedback_text
+  if battle and (fb == EMPTY_TEXT or fb == PENDING_HINT_TEXT) then
+    fb = panel._frame.is_portrait and ReviveConfig.PORTRAIT_HINT or ReviveConfig.BATTLE_HINT
+  end
   expect(panel, m.fb_text, "set_text", fb)
   for i, row in ipairs(m.mode_rows) do
     local e = view.modes[i]
@@ -394,6 +410,8 @@ function RevivePanel:Update(source)
   if tick ~= nil then m.last_tick = tick end
   local lp, was_vis = has_src and source.local_player or nil, b.visible
   m.selecting = PanelBase.can_preorder(lp)
+  local previous_entity = m.entity_id
+  m.entity_id = type(lp) == "table" and lp.entity_id or nil
   local revive_prot = m.revive_tick ~= nil and (tick == nil or tick <= m.revive_tick)
   if type(lp) ~= "table" then
     if not revive_prot then
@@ -446,7 +464,9 @@ function RevivePanel:Update(source)
       end
     else
       m.waiting, m.remaining_tick = false, nil
-      if not m.selecting or b.shop_source ~= "color" then reset_waiting(m, false) end
+      local color_shop = m.selecting and b.shop_source == "color"
+      local battle_shop = m.entity_id and m.entity_id == previous_entity and b.shop_source == "battle"
+      if not color_shop and not battle_shop then reset_waiting(m, false) end
     end
     m.session_rc, b.session_revive_count = rc, rc or 0
   end
@@ -490,6 +510,9 @@ local function begin_action(panel, is_revive, key, rid)
   if e == nil or (is_revive and not e.available) or (not is_revive and not e.enabled) then return false end
   m.req_order = m.req_order + 1
   local req = { id = rid, key = key, is_revive = is_revive, episode = m.episode, order = m.req_order }
+  if m.backing.shop_source == "battle" then
+    req.episode, req.entity_id = m.episode + 1, m.entity_id
+  end
   if is_revive then
     m.pending_revive = req
     refresh_modes(m)
@@ -582,7 +605,8 @@ local function apply_result(panel, receipt, is_revive)
       e.level, e.max_level, e.level_text, e.at_max_level, m.shop_ticks[key] = lv, mlv, pair_text("l", lv, mlv, "/"),
         lv >= mlv, tick
     end
-    if cur_ep and b.visible and key == TIME_CARD and receipt.revive_remaining_ticks ~= nil
+    if cur_ep and (not req.entity_id or req.entity_id == m.entity_id)
+      and b.visible and key == TIME_CARD and receipt.revive_remaining_ticks ~= nil
       and receipt.revive_remaining_ticks < b.remaining_ticks then
       set_countdown(b, receipt.revive_remaining_ticks)
       m.remaining_tick = tick

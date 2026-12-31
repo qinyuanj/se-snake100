@@ -4,7 +4,6 @@ local Spoke = require("common.packages.spoke.api")
 local Tokens = require("client.arena_panels.ui_tokens")
 local Layout = require("client.arena_panels.ui_layout")
 local PanelBase = require("client.arena_panels.panel_base")
-local Settings = require("client.arena_panels.hud_settings")
 
 local TICK_RATE, skills = Kernel.Config.TICK_RATE, Tokens.SKILLS
 local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
@@ -294,14 +293,12 @@ function HudPanel:Init()
       time = cl(self, prefix .. "_time", badge, C.HUD_ACCENT, true, F.CAPTION, "center", ZC, EMPTY_TEXT, "direct_text"),
     }
   end
-  if self._factory.change_preferences then self._settings = Settings.Init(self) end
   self._initialized = true
   return self
 end
 
 local function layout_nodes(self, _, sh)
   local f = self._frame
-  if self._settings then Settings.Relayout(self, self._settings, f) end
   local cap_f = Layout.Util.scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
   PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
   for index, row in ipairs(self._stat_rows) do
@@ -335,7 +332,7 @@ local function project_cast(self, visible)
   expect(self, image, "set_visible", shown)
   expect(self, clip, "set_visible", shown)
   expect(self, disc, "set_visible", shown)
-  local caption_visible = (shown or success) and frame.preferences.skill_caption_mode == "caption"
+  local caption_visible = shown or success
   expect(self, badge, "set_visible", caption_visible)
   expect(self, caption, "set_visible", caption_visible)
   expect(self, wave, "set_visible", success)
@@ -377,9 +374,7 @@ project = function(self, width, height, visible, mask)
   end
   local reflow = PanelBase.apply_layout(self, width, height, layout_nodes) or self._badge_mask ~= mask
   local view, stat_rows, sn = self._view, self._stat_rows, self._skill_cast_nodes
-  if self._settings then Settings.Update(self, self._settings, visible) end
   project_cast(self, visible)
-  visible = visible and not (self._settings and self._settings.open)
   set_visible_list(self, self._stat_vis, visible)
 
   local active = 0

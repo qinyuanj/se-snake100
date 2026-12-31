@@ -24,6 +24,7 @@ local REASONS = Protocol.REJECTION_REASONS
 ---@field id string
 ---@field label string
 ---@field effect_text string
+---@field battle_effect string?
 ---@field price_icon string
 ---@field default_price integer
 ---@field default_max_level integer
@@ -48,6 +49,8 @@ ReviveConfig.COUNTDOWN_CAPTION = "免费复活倒计时"
 ReviveConfig.SHOP_TITLE = "永久强化"
 ReviveConfig.SHOP_COUNTDOWN = ReviveConfig.COUNTDOWN_CAPTION
 ReviveConfig.SHOP_BACK = "返回"
+ReviveConfig.BATTLE_HINT = "成长下次出生生效，减时卡缩短等待"
+ReviveConfig.PORTRAIT_HINT = "成长下次出生生效\n减时卡缩短复活等待"
 ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
 
 -- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
@@ -129,6 +132,7 @@ ReviveConfig.SHOP_ROWS = {
 ReviveConfig.SHOP_LEVEL_CHARS = 0
 ReviveConfig.SHOP_NAME_CHARS, ReviveConfig.SHOP_EFFECT_CHARS = 0, 0
 for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
+  row.battle_effect = assert(row.effect_text:match("[+-].+$"))
   local chars = #tostring(row.default_max_level) * 2 + 1
   if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
   ReviveConfig.SHOP_NAME_CHARS = math.max(ReviveConfig.SHOP_NAME_CHARS, text_length(row.label))

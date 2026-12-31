@@ -164,6 +164,31 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     assert.is_true(nodes.color_open_shop_button.TouchEnabled)
   end)
 
+  it("免费回场后打开战斗商城，上一轮付费复活回执不切换 HUD", function()
+    local ui, request = boot_ui(true), nil
+    local nodes = ui.by_name
+    fake:remote(CH.COMMAND).OnServerEvent:Connect(function(_, payload)
+      request = assert(Protocol.decode(payload))
+    end)
+    send_snap(1, 100, false)
+    tap_node(ui, nodes.revive_mode_keep_revive_button)
+    local order = assert(request).request_id
+    local next_life = make_snap(2, 300, true, { session_revive_count = 1 })
+    next_life.snakes[1].entity_id, next_life.local_player.entity_id = 8, 8
+    fire_ch(CH.SNAPSHOT, next_life)
+    tap_node(ui, nodes.btn_open_shop)
+    assert.is_true(eff_vis(nodes.revive_shop_card))
+    fire_ch(CH.REVIVE, Protocol.new_message(MT.REVIVE_RESULT, 1, {
+      request_id = order, entity_id = 7, mode = MODES.KEEP_REVIVE,
+      ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE,
+    }))
+    assert.is_true(eff_vis(nodes.hud_card_bg))
+    assert.is_true(eff_vis(nodes.revive_shop_card))
+    tap_node(ui, nodes.revive_shop_back_button)
+    assert.is_true(eff_vis(nodes.hud_card_bg))
+    assert.is_false(eff_vis(nodes.revive_modal_mask))
+  end)
+
   it("首条快照直接进入复活等待，不依赖存活帧或阵亡事件即可读到当次损失", function()
     local nodes = boot_ui(true).by_name
     send_snap(1, 100, false)

@@ -1,4 +1,5 @@
 local Protocol = require("common.arena_messages.api").Protocol
+local Config = require("common.arena_rules.api").Config
 local Host = require("server.gate.api").Host
 local Helpers = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
@@ -33,6 +34,29 @@ end
 
 function Purchase:advance_time(seconds)
   self.fake:advance_time(seconds)
+end
+
+function Purchase:revive_times(count)
+  local mode = Protocol.REVIVE_MODES.PARADISE_COIN
+  for _ = 1, count do
+    self:wait_for_revive()
+    self.serial = self.serial + 1
+    Helpers.send_command_as(self.fake, self.player, assert(Protocol.new_message(
+      Protocol.MESSAGE_TYPES.CHOOSE_REVIVE, self.serial, { request_id = "coin-" .. self.serial, mode = mode }
+    )))
+    self:pay(mode)
+    Helpers.advance_snapshots(self.fake)
+    assert(not Helpers.latest_snapshot_any(self.fake, self.player).local_player.revive)
+  end
+end
+
+function Purchase:waiting_seconds()
+  local wait = Helpers.latest_snapshot_any(self.fake, self.player).local_player.revive
+  return wait and math.ceil(wait.remaining_ticks / Config.TICK_RATE) or 0
+end
+
+function Purchase:revive_count()
+  return Helpers.latest_snapshot_any(self.fake, self.player).local_player.session_revive_count
 end
 
 function Purchase:receipt_at(index)

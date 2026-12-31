@@ -53,17 +53,23 @@ end
 function ReviveShop.Relayout(page, frame)
   page.frame = frame
   local panel = page.panel
+  expect(panel, page.back, "set_text", frame.battle and "关闭" or Config.SHOP_BACK)
   place(panel, page.back, frame.navigation, frame.subtitle_font)
   place(panel, page.title, frame.shop_title, frame.title_font)
   place(panel, page.caption, frame.shop_caption, frame.body_font)
   place(panel, page.countdown, frame.shop_countdown, frame.subtitle_font)
   place(panel, page.card, frame.shop_card)
-  for index, row in ipairs(page.rows) do place_row(panel, frame, index, row) end
+  for index, row in ipairs(page.rows) do
+    local product = assert(Config.SHOP_ROWS[index])
+    expect(panel, row.effect, "set_text", frame.battle and product.battle_effect or product.effect_text)
+    place_row(panel, frame, index, row)
+  end
 end
 
 function ReviveShop.Update(page, view, visible)
   local panel, frame = page.panel, page.frame
   PanelBase.set_visible_list(panel, page.nodes, visible)
+  expect(panel, page.title, "set_visible", visible and view.shop_source ~= "battle")
   expect(panel, page.back, "set_disabled", not visible)
   local countdown = visible and view.shop_source == "revive"
   expect(panel, page.caption, "set_visible", countdown)

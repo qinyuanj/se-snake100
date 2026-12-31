@@ -12,19 +12,19 @@
 
 ## 选色与入场（`color`）
 
-- `color_modal_mask` 和 `color_modal_bg` 是同级节点。检查 `color_title`、`color_hint`、蛇体 `color_preview_*` 与上次配色高亮。12 个 `color_N_card`、卡内 `_swatch`、`_button` 均可单击；实测 `_button_text` 的长色名宽度。`color_btn_settings` 打开选色态设置，手位改变后操作提示随之改变。
+- `color_modal_mask` 和 `color_modal_bg` 是同级节点。检查 `color_title`、`color_hint`、蛇体 `color_preview_*` 与上次配色高亮。12 个 `color_N_card`、卡内 `_swatch`、`_button` 均可单击；实测 `_button_text` 的长色名宽度。右上角从左到右为「永久强化」「榜单」，用左下摇杆转向、右下技能键施放。
 - 从 `color_open_shop_button` 打开永久强化，隐藏色卡、阵亡摘要和倒计时，禁用摇杆。检查五项强化的效果与等级，点 `revive_shop_back_button` 回选色，比较前后 `UnitId` 集合。其他场景用第 3 张整卡进入战斗。
 
 ## 常驻信息与施放（`hud`）
 
 - `hud_card_bg` 主读积分、节数，速度、体型、吸收并排。窄侧栏将积分与节数分行，徽章使用短名和整秒读数。`hud_status_bg` 仅在有增减益时出现；用 `Bootstrap.create_hud` 和手动快照覆盖六徽章两行满载，检查 `status_<id>_badge` 内名称、时间与边界，跨尺寸重排不得增删节点。以 `GetDescendants` 的 `UnitId` 差集隔离手动实例。
 - 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。Studio 试玩下通过 GM 发放伪装地雷，检查 `skill_cast_disc`、挂在原生 `EUIClippingNode` 裁切层 `skill_cast_icon_clip` 下的圆形 `skill_cast_icon`，以及圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
-- 通过 `btn_settings` 切换 `pref_caption`，纯图标不移动热区；切换 `pref_hand`、`pref_size`、`pref_density`、`pref_x_plus` 后左侧大键配右侧 `right_joystick`，原生摇杆关闭。恢复标准手位与独立名签再截图。默认会话内生效，不推断持久化。
+- 点 `btn_open_shop` 展开右侧半屏商城。核对五项名称、效果、价格、等级与按钮，检查 `revive_modal_mask` 隐藏、原生摇杆和技能键可用。直接切换战斗榜再切回商城，点关闭回场，核对名签、技能热区及节点集合，最后展开商城截图。
 - 视觉核对地面拾取物、头顶 `SceneGui` 下 `skill_scene_<序号>_icon` 和技能键的原色主图、角标颜色及轮廓。攻击红橙、陷阱紫、防御金、强化青绿。已布设地雷伪装成 `Food5`，不应带图标。十种技能逐一核对与单次抽样分开记录。
 
 ## 榜单（`leaderboard`）
 
-- 按 Blade100 上线实机核对两处局部禁放区。左栏从返回到购物车，右栏从警报到表情，包含语音、聊天和图标间隙。即使 Studio 隐藏部分图标，仍检查 `btn_toggle_leaderboard` 的整块热区及展开后 `leaderboard_modal_bg` 的右缘。两者应贴近右栏内侧，竖屏的成长卡和榜单置于入口下方。检查成长卡在左上，设置与榜单入口在右上，战斗通知贴近上沿。用实际根节点尺寸核对中央 50% 宽、60% 高矩形，常驻信息、通知、展开榜单、名签、施放热区和镜像摇杆均须避让。
+- 按 Blade100 上线实机核对两处局部禁放区。左栏从返回到购物车，右栏从警报到表情，包含语音、聊天和图标间隙。即使 Studio 隐藏部分图标，仍检查 `btn_toggle_leaderboard` 的整块热区及展开后 `leaderboard_modal_bg` 的右缘。两者应贴近右栏内侧，竖屏的成长卡和榜单置于入口下方。检查成长卡在左上，永久强化与榜单入口在右上，战斗通知贴近上沿。用实际根节点尺寸核对中央 50% 宽、60% 高矩形，常驻信息、通知、展开榜单、名签、施放热区和左下摇杆均须避让。
 - 战斗点 `btn_toggle_leaderboard`，`leaderboard_modal_bg` 展开而 `leaderboard_modal_mask` 不出现，原开关让位给 `leaderboard_close`。仅 `leaderboard_tab_kills`、`leaderboard_tab_revives` 可见。摇杆不关闭，Studio 试玩在开榜时分发施放点击，等权威持有清空。此处不等同物理点击。
 - 用 `Bootstrap.create_leaderboard_panel` 注入两榜各十条合法消息。完整榜检查遮罩、前三领奖台、`leaderboard_platform_contribution` 未开放提示和 `leaderboard_platform_coins` 入口；平台回执不可用时不伪造数据。
 - 切换战斗形态，检查十行顺序、行高与列值。`leaderboard_list` 裁切 `leaderboard_content`；装不下时 `ScrollToPercent` 并读取实际百分比，装得下时核对末行。比较切榜和滚动前后的固定 `leaderboard_self`，`_rank` 为“我的名次 17”，`_value` 取本人累计值。关闭手动实例，重开真实战斗榜截图，避免叠绘。

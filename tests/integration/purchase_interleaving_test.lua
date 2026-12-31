@@ -243,7 +243,7 @@ describe("购买交错时序", function()
   end)
 
   for _, product in ipairs(upgrades) do
-    it(product .. " 仅选色和复活等待可开窗，战斗直发拒绝", function()
+    it(product .. " 选色、战斗与复活等待均可开窗", function()
       local player = enter_color()
       run(player, {
         { "b", "before", product }, { "c", 1 }, { "p", product },
@@ -252,9 +252,9 @@ describe("购买交错时序", function()
       send(player, MT.SELECT_COLOR, "color", { color_index = 3 })
       HH.advance_snapshots(fake)
       run(player, {
-        { "b", "alive", product }, { "c", 1 },
-        { "r", CH.SHOP, 2, { request_id = "alive", reason = RS.INVALID_STATE } },
-        { "w" }, { "b", "dead", product }, { "c", 2 },
+        { "b", "alive", product }, { "c", 2 }, { "p", product },
+        { "r", CH.SHOP, 2, { request_id = "alive", ok = true, level = 2 } },
+        { "w" }, { "b", "dead", product }, { "c", 3 },
       })
     end)
   end

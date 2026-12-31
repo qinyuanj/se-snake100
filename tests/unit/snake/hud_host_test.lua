@@ -270,7 +270,8 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     for _, case in ipairs({
       { BS.create_hud, CARD, { x = 152, y = 956 }, { hud_card_bg = { { x = 152, y = 957 } },
         hud_status_bg = { { x = 152, y = 745 } } } },
-      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 201 } } } },
+      { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 201 } },
+        color_open_shop_button = { { x = 1268, y = 1001 } } } },
     }) do
       local prev, writes = {}, {}
       mount(1920, 1080)

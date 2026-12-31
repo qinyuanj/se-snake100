@@ -23,9 +23,6 @@ local freeze, ASSET, RO_PREFIX = Kernel.freeze, Tokens.ASSET, "只读视图，�
 ---@field on_touch_ended (fun(self: ClientPanelNode, callback: fun()): boolean?)?
 
 ---@class ClientPanelFactory
----@field layout_preferences SpokeState?
----@field right_joystick ClientPanelNode?
----@field change_preferences (fun(value: table))?
 ---@field create_container (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_label (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
 ---@field create_image (fun(self: ClientPanelFactory, name: string, options: table?): ClientPanelNode?)?
@@ -335,15 +332,11 @@ end
 
 function PanelBase.apply_layout(panel, width, height, layout_fn, extra)
   if not valid_resolution(width) or not valid_resolution(height) then return false end
-  local preferences = panel._frame.preferences
-  if width == panel._layout_width and height == panel._layout_height and preferences == panel._layout_preferences then
-    return false
-  end
+  if width == panel._layout_width and height == panel._layout_height then return false end
   Layout.compute_into(width, height, panel._frame)
   if panel._factory.set_layout_size ~= nil then panel._factory:set_layout_size(width, height) end
   layout_fn(panel, width, height, extra)
   panel._layout_width, panel._layout_height = width, height
-  panel._layout_preferences = preferences
   return true
 end
 
@@ -450,7 +443,6 @@ function PanelBase.effect(panel, builder, derive)
   local first = true
   builder:call(Spoke.Effect.new(function(effect)
     if panel._disposed then return end
-    if panel._factory.layout_preferences then effect:d(panel._factory.layout_preferences) end
     local rev = effect:d(panel._retry_state)
     local retry = rev ~= panel._retry_revision
       or (first and panel._owned_spoke_tree == nil and panel._factory._slot_key == nil)

@@ -25,6 +25,15 @@ class Purchase(LuaFixture):
     def advance_time(self, seconds: float):
         self._call("advance_time", seconds)
 
+    def revive_times(self, count: int):
+        self._call("revive_times", count)
+
+    def waiting_seconds(self):
+        return self._call("waiting_seconds")
+
+    def revive_count(self):
+        return self._call("revive_count")
+
     def receipt_at(self, index: int):
         return self._call("receipt_at", index)
 

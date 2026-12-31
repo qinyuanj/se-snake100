@@ -177,7 +177,7 @@ function M.make(state)
   make_node("btn_toggle_leaderboard", 1600, 820, 96, 56)
   make_node("leaderboard_close", 1720, 820, 96, 56)
   for _, name in ipairs({ "skill_cast_badge", "skill_cast_button", "leaderboard_self", "color_open_shop_button",
-    "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_settings" }) do
+    "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_open_shop" }) do
     if name ~= state.missing_node then make_node(name, 100, 100, 100, 40) end
   end
   make_node("revive_root", 0, 0, root_w, root_h)

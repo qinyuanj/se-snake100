@@ -81,7 +81,7 @@ local QUICK_UI_CODE = ROOT_HDR .. [[
 local found = {}
 for _, node in ipairs(rt:GetDescendants()) do found[node.Name] = true end
 for _, name in ipairs({ 'skill_cast_badge', 'skill_cast_button', 'leaderboard_self', 'color_open_shop_button',
-  'revive_shop_back_button', 'revive_summary_card', 'revive_open_shop_button', 'btn_settings' }) do
+  'revive_shop_back_button', 'revive_summary_card', 'revive_open_shop_button', 'btn_open_shop' }) do
   if not found[name] then return { missing = name } end
 end
 return { ready = true }

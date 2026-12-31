@@ -286,7 +286,7 @@ function Commands.quote_purchase(state, account_id, product)
     result.revive_remaining_ticks = Revive.remaining_ticks(state, session)
     result.revive_death_tick = waiting.death_tick
   end
-  if not (result.selecting or waiting) or state:find_snake_by_account(account_id) ~= nil then
+  if session == nil then
     result.reason = REJECTION_REASONS.INVALID_STATE
     return result
   end

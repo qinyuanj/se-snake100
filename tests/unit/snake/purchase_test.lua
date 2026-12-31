@@ -108,8 +108,8 @@ describe("ReviveShop 购买编排公开门面契约", function()
   it("校验失败、面板异常与非法数量完成均不发货不落盘并保持槽位可用", function()
     local p = join(BODY_P * 2, true)
     run(p, {
-      { "b", "alive-buy", UP.SNAKE_BODY }, { "c", 0, 1, { SNAKE_BODY = 0 } },
-      { "r", 1, { ok = false, reason = RS.INVALID_STATE } },
+      { "b", "alive-buy", UP.SIZE }, { "c", 1, 0, { SIZE = 0 } }, { "p", UP.SIZE },
+      { "r", 1, { ok = true, level = 1 } },
     })
     HH.wait_until_revive_waiting(fake, p)
     com.goods[raw_id(UP.SPEED)].IsForSale = false
@@ -119,8 +119,8 @@ describe("ReviveShop 购买编排公开门面契约", function()
     run(p, { { "b", "price-mismatch", UP.SNAKE_BODY } })
     com.goods[raw_id(UP.SNAKE_BODY)].Price = { [fake.enums.CurrencyType.GOLD] = BODY_P }
     run(p, {
-      { "c", 0, 3, { SPEED = 0, SNAKE_BODY = 0 } }, { "r", 2, { reason = RS.NOT_FOR_SALE } },
-      { "r", 3, { reason = RS.CONFLICT } }, { "b", "after-validation-fail", UP.SNAKE_BODY }, { "c", 1, 3 },
+      { "c", 1, 3, { SPEED = 0, SNAKE_BODY = 0 } }, { "r", 2, { reason = RS.NOT_FOR_SALE } },
+      { "r", 3, { reason = RS.CONFLICT } }, { "b", "after-validation-fail", UP.SNAKE_BODY }, { "c", 2, 3 },
     })
 
     reset()
