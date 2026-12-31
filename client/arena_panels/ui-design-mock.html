@@ -54,7 +54,6 @@
   --revive-font-compact-body: 16px;
   --revive-font-compact-caption: 16px;
   --revive-pad-top: 204px;
-  --revive-pad-x: 144px;
   --revive-pad-bottom: var(--space-6);
   --revive-pad-top-compact: 236px;
   --revive-pad-x-compact: 20px;
@@ -254,6 +253,14 @@ button { font: inherit; cursor: pointer; }
 }
 .stage {
   position: relative;
+  container-type: inline-size;
+  --rail-scale: 1;
+  --hud-top: 24px;
+  --hud-width: min(348px, calc(25% - var(--hud-left)));
+  --board-width: min(348px, calc(25% - var(--hud-right)));
+  --hud-left: calc(148px * var(--rail-scale) + var(--grid));
+  --hud-right: calc(160px * var(--rail-scale) + var(--space-2));
+  --revive-pad-x: var(--hud-right);
   width: var(--stage-w);
   height: var(--stage-h);
   transform-origin: top left;
@@ -287,8 +294,8 @@ button { font: inherit; cursor: pointer; }
   border-radius: 50%;
   background: var(--scene-egg);
 }
-.coregui-tl { position: absolute; left: 24px; top: 24px; display: flex; gap: 16px; opacity: 0.85; }
-.coregui-tr { position: absolute; right: 24px; top: 20px; display: flex; gap: 12px; align-items: center; opacity: 0.85; }
+.coregui-tl { left: calc(24px * var(--rail-scale)); width: 124px; height: 532px; transform-origin: top left; }
+.coregui-tr { right: calc(24px * var(--rail-scale)); width: 136px; height: 528px; transform-origin: top right; }
 .core-pill {
   height: 52px;
   padding: 0 18px;
@@ -302,6 +309,12 @@ button { font: inherit; cursor: pointer; }
 }
 .core-safe-zone {
   position: absolute;
+  top: calc(52px * var(--rail-scale));
+  transform: scale(var(--rail-scale));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
   border: 2px dashed var(--safe-zone-border);
   color: var(--safe-zone-text);
   font-size: 14px;
@@ -311,42 +324,47 @@ button { font: inherit; cursor: pointer; }
 
 .hud-card {
   position: absolute;
-  left: 48px;
-  top: 204px;
-  width: 288px;
-  padding: 16px;
+  left: var(--hud-left);
+  top: var(--hud-top);
+  width: var(--hud-width);
+  padding: var(--space-2);
   border-radius: 20px;
   background: var(--ui-hud-bg);
   color: var(--ui-hud-text);
 }
-.hud-row { display: flex; justify-content: space-between; align-items: center; height: 32px; font-size: var(--font-body); }
+.hud-row { display: flex; justify-content: space-between; align-items: center; height: 44px; font-size: var(--font-body); }
+.hud-row + .hud-row { height: 32px; margin-top: var(--space-2); font-size: var(--font-caption); }
 .hud-row .k { color: var(--ui-hud-sub); font-size: var(--font-caption); }
 .hud-row .v { font-weight: 700; }
 .hud-row .v.accent { color: var(--ui-hud-accent); }
 .hud-status {
   position: absolute;
-  left: 48px;
-  top: 364px;
-  width: 288px;
-  padding: 12px 16px;
-  border-radius: 16px;
-  background: var(--ui-hud-bg);
+  left: var(--hud-left);
+  top: calc(var(--hud-top) + 112px);
+  width: var(--hud-width);
   color: var(--ui-hud-text);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
 }
-.status-item { display: flex; justify-content: space-between; align-items: center; font-size: var(--font-caption); }
-.status-badge { display: inline-flex; align-items: center; gap: 8px; }
+.status-item {
+  display: grid;
+  justify-items: center;
+  border-radius: 12px;
+  padding: var(--grid) 0;
+  font-size: var(--font-caption);
+  background: var(--ui-hud-bg);
+}
+.status-badge { display: grid; justify-items: center; gap: var(--grid); }
 .status-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--gm-pos); }
 .status-dot.debuff { background: var(--gm-neg); }
 .status-dot.shield { background: var(--gm-accent); }
-.btn-lb-toggle {
+.btn-settings, .btn-lb-toggle {
   position: absolute;
-  right: 48px;
-  top: 332px;
-  width: 140px;
-  height: 48px;
+  right: var(--hud-right);
+  top: var(--hud-top);
+  width: 160px;
+  height: 56px;
   border-radius: 24px;
   border: none;
   background: var(--ui-btn-secondary-bg);
@@ -355,12 +373,13 @@ button { font: inherit; cursor: pointer; }
   font-weight: 700;
 }
 
+.btn-settings { right: calc(var(--hud-right) + var(--board-width) + 12px); width: 128px; }
 .joystick-sim {
   position: absolute;
-  left: 56px;
-  bottom: 56px;
-  width: 168px;
-  height: 168px;
+  left: max(48px, 2.5%);
+  bottom: 24px;
+  width: 160px;
+  height: 160px;
   border-radius: 50%;
   border: 4px solid var(--joy-ring);
   background: var(--joy-bg);
@@ -371,10 +390,10 @@ button { font: inherit; cursor: pointer; }
 .joystick-knob { width: 68px; height: 68px; border-radius: 50%; background: var(--joy-knob); }
 .skill-btn-sim {
   position: absolute;
-  right: 56px;
-  bottom: 56px;
-  width: 124px;
-  height: 124px;
+  right: calc(max(48px, 2.5%) + 48px);
+  bottom: 72px;
+  width: 264px;
+  height: 264px;
   border-radius: 50%;
   background: var(--skill-ring);
   color: var(--ui-hud-text);
@@ -387,27 +406,32 @@ button { font: inherit; cursor: pointer; }
 }
 .skill-btn-sim:active { background: var(--skill-ring-press); }
 .skill-btn-sim .skill-btn-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 12px;
+  width: 82%;
+  aspect-ratio: 1;
+  border-radius: 50%;
   background: var(--light-card-soft);
   color: var(--light-text-on-gold);
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  font-size: var(--font-body);
+  font-size: var(--font-heading);
 }
 .skill-btn-sim .skill-btn-caption {
-  font-size: var(--font-caption);
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  background: var(--ui-hud-bg);
+  border-radius: 16px;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-subtitle);
   font-weight: 700;
   line-height: 1;
 }
 
 .gm-chip {
   position: absolute;
-  left: 348px;
-  top: 204px;
+  left: calc(var(--hud-left) + var(--hud-width) + 12px);
+  top: var(--hud-top);
   width: 112px;
   height: 44px;
   border-radius: 8px;
@@ -422,8 +446,8 @@ button { font: inherit; cursor: pointer; }
 }
 .gm-drawer {
   position: absolute;
-  left: 348px;
-  top: 204px;
+  left: calc(var(--hud-left) + var(--hud-width) + 12px);
+  top: var(--hud-top);
   width: 420px;
   padding: 16px;
   border-radius: 12px;
@@ -588,7 +612,25 @@ button { font: inherit; cursor: pointer; }
 }
 #view-revive { container-type: inline-size; }
 #view-revive .modal-mask { padding: 0; }
+@container (width > 2100px) {
+  .joystick-sim { left: 4.5%; bottom: 36px; }
+  .skill-btn-sim { right: calc(4.5% + 48px); bottom: 84px; }
+}
 @container (width < 1000px) {
+  .view-layer { --hud-top: 56px; --hud-left: 60px; --hud-width: 200px; --hud-right: 64px; }
+  .hud-card, .hud-status, .gm-chip { font-size: 16px; }
+  .hud-card { padding: var(--grid); }
+  .hud-row, .hud-row + .hud-row { height: 22px; font-size: 16px; margin-top: 0; }
+  .hud-row .k, .status-item, .skill-btn-sim .skill-btn-caption { font-size: 16px; }
+  .hud-status { top: 120px; gap: var(--grid); }
+  .btn-settings, .btn-lb-toggle { top: 12px; width: 96px; height: 40px; font-size: 16px; }
+  .btn-settings { right: 168px; width: 72px; }
+  .gm-chip { width: 72px; height: 36px; }
+  .gm-drawer { width: 280px; }
+  .joystick-sim, .skill-btn-sim { width: 120px; height: 120px; }
+  .joystick-sim { left: 20px; bottom: 12px; }
+  .skill-btn-sim { right: 40px; bottom: 32px; }
+  .skill-btn-sim .skill-btn-caption { padding: var(--space-2); white-space: nowrap; }
   .revive-modal {
     --revive-font-title: var(--revive-font-compact-title);
     --revive-font-subtitle: var(--revive-font-compact-subtitle);
@@ -671,7 +713,7 @@ body[data-view="revive"] #view-revive { display: block; }
   <div class="stage-shell">
     <div class="stage-meta">
       <span id="stageInfo">当前画幅：1920×1080</span>
-      <span>⚠️ approximation：浏览器等比缩放预览，虚线框为实机 CoreGui 顶部禁区</span>
+      <span>等比布局预览 · 两侧虚线框标出 CoreGui 禁放区</span>
     </div>
     <div class="stage-viewport" id="stageViewport">
       <div class="stage" id="stage">
@@ -679,27 +721,30 @@ body[data-view="revive"] #view-revive { display: block; }
         <div class="scene-ring"></div>
         <div class="scene-egg"></div>
 
-        <div class="coregui-tl">
+        <div class="core-safe-zone coregui-tl">
           <div class="core-pill">返回</div>
-          <div class="core-pill">日志</div>
+          <div class="core-pill">相机</div>
+          <div class="core-pill">购物车</div>
         </div>
-        <div class="coregui-tr">
-          <div class="core-pill">FPS 60 · 设置</div>
+        <div class="core-safe-zone coregui-tr">
+          <div class="core-pill">警报</div>
+          <div class="core-pill">原声</div>
+          <div class="core-pill">语音</div>
+          <div class="core-pill">聊天</div>
+          <div class="core-pill">表情</div>
         </div>
-        <div class="core-safe-zone" style="left:0;top:0;width:416px;height:196px;">CoreGui 左上禁区 (196px)</div>
-        <div class="core-safe-zone" style="right:0;top:0;width:280px;height:148px;">CoreGui 右上禁区 (148px)</div>
 
         <div class="view-layer" id="view-hud">
           <div class="hud-card">
-            <div class="hud-row"><span class="k">积分</span><span class="v">1,280</span></div>
-            <div class="hud-row"><span class="k">蛇身节</span><span class="v">128</span></div>
-            <div class="hud-row"><span class="k">属性</span><span class="v accent">速12 体8 磁6</span></div>
+            <div class="hud-row"><span class="k">积分</span><span class="v">1,280</span><span class="k">蛇身节</span><span class="v">128</span></div>
+            <div class="hud-row"><span class="v accent">速度12</span><span class="v accent">体型8</span><span class="v accent">吸收6</span></div>
           </div>
           <div class="hud-status">
             <div class="status-item"><span class="status-badge"><span class="status-dot shield"></span>金钟罩</span><strong>7.4s</strong></div>
             <div class="status-item"><span class="status-badge"><span class="status-dot"></span>飞毛腿</span><strong>18.2s</strong></div>
-            <div class="status-item"><span class="status-badge"><span class="status-dot debuff"></span>泥巴沼泽</span><strong>减速 5m/s</strong></div>
+            <div class="status-item"><span class="status-badge"><span class="status-dot debuff"></span>泥沼</span><strong>生效中</strong></div>
           </div>
+          <button class="btn-settings">设置</button>
           <button class="btn-lb-toggle">榜单</button>
           <div class="gm-chip">GM</div>
           <div class="joystick-sim"><div class="joystick-knob"></div></div>
@@ -915,6 +960,7 @@ body[data-view="revive"] #view-revive { display: block; }
     const availW = viewport.clientWidth || 1000;
     const scale = Math.min(availW / curW, 760 / curH);
     stage.style.width = curW + 'px';
+    stage.style.setProperty('--rail-scale', curW / 1920);
     stage.style.height = curH + 'px';
     stage.style.transform = 'scale(' + scale.toFixed(4) + ')';
     viewport.style.height = Math.round(curH * scale) + 'px';
