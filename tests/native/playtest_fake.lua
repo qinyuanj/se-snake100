@@ -177,7 +177,7 @@ function M.make(state)
   make_node("btn_toggle_leaderboard", 1600, 820, 96, 56)
   make_node("leaderboard_close", 1720, 820, 96, 56)
   for _, name in ipairs({ "skill_cast_badge", "skill_cast_button", "leaderboard_self", "color_open_shop_button",
-    "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_settings" }) do
+    "revive_shop_back_button", "revive_summary_card", "revive_open_shop_button", "btn_open_shop" }) do
     if name ~= state.missing_node then make_node(name, 100, 100, 100, 40) end
   end
   make_node("revive_root", 0, 0, root_w, root_h)
@@ -211,6 +211,8 @@ function M.make(state)
     node_by_name.btn_toggle_leaderboard.Visible = hud_visible and not prod_state.board
     node_by_name.leaderboard_close.Visible = prod_state.board == true
     node_by_name.leaderboard_self.Visible = prod_state.board == true
+    if node_by_name.btn_open_shop then node_by_name.btn_open_shop.Visible = hud_visible end
+    if node_by_name.revive_shop_back_button then node_by_name.revive_shop_back_button.Visible = prod_state.shop == true end
     node_by_name.skill_cast_button.Visible = prod_state.held_skill ~= nil
     node_by_name.revive_root.Visible = revive_visible
     node_by_name.revive_modal_bg.Visible = revive_visible
@@ -605,6 +607,7 @@ function M.make(state)
         }
       end
       if type(probe) == "string" then return state.pointer_probe_exit or 0, probe, state.pointer_probe_stderr or "" end
+      prod_state.viewport = probe.viewport_screen
       return state.pointer_probe_exit or 0, dkjson.encode(probe), ""
     elseif action == "space" then
       if prod_state.board and not state.pointer_space_noop then prod_state.held_skill = nil end
@@ -620,7 +623,17 @@ function M.make(state)
         prod_state.mode = "HUD"
         prod_state.color_index = 3
       elseif prod_state.mode == "HUD" then
-        if prod_state.held_skill then prod_state.held_skill = nil else prod_state.board = not prod_state.board end
+        if prod_state.held_skill then
+          prod_state.held_skill = nil
+        elseif prod_state.board then
+          prod_state.board = false
+        elseif prod_state.shop then
+          prod_state.shop = false
+        elseif points[1].x < prod_state.viewport.left + prod_state.viewport.width / 2 then
+          prod_state.shop = true
+        else
+          prod_state.board = true
+        end
       end
       return 0, dkjson.encode({ ok = true }), ""
     elseif action == "drag" then

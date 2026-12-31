@@ -65,6 +65,7 @@ local function make_fixture(tick, rem, modes)
 end
 
 local function assert_revive_fonts(r, lk, tag, f)
+  local tall = f.is_portrait and f.height >= UiKit.Layout.REFERENCE_HEIGHT * 2 and f.scale >= 1
   local cases = {
     { "revive_countdown_caption", UiKit.Tokens.FONT_SIZE.TITLE },
     { "revive_countdown_value", UiKit.Tokens.FONT_SIZE.TITLE },
@@ -73,10 +74,10 @@ local function assert_revive_fonts(r, lk, tag, f)
     { "revive_shop_SNAKE_BODY_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
     { "revive_shop_SNAKE_BODY_level", UiKit.Tokens.FONT_SIZE.SUBTITLE },
     { "revive_mode_paradise_coin_label", UiKit.Tokens.FONT_SIZE.SUBTITLE },
-    { "revive_mode_paradise_coin_price", UiKit.Tokens.FONT_SIZE.SUBTITLE },
+    { "revive_mode_paradise_coin_price", tall and UiKit.Tokens.FONT_SIZE.TITLE * 2 or UiKit.Tokens.FONT_SIZE.SUBTITLE },
     { "revive_countdown_effect", UiKit.Tokens.FONT_SIZE.BODY },
     { "revive_shop_SNAKE_BODY_status", UiKit.Tokens.FONT_SIZE.BODY },
-    { "revive_mode_keep_revive_effect", UiKit.Tokens.FONT_SIZE.BODY },
+    { "revive_mode_keep_revive_effect", tall and UiKit.Tokens.FONT_SIZE.HEADING * 2 or UiKit.Tokens.FONT_SIZE.BODY },
     { "revive_feedback_text", UiKit.Tokens.FONT_SIZE.BODY },
     { "revive_shop_SNAKE_BODY_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },
     { "revive_mode_keep_revive_button_text", UiKit.Tokens.FONT_SIZE.SUBTITLE },

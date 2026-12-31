@@ -64,7 +64,7 @@ local steps = PH.enter_arena_steps(0.8, 1.2, { immortal = 120, check_hidden = "c
     r:assert("native_jump_button_permanently_disabled", PH.core_gui_enabled("JumpButton") == false)
     local lb_label = TF.findNodeOrFail(r, "btn_toggle_leaderboard_text", "btn_toggle_leaderboard_text")
     PH.assert_combat_safe(r, TF.findNode("btn_toggle_leaderboard"))
-    PH.assert_combat_safe(r, TF.findNode("btn_settings"))
+    PH.assert_combat_safe(r, TF.findNode("btn_open_shop"))
     PH.assert_combat_safe(r, TF.findNode("combat_banner_bg"))
     PH.assert_combat_safe(r, TF.findNode("hud_card_bg"))
     PH.assert_font_min(r, "btn_toggle_leaderboard_text", lb_label, 12)
@@ -120,28 +120,34 @@ steps[#steps + 1] = { name = "caption_and_hotspot", delay = 0.6, fn = function(r
   r.shared.ids = PH.node_ids()
   local button = TF.findNode("skill_cast_button")
   r.shared.left, r.shared.width = button.Position.x, button.Size.x
-  PH.click_all(r, { "btn_settings", "pref_caption" })
+  PH.click_all(r, { "btn_open_shop" })
 end }
-steps[#steps + 1] = { name = "icon_only", delay = 0.2, fn = function(r)
-  local button = TF.findNode("skill_cast_button")
-  r:assert("icon_same_hitbox", not PH.node_visible("skill_cast_badge") and PH.node_visible("skill_cast_icon")
-    and button.Position.x == r.shared.left and button.Size.x == r.shared.width)
-  PH.click_all(r, { "pref_hand", "pref_size", "pref_density", "pref_x_plus", "btn_settings" })
+steps[#steps + 1] = { name = "battle_shop", delay = 0.3, fn = function(r)
+  local bg, button = TF.findNode("revive_modal_bg"), TF.findNode("skill_cast_button")
+  PH.assert_visible_all(r, "battle", nil, { "hud_card_bg", "revive_shop_card", "revive_shop_back_button" })
+  r:assert("shop_right", bg.Position.x >= assert(TF.rootNode).Size.x / 2 and rects_disjoint(bg, button))
+  r:assert("battle_controls", not PH.node_visible("revive_modal_mask") and PH.core_gui_enabled("Joystick")
+    and button.TouchEnabled and button.Position.x == r.shared.left and button.Size.x == r.shared.width)
+  for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
+    for _, suffix in ipairs({ "name", "status", "price", "level", "button_text" }) do
+      PH.assert_text_fits(r, TF.findNode("revive_shop_" .. id .. "_" .. suffix))
+    end
+  end
+  PH.click_all(r, { "btn_toggle_leaderboard" })
 end }
-steps[#steps + 1] = { name = "left_hand", delay = 0.2, fn = function(r)
-  local button = TF.findNode("skill_cast_button")
-  r:assert("mirrored", PH.node_visible("right_joystick") and not PH.core_gui_enabled("Joystick")
-    and button.Position.x < assert(TF.rootNode).Size.x / 2 and button.Size.x > r.shared.width)
-  PH.assert_combat_safe(r, button, true)
-  PH.assert_combat_safe(r, TF.findNode("right_joystick"), true)
-  PH.assert_combat_safe(r, TF.findNode("hud_card_bg"), true)
-  PH.log_node_geom("mirrored_button", button)
-  PH.click_all(r, { "btn_settings", "pref_x_minus", "pref_density", "pref_size", "pref_hand", "pref_caption", "btn_settings" })
+steps[#steps + 1] = { name = "switch_to_board", delay = 0.3, fn = function(r)
+  r:assert("only_board", PH.node_visible("leaderboard_title") and not PH.node_visible("revive_shop_card"))
+  PH.click_all(r, { "btn_open_shop" })
+end }
+steps[#steps + 1] = { name = "switch_to_shop", delay = 0.3, fn = function(r)
+  r:assert("only_shop", PH.node_visible("revive_shop_card") and not PH.node_visible("leaderboard_title"))
+  PH.click_all(r, { "revive_shop_back_button" })
 end }
 steps[#steps + 1] = { name = "restore_and_stress", delay = 0.3, fn = function(r)
   check_caption(r)
   PH.assert_stable(r, r.shared.ids)
   full_badges(r)
 end }
+steps[#steps + 1] = PH.click_step("show_battle_shop", "btn_open_shop")
 steps[#steps + 1] = TF.screenshotStep("hud")
 TF.runSteps(TF.createRunner("hud_panel"), steps)

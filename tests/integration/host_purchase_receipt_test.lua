@@ -139,8 +139,8 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
       { "rt", true, "completed" }, { "c", 1, 1, { SNAKE_BODY = 1 }, { rid } },
       { "r", CH.SHOP, 1, { ok = true, request_id = rid, cost = price, balance = 0, level = 1 } }, { "s" },
       { "rt", false, "no_pending_purchase" }, { "pe", "persist", rid }, { "pe", "apply_core", rid, false },
-      { "b", 5, rid, UP.SNAKE_BODY }, { "c", 1, 1 }, { "b", 6, "host-alive-purchase", UP.SPEED }, { "c", 1, 2 },
-      { "r", CH.SHOP, 2, { ok = false, reason = RS.INVALID_STATE } },
+      { "b", 5, rid, UP.SNAKE_BODY }, { "c", 1, 1 }, { "b", 6, "host-alive-purchase", UP.SPEED }, { "c", 2, 1 },
+      { "p", UP.SPEED }, { "r", CH.SHOP, 2, { ok = true, level = 1 } },
     })
     local r = store.data["acc-1"]
     same({ bal, true, bal, 1 }, {

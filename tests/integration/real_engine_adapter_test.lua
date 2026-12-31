@@ -436,218 +436,21 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end
 
-  it("操作设置从默认手位打开，纯图标只隐藏名签且本次会话保持", function()
-    boot(ACC_AUTO, { res = { x = 1920, y = 1080 } })
-    snap(1, nil, SKILLS.INK_BOMB)
-    local button = skill_btn()
-    ok_t(js_enabled())
-    same({ 1560, 72, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
-    expect_ui({ "btn_settings", VT_ON, "skill_cast_badge", true })
-    click("btn_settings")
-    expect_ui({
-      "pref_size_text", "技能键：标准", "pref_hand_text", "右手技能", "pref_density_text", "信息：紧凑",
-      "pref_caption_text", "独立名签", "pref_x_text", "水平 0", "pref_y_text", "垂直 0",
-    })
-    click("pref_caption")
-    expect_ui({ "pref_caption_text", "纯图标", "skill_cast_caption", false, "skill_cast_badge", false })
-    click("btn_settings")
-    expect_ui({ "pref_caption", { Visible = false, TouchEnabled = false }, "hud_card_bg", true })
-    snap(2, nil, SKILLS.INK_BOMB)
-    same({ 1560, 72, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
-    ok_t(skill_btn_ready())
-    click("btn_settings")
-    expect_ui({ "pref_caption_text", "纯图标" })
-    click("pref_caption")
-    expect_ui({ "skill_cast_caption", true, "skill_cast_badge", true })
-  end)
-
-  it("操作设置读写独立副本，尺寸、微调和完整属性重排在重进后保留", function()
-    local saved = {
-      skill_button_size = "超大", handedness = false, hud_density = {}, skill_caption_mode = 1,
-      skill_button_offset = { x = 0 / 0, y = math.huge },
+  it("旧偏好下仍使用左下原生摇杆、右下标准技能键与独立名签", function()
+    local stored = {
+      skill_button_size = "large", handedness = "left", hud_density = "full", skill_caption_mode = "icon_only",
+      skill_button_offset = { x = 48, y = -48 },
     }
-    local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
-      read = function() return saved end,
-      write = function(_, value) saved = value end,
-    } }
-    local function enter()
-      boot(options, { res = { x = 1920, y = 1080 } })
-      snap(1, nil, SKILLS.INK_BOMB)
-      click("btn_settings")
-    end
-    enter()
-    expect_ui({
-      "pref_size_text", "技能键：标准", "pref_hand_text", "右手技能", "pref_density_text", "信息：紧凑",
-      "pref_caption_text", "独立名签", "pref_x_text", "水平 0", "pref_y_text", "垂直 0",
-    })
-    local count = #engine.created
-    click("pref_size")
-    eq(296, skill_btn().Size.x)
-    click("pref_x_minus")
-    click("pref_y_plus")
-    click("pref_density")
-    click("pref_caption")
-    same({
-      skill_button_size = "large", handedness = "right", hud_density = "full", skill_caption_mode = "icon_only",
-      skill_button_offset = { x = -16, y = 16 },
-    }, saved)
-    eq(count, #engine.created)
-    enter()
-    expect_ui({ "pref_size_text", "技能键：大号", "pref_density_text", "信息：完整", "skill_cast_badge", false })
+    boot({ auto_mount = true, local_account_id = "acc-1", preference_store = {
+      read = function() return stored end,
+    } }, { res = { x = 1920, y = 1080 } })
+    snap(1, nil, SKILLS.INK_BOMB)
     local button = skill_btn()
-    same({ 1512, 56, 296, 296 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
-    click("btn_settings")
-    local speed, value = req("stat_speed_caption"), req("stat_speed_value")
-    ok_t(speed.Position.y >= value.Position.y + value.Size.y)
-    saved.skill_button_offset.x, saved.skill_button_offset.y = 10000, -10000
-    enter()
-    expect_ui({ "pref_x_text", "水平 48", "pref_y_text", "垂直 -48" })
-    click("pref_x_plus")
-    click("pref_y_minus")
-    expect_ui({ "pref_x_text", "水平 48", "pref_y_text", "垂直 -48" })
-    options.preference_store.read = function() error("不可读") end
-    options.preference_store.write = function() error("不可写") end
-    enter()
-    click("pref_size")
-    click("btn_settings")
-    eq(296, skill_btn().Size.x)
-  end)
-
-  it("操作设置镜像切换真实摇杆来源，四向转向、左手施放、回中与键盘接管", function()
-    local native, dirs = mount_joystick(true)
-    snap(2, nil, SKILLS.INK_BOMB)
-    local casts, count = collect_cmds(MSG.CAST_SKILL), #engine.created
-    native.JoystickMove:Fire(1, 0, 1)
-    adv()
-    click("btn_settings")
-    click("pref_hand")
-    assert.is_false(js_enabled())
-    same({ 0, 0 }, dirs[#dirs], "切手清原生方向")
-    local joy = req("right_joystick")
-    eq("EUIJoystick", joy.unit_type)
-    expect_ui({ joy, VT_ON, "pref_hand_text", "左手技能" })
-    ok_t(joy.Position.x > skill_btn().Position.x + skill_btn().Size.x)
-    for _, move in ipairs({ { 0, 0, -1 }, { 90, -1, 0 }, { 180, 0, 1 }, { 270, 1, 0 } }) do
-      adv()
-      joy.OnValueChanged:Fire(move[1], 1)
-      assert_fields(dirs[#dirs], { H.near(move[2], 1e-6), H.near(move[3], 1e-6) })
-    end
-    click_skill_btn()
-    key_down("Space")
-    eq(1, #casts)
-    adv()
-    local events = #dirs
-    native.JoystickMove:Fire(0, 1, 1)
-    native.JoystickEnd:Fire()
-    key_down("D")
-    eq(events, #dirs, "原生事件不能覆盖右摇杆")
-    joy.OnValueChanged:Fire(270, 0)
-    same({ -1, 0 }, dirs[#dirs])
-    adv()
-    key_up("D")
-    same({ 0, 0 }, dirs[#dirs])
-    adv()
-    joy.OnValueChanged:Fire(0, 1)
-    adv()
-    click("pref_hand")
-    same({ 0, 0 }, dirs[#dirs], "切回清右摇杆方向")
     ok_t(js_enabled())
-    expect_ui({ joy, { Visible = false, TouchEnabled = false } })
-    adv()
-    joy.OnValueChanged:Fire(180, 1)
-    native.JoystickMove:Fire(-1, 0, 1)
-    same({ 1, 0 }, dirs[#dirs])
-    eq(count, #engine.created)
-    eq(1, joy.OnValueChanged:listener_count())
-    click("pref_hand")
-    snap(3, "revive")
-    adv()
-    expect_ui({ joy, { Visible = false, TouchEnabled = false }, "btn_settings", false })
-    events = #dirs
-    joy.OnValueChanged:Fire(90, 1)
-    native.JoystickMove:Fire(1, 0, 1)
-    snap(4)
-    eq(events, #dirs, "回场不读旧的原生快照")
-    Boot.dispose()
-    eq(0, joy.OnValueChanged:listener_count())
-  end)
-
-  it("操作设置读入左手偏好时，摇杆事件不可绑定则禁用换手并保留原生转向", function()
-    local stored = { handedness = "left" }
-    local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
-      read = function() return stored end,
-    } }
-    local _, restore = boot(options, { "EUIJoystick", function(node) node.OnValueChanged = nil end })
-    restore()
-    snap(1, nil, SKILLS.INK_BOMB)
-    click("btn_settings")
-    expect_ui({ "pref_hand", { TouchEnabled = false }, "pref_hand_text", "右手技能" })
-    ok_t(js_enabled())
-    eq("left", stored.handedness)
-    local directions = collect_cmds(MSG.DIRECTION_INPUT)
-    engine.user_input_service.JoystickMove:Fire(1, 0, 1)
-    eq(-1, directions[1].direction_x)
-    boot(options)
-    snap(1, nil, SKILLS.INK_BOMB)
-    assert.is_false(js_enabled())
-    expect_ui({ "right_joystick", VT_ON })
-    ok_t(skill_btn().Position.x < req("right_joystick").Position.x)
-  end)
-
-  it("左手镜像先完整激活右摇杆全部关键属性，再关闭原生摇杆", function()
-    local stored = { handedness = "left" }
-    local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
-      read = function() return stored end,
-      write = function(_, value) stored = value end,
-    } }
-    local order = {}
-    local eng = boot(options, { "EUIJoystick", function(node)
-      intercept(node, function(k, v)
-        if v == true and (k == "Enabled" or k == "TouchEnabled" or k == "Visible") then
-          order[#order + 1] = k
-        end
-      end)
-    end })
-    local sg, cgt, orig = eng.starter_gui, _G.Enums.CoreGuiType, eng.starter_gui.SetCoreGuiEnabled
-    sg.SetCoreGuiEnabled = function(self, gui_type, enabled)
-      if gui_type == cgt.Joystick and enabled == false then order[#order + 1] = "native_off" end
-      return orig(self, gui_type, enabled)
-    end
-    snap(1, nil, SKILLS.INK_BOMB)
-    eq("native_off", order[#order], "必须最后关闭原生摇杆")
-    local before = {}
-    for i = 1, #order - 1 do before[order[i]] = true end
-    same({ true, true, true }, { before.Enabled, before.TouchEnabled, before.Visible })
-    assert.is_false(js_enabled())
-    local joy = req("right_joystick")
-    same({ true, true, true }, { joy.Enabled, joy.TouchEnabled, joy.Visible })
-    sg.SetCoreGuiEnabled = orig
-  end)
-
-  it("右摇杆任一关键属性激活失败时立即回退右手技能与左原生摇杆", function()
-    for _, field in ipairs({ "Enabled", "TouchEnabled", "Visible" }) do
-      local stored = { handedness = "left" }
-      local writes = {}
-      local options = { auto_mount = true, local_account_id = "acc-1", preference_store = {
-        read = function() return stored end,
-        write = function(_, value) writes[#writes + 1] = value end,
-      } }
-      local block
-      boot(options, { "EUIJoystick", function(node)
-        block = fail_on(node, field, "hold", "拒绝 " .. field)
-      end })
-      snap(1, nil, SKILLS.INK_BOMB)
-      ok_t(block.n >= 1, field)
-      assert.is_true(js_enabled(), field .. " 失败后原生摇杆必须可用")
-      local joy = req("right_joystick")
-      assert.is_true(joy.Visible ~= true, field .. " 失败后右摇杆不得保持可见")
-      assert.is_true(joy.TouchEnabled ~= true, field .. " 失败后右摇杆不得保持可触摸")
-      eq("right", writes[#writes] and writes[#writes].handedness, field .. " 偏好回退右手")
-      local directions = collect_cmds(MSG.DIRECTION_INPUT)
-      engine.user_input_service.JoystickMove:Fire(1, 0, 1)
-      eq(-1, directions[#directions] and directions[#directions].direction_x, field)
-      click("btn_settings")
-      expect_ui({ "pref_hand_text", "右手技能" })
+    same({ 1560, 72, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    expect_ui({ "btn_open_shop", VT_ON, "skill_cast_badge", true, "skill_cast_caption", true })
+    for _, name in ipairs({ "btn_settings", "color_btn_settings", "pref_hand", "right_joystick" }) do
+      assert.is_nil(engine:find(name), name)
     end
   end)
 
@@ -1045,38 +848,29 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ false, 0 }, { jump_enabled(), jump_writes })
   end)
 
-  it("选色设置换手后预览与引导恢复，商城和榜单互斥且不误入场", function()
+  it("选色与战斗的永久强化、榜单同位，切页不误入场", function()
     boot(ACC_AUTO, { host = true })
     fake:advance_time(SNAP_DT)
     local selects, buys = collect_cmds(MSG.SELECT_COLOR), collect_cmds(MSG.PURCHASE_REQUEST)
     local created, tint = #engine.nodes, req("color_preview_5").Color
-    expect_ui({ "color_btn_settings", VT_ON, "btn_settings", false, "color_open_shop_button", VT_ON })
-    click("color_btn_settings")
-    expect_ui({ "color_pref_hand", VT_ON, "color_preview_5", false, "color_1_card", false,
-      "color_open_shop_button", false, "right_joystick", false })
-    click("color_pref_hand")
-    click("color_pref_size")
-    assert.is_false(js_enabled())
-    expect_ui({ "color_pref_hand_text", "左手技能", "right_joystick", false })
-    click("color_btn_settings")
-    expect_ui({ "color_hint", "右手转向，左手放道具", "color_preview_5", { Visible = true, Color = tint } })
+    local shop, board = req("color_open_shop_button"), req("btn_toggle_leaderboard")
+    expect_ui({ shop, VT_ON, board, VT_ON, "btn_open_shop", false, "color_hint", "左手转向，右手放道具" })
+    ok_t(shop.Position.x + shop.Size.x <= board.Position.x)
+    eq(board.Position.y, shop.Position.y)
     click("color_open_shop_button", false, DT)
-    expect_ui({ "revive_shop_card", true, "color_btn_settings", false, "btn_toggle_leaderboard", false })
+    expect_ui({ "revive_shop_card", true, shop, false, board, false })
     click("revive_shop_back_button", false, DT)
-    click("color_btn_settings")
     click("btn_toggle_leaderboard", false, DT)
-    expect_ui({ "leaderboard_title", true, "color_btn_settings", false, "color_pref_hand", false })
+    expect_ui({ "leaderboard_title", true, shop, false })
     click("leaderboard_close", false, DT)
-    expect_ui({ "color_btn_settings", VT_ON, "color_preview_5", { Visible = true, Color = tint },
-      "color_pref_hand", false, "color_open_shop_button", VT_ON })
+    expect_ui({ "color_preview_5", { Visible = true, Color = tint }, shop, VT_ON })
     eq(0, #selects)
     eq(0, #buys)
     eq(created, #engine.nodes)
     click("color_1_card", false, "snap")
     eq(1, #selects)
-    expect_ui({ "color_btn_settings", false, "btn_settings", VT_ON, "right_joystick", VT_ON })
-    click("btn_settings")
-    expect_ui({ "pref_hand_text", "左手技能", "pref_size_text", "技能键：大号" })
+    expect_ui({ shop, false, "btn_open_shop", VT_ON, board, VT_ON })
+    same(shop.Position, req("btn_open_shop").Position)
   end)
 
   it("同账号重新开局与商城返回均恢复上次实际入场的高亮和蛇体预览", function()
@@ -1106,6 +900,38 @@ describe("真实引擎宿主接入与入口启动", function()
     click("color_10_card", false, "snap")
     eq(1, #selects)
     eq(10, H.find_snake(latest_snap(), "acc-1").color_index)
+  end)
+
+  it("战斗下单切页和阵亡保留各商品待确认，到账减时，免费回场应用成长", function()
+    boot(ACC_AUTO, { host = true, gm_mount = true })
+    click("color_3_card", false, "snap")
+    local commerce = fake.commodity_service
+    click("btn_open_shop", false, DT)
+    click("revive_shop_REVIVE_TIME_CARD_button", false, DT)
+    click("revive_shop_back_button", false, DT)
+    expect_ui({ "revive_shop_card", false, "revive_shop_SIZE_button", { TouchEnabled = false } })
+    click("btn_open_shop", false, DT)
+    local pending = { TouchEnabled = false, Color = rgba_t(UiTokens.COLOR.BTN_DISABLED) }
+    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_REVIVE_TIME_CARD_button", pending,
+      "revive_shop_SIZE_button", VT_ON })
+    click("revive_shop_REVIVE_TIME_CARD_button", false, DT)
+    click("revive_shop_SIZE_button", false, DT)
+    eq(2, #commerce.prompt_calls)
+    local before = drive_revive(false).local_player.revive.remaining_ticks
+    expect_ui({ "revive_shop_card", false, "revive_summary_card", true, "btn_open_shop", false,
+      "revive_mode_keep_revive_button", VT_ON })
+    click("revive_open_shop_button", false, DT)
+    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_SIZE_button_text", "待确认",
+      "revive_shop_REVIVE_TIME_CARD_button", pending, "revive_shop_SIZE_button", pending })
+    for _, call in ipairs(commerce.prompt_calls) do commerce:complete_purchase(call.raw_goods_id, 1, fake.local_player) end
+    fake:advance_time(SNAP_DT)
+    local player = latest_snap().local_player
+    eq(before - 5 * Config.TICK_RATE - SNAP_TICKS, player.revive.remaining_ticks)
+    eq(1, player.upgrades.SIZE)
+    expect_ui({ "revive_shop_SIZE_level", "1/30", "revive_shop_back_button_text", "返回" })
+    eq(1, H.find_snake(drive_revive(true), "acc-1").attributes.size_tier)
+    expect_ui({ "revive_shop_card", false, "hud_card_bg", true })
+    ok_t(js_enabled())
   end)
 
   it("预购未付先入场，战斗中迟到回执不重开商城，下一次复活使用新等级", function()
@@ -2772,48 +2598,38 @@ describe("真实引擎宿主接入与入口启动", function()
     end
   end)
 
-  it("战斗榜展开中换手只接收当前摇杆，左右施放与关榜不断向", function()
+  it("战斗榜和永久强化直接切换，转向和两种施放持续可用，Esc 收起商城", function()
     local native, dirs = mount_joystick(true)
-    local casts, joy = collect_cmds(MSG.CAST_SKILL), req("right_joystick")
+    local casts = collect_cmds(MSG.CAST_SKILL)
     snap(2, nil, SKILLS.INK_BOMB)
     click("btn_toggle_leaderboard")
-    click("btn_settings")
+    expect_ui({ "btn_open_shop", VT_ON, "leaderboard_title", true })
+    click("btn_open_shop")
+    expect_ui({ "leaderboard_title", false, "revive_shop_card", true, "revive_modal_mask", false,
+      "revive_shop_back_button_text", "关闭", "btn_toggle_leaderboard", VT_ON, "hud_card_bg", true })
+    ok_t(js_enabled())
+    key_down("W")
+    same({ 0, -1 }, dirs[#dirs])
+    adv()
     native.JoystickMove:Fire(1, 0, 1)
     same({ -1, 0 }, dirs[#dirs])
-    adv()
-    click("pref_hand")
-    same({ 0, 0 }, dirs[#dirs])
-    assert.is_false(js_enabled())
-    expect_ui({ joy, VT_ON, "leaderboard_title", true, "pref_hand_text", "左手技能" })
-    adv()
-    joy.OnValueChanged:Fire(0, 1)
-    same({ 0, -1 }, dirs[#dirs])
-    local events = #dirs
-    native.JoystickEnd:Fire()
     click_skill_btn()
-    key_down("Space")
-    key_up("Space")
     eq(1, #casts)
     adv()
+    native.JoystickEnd:Fire()
+    same({ 0, -1 }, dirs[#dirs])
     snap(3, nil, SKILLS.FIRE_RING)
     key_down("Space")
     key_up("Space")
     eq(2, #casts)
+    click("btn_toggle_leaderboard")
+    expect_ui({ "leaderboard_title", true, "revive_shop_card", false, "revive_shop_SIZE_button", { TouchEnabled = false } })
+    click("btn_open_shop")
     key_down("Escape")
     key_up("Escape")
-    expect_ui({ "leaderboard_title", false, joy, VT_ON })
-    eq(events, #dirs)
-    click("btn_toggle_leaderboard")
-    joy.OnValueChanged:Fire(0, 0)
-    same({ 0, 0 }, dirs[#dirs])
-    click("pref_hand")
-    ok_t(js_enabled())
-    adv()
-    native.JoystickMove:Fire(-1, 0, 1)
-    same({ 1, 0 }, dirs[#dirs])
-    click("leaderboard_close")
-    same({ 1, 0 }, dirs[#dirs])
-    eq(1, joy.OnValueChanged:listener_count())
+    expect_ui({ "revive_shop_card", false, "leaderboard_title", false, "btn_open_shop", VT_ON })
+    same({ 0, -1 }, dirs[#dirs])
+    key_up("W")
   end)
 
   it("战斗开榜不断向，摇杆、键鼠与技能按钮并发可用，关闭和 Escape 不切战斗态", function()

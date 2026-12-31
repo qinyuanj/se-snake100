@@ -1,6 +1,6 @@
 # AgNesse 业务规格
 
-本页记录 [L2 业务规格](testing-pyramid.md) 的独立入口。提交前按计划执行，CI 由 [Stage 1](verification-plan.md) 执行，Stage 3 独立核对。当前 6 页 / 90 断言，**不计入 Lua 用例数**。#203 补齐挂起付款恢复后的订单落档顺序；榜单迁移后复活榜页补充归档成功后的本地累计断言，旧用例收敛边界与变异证据见[覆盖对照](transaction-spec-coverage.md)。
+本页记录 [L2 业务规格](testing-pyramid.md) 的独立入口。提交前按计划执行，CI 由 [Stage 1](verification-plan.md) 执行，Stage 3 独立核对。当前 7 页 / 108 断言，**不计入 Lua 用例数**。#203 补齐挂起付款恢复后的订单落档顺序；榜单迁移后复活榜页补充归档成功后的本地累计断言，旧用例收敛边界与变异证据见[覆盖对照](transaction-spec-coverage.md)。
 
 ## 安装与运行
 

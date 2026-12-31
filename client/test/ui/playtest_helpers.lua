@@ -71,23 +71,16 @@ function Helpers.assert_text_fits(r, node)
   r:assert(node.Name .. "_width", widest > 0 and widest <= node.Size.x, detail)
 end
 
-function Helpers.assert_combat_safe(r, node, mirrored)
+function Helpers.assert_combat_safe(r, node)
   local size = assert(TF.rootNode).Size
   local frame = UiKit.Layout.new_frame()
-  if mirrored then frame.preferences.handedness = "left" end
   assert(UiKit.Layout.compute_into(size.x, size.y, frame))
   Helpers.assert_inside(r, node, nil, node.Name)
   local left, top = node.Position.x, size.y - node.Position.y - node.Size.y
   local center = frame.scene_core
   r:assert("scene_core_coverage", center.x <= size.x * 0.25 and center.x + center.w >= size.x * 0.75
     and center.y <= size.y * 0.2 and center.y + center.h >= size.y * 0.8)
-  local zones = { "core_top_left", "core_top_right", "scene_core" }
-  if node.Name == "right_joystick" then
-    local joy = frame.joystick
-    r:assert("mirrored_joystick_hitbox", left == joy.x and top == joy.y and node.Size.x == joy.w and node.Size.y == joy.h)
-  else
-    zones[#zones + 1] = "joystick"
-  end
+  local zones = { "core_top_left", "core_top_right", "scene_core", "joystick" }
   for _, key in ipairs(zones) do
     local area = frame[key]
     r:assert(node.Name .. "_avoids_" .. key, left >= area.x + area.w or top >= area.y + area.h

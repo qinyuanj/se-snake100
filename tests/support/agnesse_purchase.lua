@@ -1,4 +1,5 @@
 local Protocol = require("common.arena_messages.api").Protocol
+local Config = require("common.arena_rules.api").Config
 local Host = require("server.gate.api").Host
 local Helpers = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
@@ -16,6 +17,8 @@ end
 
 function Purchase:close()
   if self.late_payment then assert(coroutine.close(self.late_payment)) end
+  if self.panel then self.panel:dispose() end
+  if self.ui then self.ui:dispose() end
   Host.dispose()
   self.fake:uninstall()
 end
@@ -31,8 +34,56 @@ function Purchase:buy(order_id, product)
   )))
 end
 
+function Purchase:buy_in_battle_shop(order_id, product)
+  local panels = require("client.arena_panels.api")
+  self.ui = require("tests.support.fake_ui_factory").new()
+  self.panel = panels.RevivePanel.new(self.ui, {
+    on_purchase = function(id)
+      assert(self.panel:begin_purchase(id, order_id))
+      self:buy(order_id, id)
+    end,
+  }):Init()
+  self.panel:Update(Helpers.latest_snapshot_any(self.fake, self.player))
+  assert(self.panel:open_battle_shop())
+  assert(self.ui.nodes["revive_shop_" .. product .. "_button"]:simulate_click())
+end
+
+function Purchase:reopen_shop()
+  self.panel:Update(Helpers.latest_snapshot_any(self.fake, self.player))
+  assert(self.ui.nodes.revive_open_shop_button:simulate_click())
+end
+
+function Purchase:shop_status(product)
+  local button = self.ui.nodes["revive_shop_" .. product .. "_button"]
+  assert(button:is_effectively_visible())
+  return self.panel:view().shop_by_id[product].status_text
+end
+
 function Purchase:advance_time(seconds)
   self.fake:advance_time(seconds)
+end
+
+function Purchase:revive_times(count)
+  local mode = Protocol.REVIVE_MODES.PARADISE_COIN
+  for _ = 1, count do
+    self:wait_for_revive()
+    self.serial = self.serial + 1
+    Helpers.send_command_as(self.fake, self.player, assert(Protocol.new_message(
+      Protocol.MESSAGE_TYPES.CHOOSE_REVIVE, self.serial, { request_id = "coin-" .. self.serial, mode = mode }
+    )))
+    self:pay(mode)
+    Helpers.advance_snapshots(self.fake)
+    assert(not Helpers.latest_snapshot_any(self.fake, self.player).local_player.revive)
+  end
+end
+
+function Purchase:waiting_seconds()
+  local wait = Helpers.latest_snapshot_any(self.fake, self.player).local_player.revive
+  return wait and math.ceil(wait.remaining_ticks / Config.TICK_RATE) or 0
+end
+
+function Purchase:revive_count()
+  return Helpers.latest_snapshot_any(self.fake, self.player).local_player.session_revive_count
 end
 
 function Purchase:receipt_at(index)

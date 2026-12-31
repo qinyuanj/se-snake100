@@ -283,12 +283,12 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       HH.send_command(fake, m)
     end
 
-    sbuy(3, "host-buy-alive")
-    same({ 0, 1 }, { #com.prompt_calls, #receipts })
-    fields(receipts[1], { ok = false, reason = RS.INVALID_STATE })
+    sbuy(3, "host-buy-1")
+    same({ 1, 0 }, { #com.prompt_calls, #receipts })
+    sbuy(4, "host-buy-duplicate")
+    fields(receipts[1], { ok = false, reason = RS.CONFLICT })
     wait_w(fake, p)
     assert.is_not_nil(last_dec(CH.SNAPSHOT).local_player.revive)
-    sbuy(4, "host-buy-1")
     same({ 1, raw_id(UP.SNAKE_BODY), 1 }, { #com.prompt_calls, com.prompt_calls[1].raw_goods_id, #receipts })
     sbuy(45, "host-buy-1")
     com:complete_purchase("wrong-goods-id", 1, p)

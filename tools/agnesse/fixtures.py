@@ -22,8 +22,26 @@ class Purchase(LuaFixture):
     def buy(self, order_id, product):
         self._call("buy", order_id, product)
 
+    def buy_in_battle_shop(self, order_id, product):
+        self._call("buy_in_battle_shop", order_id, product)
+
+    def reopen_shop(self):
+        self._call("reopen_shop")
+
+    def shop_status(self, product):
+        return self._call("shop_status", product)
+
     def advance_time(self, seconds: float):
         self._call("advance_time", seconds)
+
+    def revive_times(self, count: int):
+        self._call("revive_times", count)
+
+    def waiting_seconds(self):
+        return self._call("waiting_seconds")
+
+    def revive_count(self):
+        return self._call("revive_count")
 
     def receipt_at(self, index: int):
         return self._call("receipt_at", index)

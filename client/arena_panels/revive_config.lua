@@ -24,6 +24,7 @@ local REASONS = Protocol.REJECTION_REASONS
 ---@field id string
 ---@field label string
 ---@field effect_text string
+---@field battle_effect string
 ---@field price_icon string
 ---@field default_price integer
 ---@field default_max_level integer
@@ -48,6 +49,8 @@ ReviveConfig.COUNTDOWN_CAPTION = "免费复活倒计时"
 ReviveConfig.SHOP_TITLE = "永久强化"
 ReviveConfig.SHOP_COUNTDOWN = ReviveConfig.COUNTDOWN_CAPTION
 ReviveConfig.SHOP_BACK = "返回"
+ReviveConfig.BATTLE_HINT = "成长下次出生生效，减时卡缩短等待"
+ReviveConfig.PORTRAIT_HINT = "成长下次出生生效\n减时卡缩短复活等待"
 ReviveConfig.PENDING_HINT_TEXT = "已拉起支付面板，未付款稍候自动恢复，不影响购买其他商品"
 
 -- 免费复活倒计时结束自动触发，不再作为界面选项卡片展示。
@@ -86,7 +89,7 @@ ReviveConfig.SHOP_ROWS = {
   {
     id = UPGRADE_IDS.SNAKE_BODY,
     label = "永久蛇身",
-    effect_text = "出生蛇身 +1 节",
+    effect_text = "出生蛇身", battle_effect = "+1 节",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     default_price = UPGRADES.SNAKE_BODY.PRICE_GOLD_BEANS,
     default_max_level = UPGRADES.SNAKE_BODY.MAX_LEVELS,
@@ -94,7 +97,7 @@ ReviveConfig.SHOP_ROWS = {
   {
     id = UPGRADE_IDS.SIZE,
     label = "永久变大",
-    effect_text = "体型间距 +10%",
+    effect_text = "体型间距", battle_effect = "+10%",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     default_price = UPGRADES.SIZE.PRICE_GOLD_BEANS,
     default_max_level = UPGRADES.SIZE.MAX_LEVELS,
@@ -102,7 +105,7 @@ ReviveConfig.SHOP_ROWS = {
   {
     id = UPGRADE_IDS.SPEED,
     label = "永久加速",
-    effect_text = "出生速度 +10%",
+    effect_text = "出生速度", battle_effect = "+10%",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     default_price = UPGRADES.SPEED.PRICE_GOLD_BEANS,
     default_max_level = UPGRADES.SPEED.MAX_LEVELS,
@@ -110,7 +113,7 @@ ReviveConfig.SHOP_ROWS = {
   {
     id = UPGRADE_IDS.MAGNET,
     label = "永久吸力",
-    effect_text = "吸收半径 +0.5m",
+    effect_text = "吸收半径", battle_effect = "+0.5m",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     default_price = UPGRADES.MAGNET.PRICE_GOLD_BEANS,
     default_max_level = UPGRADES.MAGNET.MAX_LEVELS,
@@ -118,7 +121,7 @@ ReviveConfig.SHOP_ROWS = {
   {
     id = UPGRADE_IDS.REVIVE_TIME_CARD,
     label = "减时卡",
-    effect_text = "复活等待 -5s",
+    effect_text = "复活等待", battle_effect = "-5s",
     price_icon = Tokens.ASSET.ICON_GOLD_BEAN,
     default_price = UPGRADES.REVIVE_TIME_CARD.PRICE_GOLD_BEANS,
     default_max_level = UPGRADES.REVIVE_TIME_CARD.MAX_LEVELS,
@@ -129,6 +132,7 @@ ReviveConfig.SHOP_ROWS = {
 ReviveConfig.SHOP_LEVEL_CHARS = 0
 ReviveConfig.SHOP_NAME_CHARS, ReviveConfig.SHOP_EFFECT_CHARS = 0, 0
 for _, row in ipairs(ReviveConfig.SHOP_ROWS) do
+  row.effect_text = row.effect_text .. " " .. row.battle_effect
   local chars = #tostring(row.default_max_level) * 2 + 1
   if chars > ReviveConfig.SHOP_LEVEL_CHARS then ReviveConfig.SHOP_LEVEL_CHARS = chars end
   ReviveConfig.SHOP_NAME_CHARS = math.max(ReviveConfig.SHOP_NAME_CHARS, text_length(row.label))

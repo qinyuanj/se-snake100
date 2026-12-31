@@ -328,10 +328,6 @@ function UiNode:set_visible(v)
   return (self._label == nil or self._label:set_visible(v)) and ok
 end
 
-function UiNode:set_enabled(v)
-  return write_ui(self, "Enabled", nil, v)
-end
-
 function UiNode:set_disabled(dis)
   if not self._is_button then return write_ui(self, "TouchEnabled", nil, dis ~= true) end
   self._disabled = dis == true
@@ -363,9 +359,6 @@ function UiNode:on_touch_ended(cb) return self._factory:connect(self._node.OnTou
 ---@field _world table
 ---@field _layout { width: number, height: number }
 ---@field layout_frame ClientUiLayoutFrame?
----@field layout_preferences SpokeState?
----@field right_joystick ClientEuiNode?
----@field change_preferences fun(value: table)?
 ---@field _cleanups unknown[]
 ---@field _session ClientBootstrapSession?
 ---@field _slot_key string?
@@ -1383,8 +1376,6 @@ end
 ---@field key_d boolean
 ---@field visible boolean?    -- 当前期望投影到 CoreGuiType.Joystick 的显隐状态
 ---@field synced boolean      -- StarterGui:SetCoreGuiEnabled(Joystick, visible) 是否已成功同步
----@field right_active boolean? -- 镜像右摇杆是否已完整激活并接管
----@field native_off boolean? -- 镜像激活成功后原生摇杆是否已确认关闭
 ---@field buf_active boolean  -- UI 切态窗口内是否缓冲了未送出的摇杆方向
 ---@field buf_x number        -- 切态缓冲世界方向 X
 ---@field buf_z number        -- 切态缓冲世界方向 Z
@@ -1578,7 +1569,7 @@ end
 
 local function sync_joystick_and_buffer_on_hud_enter(s)
   local mi = s.move_input
-  if mi == nil or s.mirrored or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
+  if mi == nil or s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then return end
   local vx, vy, len = read_joystick_snapshot(mi.uis)
   if vx ~= nil and vy ~= nil then
     local wx, wz = map_screen_direction(vx, vy, len, resolve_world(true))
@@ -1617,71 +1608,8 @@ local function project_joystick(s, vis)
   if not vis then clear_move_input(s) end
   local mi = s.move_input
   if mi == nil then return end
-  local function fallback_right_hand()
-    local rj = s.right_joystick
-    if rj ~= nil then
-      pcall(rj.set_disabled, rj, true)
-      pcall(rj.set_enabled, rj, false)
-      pcall(rj.set_visible, rj, false)
-    end
-    if type(s.set_right_hand_preference) == "function" then
-      s.set_right_hand_preference()
-    else
-      if s.mirrored then
-        mi.buf_active = false
-        mi.joy_active, mi.joy_x, mi.joy_z = false, 0, 0
-        sync_move_direction(s)
-      end
-      s.mirrored = false
-    end
-    mi.right_active, mi.native_off = false, false
-    mi.visible, mi.synced = nil, false
-  end
-  local mirrored = vis and s.mirrored == true
-  if mirrored and s.right_joystick == nil then
-    fallback_right_hand()
-    mirrored = false
-  end
-  if mirrored then
-    local rj = s.right_joystick
-    local activated = mi.right_active == true
-    if not activated then
-      -- 先完整激活右摇杆（Enabled/TouchEnabled/Visible 全部写成功），再允许关闭原生摇杆。
-      local enabled = rj:set_enabled(true) == true
-      local touch = rj:set_disabled(false) == true
-      local shown = rj:set_visible(true) == true
-      activated = enabled and touch and shown
-      if not activated then
-        fallback_right_hand()
-        mirrored = false
-      end
-    end
-    if mirrored then
-      local native_off = mi.native_off == true
-      if not native_off then
-        native_off = set_core_gui_enabled("Joystick", false) == true
-        mi.native_off = native_off
-      end
-      if not native_off then
-        fallback_right_hand()
-        mirrored = false
-      end
-    end
-    if mirrored then
-      mi.visible, mi.synced, mi.right_active = false, true, true
-      return
-    end
-  end
-  local rj = s.right_joystick
-  if rj ~= nil and (mi.right_active or not vis) then
-    pcall(rj.set_disabled, rj, true)
-    pcall(rj.set_enabled, rj, false)
-    pcall(rj.set_visible, rj, false)
-  end
-  mi.right_active, mi.native_off = false, false
-  local native = vis and not s.mirrored
-  if mi.visible ~= native then mi.visible, mi.synced = native, false end
-  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", native) end
+  if mi.visible ~= vis then mi.visible, mi.synced = vis, false end
+  if not mi.synced then mi.synced = set_core_gui_enabled("Joystick", vis) end
 end
 
 local function hide_combat_banner(s)
@@ -1721,6 +1649,10 @@ local function apply_ui_feedback_cue(s, cue)
     show_combat_banner(s, KILL_STREAK_TEXT[idx], BANNER_KILL_BG, s.clock_s + BANNER_KILL_DURATION_S)
   elseif ct == "death_hold" then
     if s.auto_mount_enabled and not s.revive_waiting then
+      if s.revive_panel and s.revive_panel:close_battle_shop() then
+        mark_sync(s)
+        return
+      end
       s.death_hold_active = true
       if s.skill_input ~= nil then s.skill_input.buf_active = false end
       if s.hud_panel ~= nil then s.hud_panel:cancel_cast() end
@@ -1838,10 +1770,10 @@ local function write_panel_states(s, view)
   local waiting = view.local_player ~= nil and view.local_player.revive ~= nil
   local shop_closed = false
   if s.revive_panel ~= nil then
-    local shopping = s.revive_panel:view().shop_source == "color"
+    local source = s.revive_panel:view().shop_source
     local revive = s.revive_panel:Update(view)
-    shop_closed = shopping and revive.shop_source ~= "color"
-    waiting = revive.visible and revive.shop_source ~= "color"
+    shop_closed = source ~= nil and source ~= revive.shop_source
+    waiting = revive.visible and (revive.shop_source == nil or revive.shop_source == "revive")
   end
   if waiting and not prev_waiting and s.death_hold_active and view.local_player ~= nil and view.local_player.revive ~= nil then
     local hold_s = ArenaView.resolve_death_hold_s(view.local_player.revive.total_ticks)
@@ -1888,10 +1820,18 @@ local PANEL_SPECS = {
 }
 local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel", [M_COLOR] = "color_panel" }
 
+local function can_toggle_shop(s, mode)
+  return mode == M_HUD and s.in_arena and not s.death_hold_active
+end
+
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
   local prev_mode = s.active_ui_mode
-  local overlay = mode == M_HUD and s.board_open
+  local overlay
+  if mode == M_HUD then
+    if s.board_open then overlay = M_LB
+    elseif s.revive_panel and s.revive_panel:view().shop_source == "battle" then overlay = M_REVIVE end
+  end
   if full then
     if s.release_capture then
       clear_move_input(s)
@@ -1903,7 +1843,7 @@ local function sync_panel_mode(s, mode, full)
     local hud = s.active_ui_mode == M_HUD
     for i = 1, #PANEL_SPECS do
       local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-      if mode ~= sp[2] and p ~= nil and not (overlay and sp[2] == M_LB) then
+      if mode ~= sp[2] and p ~= nil and overlay ~= sp[2] then
         if sp[2] == M_GM then
           p:set_mode(hud, false)
         else
@@ -1920,7 +1860,7 @@ local function sync_panel_mode(s, mode, full)
   local hud_active = mode == M_HUD and s.active_ui_mode == M_HUD
   for i = 1, #PANEL_SPECS do
     local sp, p = PANEL_SPECS[i], s[PANEL_SPECS[i][1]]
-    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and not (overlay and sp[2] == M_LB)
+    if mode ~= sp[2] and not (sp[2] == M_GM and hud_active) and overlay ~= sp[2]
       and p ~= nil and not p:_projection_hidden() then return end
   end
   if mode ~= M_HUD and s.move_input ~= nil and not s.move_input.synced then
@@ -1930,9 +1870,11 @@ local function sync_panel_mode(s, mode, full)
   if mode == M_HUD then
     if s.hud_panel ~= nil then s.hud_panel:set_visible(true) end
     if s.gm_panel ~= nil then s.gm_panel:set_mode(not overlay, false) end
-    if overlay and s.leaderboard_panel then
+    if overlay == M_LB then
       s.leaderboard_panel:set_battle(true)
       s.leaderboard_panel:set_visible(true)
+    elseif overlay == M_REVIVE then
+      s.revive_panel:set_visible(true)
     end
     project_joystick(s, true)
   elseif mode == M_GM then
@@ -1944,9 +1886,14 @@ local function sync_panel_mode(s, mode, full)
   end
   local tog = s.leaderboard_toggle
   if tog ~= nil then
-    local show = not overlay and (mode == M_HUD or mode == M_COLOR or mode == M_GM)
+    local show = overlay ~= M_LB and (mode == M_HUD or mode == M_COLOR or mode == M_GM)
     tog:set_visible(show)
     tog:set_disabled(not show)
+  end
+  if s.shop_toggle then
+    local show = can_toggle_shop(s, mode)
+    s.shop_toggle:set_visible(show)
+    s.shop_toggle:set_disabled(not show)
   end
   s.active_ui_mode = mode
   if mode == M_HUD and prev_mode ~= M_HUD then
@@ -1976,23 +1923,6 @@ local function steer(s, mi, wx, wz)
   sync_move_direction(s)
 end
 
-local function mount_right_joystick(s, fac)
-  local node = create_unit_node(fac, "EUIJoystick", "right_joystick", nil, T.Z.HUD_ACCENT, {
-    Enabled = true, TouchEnabled = false, SwallowTouchEnabled = true,
-  })
-  if not node then return nil end
-  local connection = fac:connect(node._node.OnValueChanged, function(angle, distance)
-    local mi = s.move_input
-    if active_session ~= s or not s.mirrored or not mi or not mi.synced or s.active_ui_mode ~= M_HUD
-      or s.release_capture or not is_finite(angle) or not is_finite(distance) then return end
-    local radians = math.rad(angle)
-    local wx, wz = map_screen_direction(distance * math.sin(radians), distance * math.cos(radians),
-      distance, resolve_world(true))
-    if wx ~= nil then steer(s, mi, wx, wz) end
-  end)
-  if connection then fac.right_joystick = node end
-end
-
 local function mount_move_input(s, scope)
   local uis = get_service("UserInputService")
   assert(uis ~= nil, "move_input_unavailable")
@@ -2011,7 +1941,7 @@ local function mount_move_input(s, scope)
   -- SE 实机按下首帧可能派发 JoystickMove(0, 0, 0)，JoystickStart 不发零包，待越过死区后再激活。
   connect_sig(uis.JoystickStart, function() end)
   connect_sig(uis.JoystickMove, function(x, y, length)
-    if active_session ~= s or s.mirrored or s.input == nil or s.move_input ~= mi then return end
+    if active_session ~= s or s.input == nil or s.move_input ~= mi then return end
     local wx, wz = map_screen_direction(x, y, length, resolve_world(true))
     if wx == nil then return end
     if s.active_ui_mode ~= M_HUD or s.release_capture or mi.visible ~= true then
@@ -2029,7 +1959,7 @@ local function mount_move_input(s, scope)
     steer(s, mi, wx, wz)
   end)
   connect_sig(uis.JoystickEnd, function()
-    if active_session ~= s or s.mirrored or s.move_input ~= mi then return end
+    if active_session ~= s or s.move_input ~= mi then return end
     steer(s, mi, 0, 0)
   end)
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
@@ -2077,8 +2007,13 @@ local function mount_skill_input(s, scope)
 
   connect_sig(uis.InputBegan, function(input_obj, game_processed)
     if game_processed == true then return end
-    if s.board_open and is_keyboard_input(input_obj, "Escape") then
-      close_leaderboard(s)
+    if is_keyboard_input(input_obj, "Escape") then
+      if s.revive_panel and s.revive_panel:close_battle_shop() then
+        mark_sync(s)
+        flush_control(s)
+      else
+        close_leaderboard(s)
+      end
     elseif is_keyboard_input(input_obj, "Space") then
       trigger_skill_cast(s, si)
     end
@@ -2098,6 +2033,24 @@ local function set_panel_intent(s, next_intent)
   flush_control(s)
 end
 
+local function create_shop_toggle(s, fac)
+  local btn = fac:create_button("btn_open_shop", {
+    text = "永久强化", color = T.COLOR.BTN_GOLD, press_color = T.COLOR.BTN_GOLD_PRESS,
+    text_color = T.COLOR.BTN_GOLD_TEXT, z_order = T.Z.MODAL_LABEL,
+  })
+  if not btn then return nil end
+  local function toggle()
+    if active_session ~= s or not can_toggle_shop(s, s.active_ui_mode) then return end
+    local panel = s.revive_panel
+    if panel and (panel:close_battle_shop() or panel:open_battle_shop()) then
+      s.board_open = false
+      mark_sync(s)
+      flush_control(s)
+    end
+  end
+  return btn:on_click(toggle) and btn or nil
+end
+
 local function create_leaderboard_toggle(s, fac)
   local btn = fac:create_button("btn_toggle_leaderboard", { text = "榜单", z_order = T.Z.MODAL_LABEL })
   if btn == nil then return nil end
@@ -2105,6 +2058,7 @@ local function create_leaderboard_toggle(s, fac)
     local m = s.active_ui_mode
     if active_session == s and s.leaderboard_panel and not s.board_open and not s.death_hold_active
       and (m == M_HUD or m == M_COLOR or m == M_GM) then
+      if s.revive_panel then s.revive_panel:close_battle_shop() end
       s.board_open, s.panel_intent = true, nil
       mark_sync(s)
       flush_control(s)
@@ -2193,7 +2147,6 @@ end
 ---@field spawn_prev_x number
 ---@field spawn_prev_y number
 ---@field feedback_runtime ClientFeedbackRuntime?
----@field set_right_hand_preference fun()?
 
 local SERVER_CHANNELS = { CH.EVENT, CH.LEADERBOARD, CH.REVIVE, CH.SHOP, CH.SNAPSHOT }
 local channel = Channel.new()
@@ -2271,9 +2224,8 @@ end
 
 local function apply_receipt(s, msg)
   local panel = s.revive_panel
-  if panel ~= nil and panel:apply_receipt(msg) and panel:view().shop_source ~= "color"
-    and panel:view().visible ~= s.revive_waiting then
-    s.revive_waiting = panel:view().visible
+  if panel ~= nil and panel:apply_receipt(msg) and s.revive_waiting and not panel:view().visible then
+    s.revive_waiting = false
     mark_sync(s)
   end
 end
@@ -2491,7 +2443,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     end
     pcall(refresh_resolution, s)
     if root.options.auto_mount == true then
-      install_auto_mount(builder, s, root.options.preference_store)
+      install_auto_mount(builder, s)
       s.waiting_for_room = true
     end
 
@@ -2754,7 +2706,7 @@ local PANEL_CREATORS = {
     ---@type ClientRevivePanel
     local p
     p = UiKit.RevivePanel.new(fac, {
-      on_color_back = function()
+      on_shop_close = function()
         if s ~= nil and active_session == s then
           mark_sync(s)
           flush_control(s)
@@ -2884,50 +2836,26 @@ local function relayout_slot(slot, frame, w, h)
     local rect = frame[slot.key]
     local box = slot.banner and slot.res.bg or slot.res
     local label = slot.banner and slot.res.label or slot.res
-    local size = slot.banner and T.FONT_SIZE.SUBTITLE or T.FONT_SIZE.BUTTON
+    local size = slot.banner and LayoutUtil.scaled_font(T.FONT_SIZE.SUBTITLE, frame.scale, UiKit.Layout.MIN_FONT_SIZE)
+      or frame.menu_font
     slot.fac:set_layout_size(w, h)
     box:set_position(rect.x, rect.y)
     box:set_size(rect.w, rect.h)
-    label:set_font_size(LayoutUtil.scaled_font(size, frame.scale, UiKit.Layout.MIN_FONT_SIZE))
+    label:set_font_size(size)
   end
   slot.lw, slot.lh = w, h
 end
 
-install_auto_mount = function(builder, s, store)
+install_auto_mount = function(builder, s)
   -- 保留极简 Dock 托管动态槽位：冷启动延迟补挂发生在 Init 之后，必须经 Dock 创建未封存子 scope。
-  local loaded, saved = pcall(function() return store and store:read() end)
-  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(loaded and saved), PANEL_CREATORS
-  local preferences = Spoke.State.new(frame.preferences)
-  local function change_preferences(value)
-    if active_session ~= s then return end
-    if not s.right_joystick then value.handedness = "right" end
-    local mirrored = value.handedness == "left"
-    if s.mirrored ~= mirrored then
-      s.mirrored = mirrored
-      if s.move_input then steer(s, s.move_input, 0, 0) end
-      mark_sync(s)
-    end
-    frame.preferences = value
-    preferences:set(value)
-    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
-  end
-  local function set_right_hand_preference()
-    local value = UiKit.Layout.preferences(frame.preferences)
-    value.handedness = "right"
-    if s.mirrored then
-      s.mirrored = false
-      if s.move_input ~= nil then steer(s, s.move_input, 0, 0) end
-    end
-    frame.preferences = value
-    preferences:set(value)
-    if store then pcall(function() store:write(UiKit.Layout.preferences(value)) end) end
-  end
+  local dock, frame, PC = builder:call(Spoke.Dock.new("client_slots")), UiKit.Layout.new_frame(), PANEL_CREATORS
   ---@type table[]
   local slots = {
     { key = "leaderboard_panel", create = PC.create_leaderboard_panel }, { key = "hud_panel", create = PC.create_hud },
     { key = "color_panel", create = PC.create_color_panel }, { key = "revive_panel", create = PC.create_revive_panel },
     { key = "move_input", create = mount_move_input, native = true },
     { key = "skill_input", create = mount_skill_input, native = true },
+    { key = "shop_toggle", create = create_shop_toggle, control = true },
     { key = "leaderboard_toggle", create = function(_, f) return create_leaderboard_toggle(s, f) end, control = true },
     { key = "combat_banner", create = create_combat_banner, control = true, banner = true },
   }
@@ -2952,21 +2880,6 @@ install_auto_mount = function(builder, s, store)
     local fac = assert(make_ui_factory(parent, s, s))
     scope:use(fac)
     fac.layout_frame = frame
-    fac.layout_preferences = preferences
-    if slot.key == "hud_panel" then
-      fac.change_preferences = change_preferences
-      s.set_right_hand_preference = set_right_hand_preference
-      local mounted, failure = pcall(mount_right_joystick, s, fac)
-      if not mounted then print("右侧摇杆不可用：" .. tostring(failure)) end
-      s.right_joystick = fac.right_joystick
-      if not s.right_joystick and frame.preferences.handedness == "left" then
-        set_right_hand_preference()
-      end
-      s.mirrored = frame.preferences.handedness == "left"
-    elseif slot.key == "color_panel" then
-      fac.change_preferences = change_preferences
-      fac.right_joystick = s.right_joystick
-    end
     fac._slot_key, fac._dedicated_panel = slot.key, not slot.control
     local res, err = slot.create(s, fac, scope)
     assert(res, err or "ui_slot_unavailable")

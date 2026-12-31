@@ -352,16 +352,19 @@ describe("server.gate Host 宿主适配", function()
     })
     local s0 = assert(HH.find_snake_by_account(snap_for(r1), "acc-1"))
     run_cmds({ { "bu", r1, 50, "split-buy-high-seq", Protocol.UPGRADES.SNAKE_BODY } })
-    same({ 0, 1, r1 }, { #fake.commodity_service.prompt_calls, #shop_r, shop_r[1].player })
-    fields(shop_r[1].message, {
-      request_id = "split-buy-high-seq", ok = false, reason = Protocol.REJECTION_REASONS.INVALID_STATE,
-    })
+    local commerce = fake.commodity_service
+    same({ 1, 0 }, { #commerce.prompt_calls, #shop_r })
+    commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, r1)
+    eq(r1, shop_r[1].player)
+    fields(shop_r[1].message, { request_id = "split-buy-high-seq", ok = true, level = 1 })
     run_cmds({
       { "di", r1, 3, -math.sin(s0.heading_rad), math.cos(s0.heading_rad) }, { "ad" },
       { "bu", r1, 1, "split-buy-low-seq", Protocol.UPGRADES.SPEED },
     })
     assert.are_not.equal(s0.heading_rad, assert(HH.find_snake_by_account(snap_for(r1), "acc-1")).heading_rad)
-    same({ 2, "split-buy-low-seq" }, { #shop_r, shop_r[2].message.request_id })
+    eq(2, #commerce.prompt_calls)
+    commerce:complete_purchase(commerce.prompt_calls[2].raw_goods_id, 1, r1)
+    same({ 2, "split-buy-low-seq", true }, { #shop_r, shop_r[2].message.request_id, shop_r[2].message.ok })
 
     local function cnt_r1()
       return #HH.collect_channel(fake, CH.SNAPSHOT, function(_, e)
@@ -405,6 +408,8 @@ describe("server.gate Host 宿主适配", function()
         { "en", p1, 1, "seq-enter-1" }, { "co", p1, 2, "seq-color-1", 5 }, { "rv", p1, 3, "seq-revive-1" },
         { "ad" }, { "bu", p1, 4, "seq-buy-1", Protocol.UPGRADES.SNAKE_BODY },
       }, host_fake)
+      local commerce = host_fake.commodity_service
+      commerce:complete_purchase(commerce.prompt_calls[1].raw_goods_id, 1, p1)
       local ok, _, err = Host.refresh_leaderboard(Protocol.LEADERBOARD_BOARDS.REVIVES)
       ok_t(ok, tostring(err))
       return cap, seen

@@ -201,7 +201,7 @@ end
 
 local function make_eui_node(state, unit_type, values, wrap_writes)
   local n = copy_fields(values, {
-    unit_type = unit_type, OnClicked = Signal.new(), OnValueChanged = Signal.new(),
+    unit_type = unit_type, OnClicked = Signal.new(),
     OnTouchBegan = Signal.new(), OnTouchMoved = Signal.new(), OnTouchEnded = Signal.new(),
   })
   n.Position, n.Size = n.Position or { x = 0, y = 0 }, n.Size or { x = 0, y = 0 }
