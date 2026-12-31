@@ -41,7 +41,7 @@ status: accepted
 ### 4. 双宿主不拆物理文件并收紧 `.luacheckrc` 冗余白名单
 
 - `server/gate/host.lua` 与 `client/gate/bootstrap.lua` 保持原有单文件位置，继续维持 [ADR-0003](0003-module-directory-layout.md) 的两文件引擎全局边界。
-- 清理 `.luacheckrc` 中 7 项实测未使用的引擎全局授权：`server/gate/host.lua` 收紧为 `Enums, RemoteEvent, game`（移除 `CFrame, Color, Color3, RaycastParams, Vector2, Vector3`）；`client/gate/bootstrap.lua` 移除 `RaycastParams`；并在 `tests/native/lint_test.lua` 与 `repo_contracts_test.lua` 补充回归负例防回流。
+- 清理 `.luacheckrc` 中 7 项实测未使用的引擎全局授权：`server/gate/host.lua` 收紧为 `DataStoreGetOptions, Enums, RemoteEvent, game`（移除 `CFrame, Color, Color3, RaycastParams, Vector2, Vector3`；`DataStoreGetOptions` 仅用于构造禁用旧缓存的 `GetAsync` 选项）；`client/gate/bootstrap.lua` 移除 `RaycastParams`；并在 `tests/native/lint_test.lua` 与 `repo_contracts_test.lua` 补充回归负例防回流。
 
 ## 后果
 

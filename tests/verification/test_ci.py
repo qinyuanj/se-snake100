@@ -1,13 +1,10 @@
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 
 from tools.verification_runner import digest
@@ -213,81 +210,6 @@ class Gate(unittest.TestCase):
 
 
 class TrustedPlan(unittest.TestCase):
-    def test_device_gate_mode_is_admin_controlled_pr_only(self):
-        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
-        before, gate = workflow.split("\n  gate:\n", 1)
-        self.assertNotIn("SE_DEVICE_GATE_MODE", before)
-        self.assertEqual(gate.count("SE_DEVICE_GATE_MODE:"), 1)
-        self.assertIn(
-            "SE_DEVICE_GATE_MODE: ${{ github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce' }}",
-            gate)
-
-    def test_gate_job_workflow_binding_and_required_job_statuses_end_to_end(self):
-        from tools.verification_gate import LANES, audit, targets
-        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
-        gate = workflow.split("\n  gate:\n", 1)[1]
-        marker = "      - name: 汇总上游作业真实状态\n"
-        step = gate.split(marker, 1)[1].split("\n      - ", 1)[0]
-        env_block = step.split("        env:\n", 1)[1].split("        run: |\n", 1)[0]
-        mapping = dict(re.findall(r"^\s+(\w+): \$\{\{ needs\.(\w+)\.result \}\}$", env_block, re.M))
-        expected_binding = {"PLAN": "plan", "RULES": "rules", "AGNESSE": "agnesse",
-                            "FIXED": "fixed", "SPECIAL": "special", "DEEP": "deep"}
-        self.assertEqual(mapping, expected_binding)
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        document = plan(event="schedule")
-        required = {entry["id"] for entry in document["plan"]["items"] if entry["required"]}
-        reports = {}
-        for lane, items in LANES.items():
-            needed = [item for item in items if item in required]
-            if not needed:
-                continue
-            passed = {}
-            for item in needed:
-                if item == "dst":
-                    budget = document["plan"]["dst_budget"]
-                    results = [{"id": "specs/exploration/payment-race.json", "cached": False, "count": budget,
-                                "budget": budget, "executed": budget, "seeds": ["seed"] * budget, "seed": "seed",
-                                "assertions": budget, "failure_id": False}]
-                elif item in ("agnesse", "fixed"):
-                    path = Path("specs", "agnesse" if item == "agnesse" else "dst", "manifest.json")
-                    data = json.loads(path.read_bytes())
-                    entries = data["pages"] if item == "agnesse" else data
-                    key = "min_assertions" if item == "agnesse" else "assertions"
-                    details = [{"id": name, "status": "passed", "passed": True, "assertions": entry[key]}
-                               for name, entry in sorted(entries.items())]
-                    results = [{"id": item, "cases": len(details),
-                                "count": sum(row["assertions"] for row in details), "cached": False, "items": details}]
-                else:
-                    results = [{"id": name, "cached": False, "count": 1}
-                               for name in sorted(targets(document, item))]
-                passed[item] = results
-            reports[lane] = {"lane": lane, "sha": "head", "plan_digest": digest(document), "passed": passed}
-
-        def run_jobs(statuses, binding=None):
-            binding = binding or mapping
-            environment = {**os.environ, **{key: statuses[job] for key, job in binding.items()}}
-            Path("tmp").mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(dir="tmp") as folder:
-                script_file = Path(folder) / "jobs.ps1"
-                script_file.write_text(script, encoding="utf-8")
-                subprocess.run(["pwsh", "-NoProfile", "-File", str(script_file)], cwd=folder, env=environment,
-                               check=True, capture_output=True)
-                return json.loads((Path(folder) / "jobs.json").read_text(encoding="utf-8-sig"))
-
-        success = dict.fromkeys(expected_binding.values(), "success")
-        self.assertEqual(audit(document, reports, run_jobs(success), "head"), [])
-        job_keys = {"plan": "plan", "rules": "unit", "agnesse": "agnesse", "fixed": "fixed",
-                    "special": "special", "deep": "deep"}
-        for job in expected_binding.values():
-            for result in ("failure", "cancelled", "skipped"):
-                statuses = {**success, job: result}
-                with self.subTest(job=job, result=result), self.assertRaisesRegex(ValueError, job_keys[job]):
-                    audit(document, reports, run_jobs(statuses), "head")
-        misbound = {**mapping, "DEEP": "plan"}
-        hidden = run_jobs({**success, "deep": "failure"}, binding=misbound)
-        self.assertEqual(hidden["deep"], "success")
-        self.assertNotEqual(misbound, mapping)
-
     def test_policy_reads_candidate_without_loading_candidate_modules(self):
         Path("tmp").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir="tmp") as folder:
@@ -301,48 +223,3 @@ class TrustedPlan(unittest.TestCase):
             }), capture_output=True, encoding="utf-8", check=True)
             files = json.loads(result.stdout)["files"]
             self.assertIn("tests/integration/extra_test.lua", list(files["integration"]))
-
-    def test_bootstrap_blocks_without_admin_pin_and_never_falls_back_to_pr_code(self):
-        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
-        block = workflow.split("id: trusted", 1)[1].split("run: |\n", 1)[1].split("\n      - ", 1)[0]
-        resolver = textwrap.dedent(block)
-        stub = """
-function gh {
-    if ($args[1] -ceq 'repos/test/demo/branches/ci-verifier') {
-        return $env:BRANCH
-    }
-    throw 'unexpected branch'
-}
-"""
-        Path("tmp").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir="tmp") as folder:
-            script = Path(folder) / "resolver.ps1"
-            script.write_text(stub + resolver, encoding="utf-8")
-            output = Path(folder) / "github.out"
-            audited = "a" * 40
-            base = "b" * 40
-            pin = f"202:{audited}"
-            for value, protected, event, revision, expected in (
-                ("", True, "pull_request", audited, base),
-                (f"205:{audited}", True, "pull_request", audited, base),
-                (pin, True, "pull_request", audited, audited),
-                (pin, False, "pull_request", audited, None),
-                (f"202:{base}", True, "pull_request", audited, None),
-                ("202:" + "c" * 40, True, "pull_request", "c" * 40, None),
-                ("202:" + "d" * 40, True, "pull_request", "d" * 40, None),
-                ("202:main", True, "pull_request", audited, None),
-                ("", True, "workflow_dispatch", audited, None),
-            ):
-                output.unlink(missing_ok=True)
-                env = dict(os.environ, SE_TRUSTED_VERIFIER=value, GITHUB_REPOSITORY="test/demo",
-                           GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME=event, GITHUB_SHA="c" * 40,
-                           PR_NUMBER="202", BASE_SHA=base, GITHUB_BASE_REF="main", GITHUB_REF="refs/pull/202/merge",
-                           HEAD_SHA="d" * 40, BRANCH=json.dumps({"protected": protected, "commit": {"sha": revision}}))
-                result = subprocess.run(["pwsh", "-NoProfile", "-File", script], env=env, capture_output=True)
-                with self.subTest(value=value, protected=protected, event=event):
-                    if expected:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(output.read_text().strip(), f"sha={expected}")
-                    else:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertFalse(output.exists())

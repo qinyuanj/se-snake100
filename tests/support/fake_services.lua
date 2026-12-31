@@ -62,8 +62,8 @@ function DataStore.new(name, scope, ordered)
   }, DataStore)
 end
 
-function DataStore:_record(op, key, value)
-  self.calls[#self.calls + 1] = { op = op, key = key, value = deep_copy(value) }
+function DataStore:_record(op, key, value, options)
+  self.calls[#self.calls + 1] = { op = op, key = key, value = deep_copy(value), options = options }
   if self.on_call ~= nil then self.on_call(op, key, value) end
 end
 
@@ -73,8 +73,8 @@ function DataStore:_write_value(key, value)
   return self.versions[key]
 end
 
-function DataStore:GetAsync(key)
-  self:_record("GetAsync", key, nil)
+function DataStore:GetAsync(key, options)
+  self:_record("GetAsync", key, nil, options)
   consume_failure(self, "get_failures", "simulated_get_error")
   return deep_copy(self.data[key]), nil
 end

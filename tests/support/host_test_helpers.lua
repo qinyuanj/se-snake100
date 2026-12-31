@@ -10,11 +10,27 @@ local Config, DevConfig = Kernel.Config, Kernel.DevConfig
 local STEP_S = 1 / Config.TICK_RATE
 local SNAPSHOT_STEP_S = STEP_S * Protocol.SNAPSHOT.INTERVAL_TICKS
 
-local H = { with_gm_enabled = ArenaHelpers.with_gm_enabled }
+local H = {}
 
 -- 创建带正式商品目录预注册的服务端离线宿主，供 server.gate 与跨端集成测试复用。
-function H.new_fake_host()
-  return FakeHost.new({ goods_catalog = GateHarness.GoodsCatalog })
+function H.new_fake_host(opts)
+  local merged = { goods_catalog = GateHarness.GoodsCatalog }
+  if type(opts) == "table" then
+    for k, v in pairs(opts) do merged[k] = v end
+  end
+  return FakeHost.new(merged)
+end
+
+-- 在已安装的假宿主上临时把 RunService:IsStudio() 置为 true，退出时必恢复原值。
+function H.with_studio(fn)
+  local rs = _G.game ~= nil and type(_G.game.GetService) == "function" and _G.game:GetService("RunService") or nil
+  assert(rs ~= nil, "with_studio 需要已安装的假宿主 RunService")
+  local previous = rs.IsStudio
+  rs.IsStudio = function() return true end
+  local results = table.pack(xpcall(fn, debug.traceback))
+  rs.IsStudio = previous
+  if not results[1] then error(results[2], 0) end
+  return table.unpack(results, 2, results.n)
 end
 
 function H.send_command_as(fake_host, player, message, opts)
@@ -80,9 +96,9 @@ function H.spawn_board_player(fake, player)
   H.enter_and_select(fake, player, 1, 1)
 end
 
-function H.mount_with_gm()
+function H.mount_with_gm(random_int)
   local ok, err
-  H.with_gm_enabled(function() ok, err = ServerApp.Host.mount() end)
+  H.with_studio(function() ok, err = ServerApp.Host.mount(random_int) end)
   assert.is_true(ok, err)
 end
 
@@ -195,44 +211,42 @@ function H.player_leaderboards(fake)
   return by_player
 end
 
--- 经开发 GM 通道 quick.kill 进入复活等待：仅调用期间开启 GM_ENABLED，退出必恢复。
+-- 经编辑器试玩 GM 通道 quick.kill 进入复活等待：要求宿主已以 Studio 模式挂载。
 function H.wait_until_revive_waiting(fake, players)
-  H.with_gm_enabled(function()
-    local targets = type(players) == "table" and players[1] ~= nil and players or { players }
-    local gm, seq = fake:remote(DevConfig.GM_CHANNEL), 0
+  local targets = type(players) == "table" and players[1] ~= nil and players or { players }
+  local gm, seq = fake:remote(DevConfig.GM_CHANNEL), 0
 
-    local function is_waiting(p)
-      local snap = H.latest_snapshot_any(fake, p)
-      return snap ~= nil and snap.local_player ~= nil and snap.local_player.revive ~= nil
+  local function is_waiting(p)
+    local snap = H.latest_snapshot_any(fake, p)
+    return snap ~= nil and snap.local_player ~= nil and snap.local_player.revive ~= nil
+  end
+
+  local function kill_target(p)
+    seq = seq + 1
+    local msg = ArenaHelpers.gm_message(seq, "persistence-quick-kill-" .. tostring(seq), "quick.kill")
+    gm.OnServerEvent:Fire(p, assert(Protocol.encode(msg)))
+  end
+
+  -- 推进 1 拍使已入队的入场/选色/复活生效，再发 quick.kill 并补足 1 个完整快照周期，保持快照与当前 tick 对齐。
+  fake:advance_time(STEP_S)
+  for i = 1, #targets do kill_target(targets[i]) end
+  local rest_s = SNAPSHOT_STEP_S - STEP_S
+  for step = 1, 11 do
+    if step == 1 and rest_s > 0 then
+      fake:advance_time(rest_s)
+    else
+      H.advance_snapshots(fake, 1)
     end
-
-    local function kill_target(p)
-      seq = seq + 1
-      local msg = ArenaHelpers.gm_message(seq, "persistence-quick-kill-" .. tostring(seq), "quick.kill")
-      gm.OnServerEvent:Fire(p, assert(Protocol.encode(msg)))
-    end
-
-    -- 推进 1 拍使已入队的入场/选色/复活生效，再发 quick.kill 并补足 1 个完整快照周期，保持快照与当前 tick 对齐。
-    fake:advance_time(STEP_S)
-    for i = 1, #targets do kill_target(targets[i]) end
-    local rest_s = SNAPSHOT_STEP_S - STEP_S
-    for step = 1, 11 do
-      if step == 1 and rest_s > 0 then
-        fake:advance_time(rest_s)
-      else
-        H.advance_snapshots(fake, 1)
+    local all_ok = true
+    for i = 1, #targets do
+      if not is_waiting(targets[i]) then
+        all_ok = false
+        kill_target(targets[i])
       end
-      local all_ok = true
-      for i = 1, #targets do
-        if not is_waiting(targets[i]) then
-          all_ok = false
-          kill_target(targets[i])
-        end
-      end
-      if all_ok then return end
     end
-    assert.is_true(false, "等待进入复活等待态超时")
-  end)
+    if all_ok then return end
+  end
+  assert.is_true(false, "等待进入复活等待态超时")
 end
 
 -- 共用付费复活等待夹具：临时开启 GM 挂载并快速进入复活等待。

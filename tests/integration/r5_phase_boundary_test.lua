@@ -5,7 +5,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local FakeRng = require("tests.support.fake_rng")
 local H = require("tests.support.arena_test_helpers")
 
-local Config, DevConfig, EV, SK = Kernel.Config, Kernel.DevConfig, Protocol.EVENT_TYPES, Protocol.SKILLS
+local Config, EV, SK = Kernel.Config, Protocol.EVENT_TYPES, Protocol.SKILLS
 local FIXED_SEED, TICK_RATE, BASE_STEP_M = 20261220, Config.TICK_RATE, H.BASE_STEP_M
 local MAX_TURN_RAD = math.rad(Config.MOVEMENT.TURN_RATE_DEG_PER_S) / TICK_RATE
 local BASE_RADIUS_M, PLACE_BEHIND_M = Config.SNAKE.BASE_COLLISION_RADIUS_M, Config.SKILLS.DisguiseMine.PLACE_BEHIND_M
@@ -16,7 +16,7 @@ local GB_TICKS = assert(math.tointeger(Config.SKILLS.GoldenBell.DURATION_S * TIC
 
 local function make_driver(npc_enabled)
   local rng = FakeRng.scripted()
-  return H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = npc_enabled }), rng)
+  return H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = npc_enabled, gm_enabled = true }), rng)
 end
 
 local function step_evs(drv)
@@ -94,17 +94,6 @@ local function spawn_pair(ca, va, cx, cy, ch, vx, vy, vh, skill)
 end
 
 describe("R5技能与放置物节拍边界", function()
-  local original_flag
-
-  before_each(function()
-    original_flag = DevConfig.GM_ENABLED
-    DevConfig.GM_ENABLED = true
-  end)
-
-  after_each(function()
-    DevConfig.GM_ENABLED = original_flag
-  end)
-
   it("R5炮台到期边界：AutoTurret 第 899 拍后到期拍不再打出第 121 枪并按时移除", function()
     local drv, snap1, _, vid = spawn_pair("r5-turret-caster", "r5-turret-victim", 0, 0, 0, 8, 0, 0, SK.AUTO_TURRET)
     drv:gm("r5-turret-victim", "score.set", { value = 300 }, 2)

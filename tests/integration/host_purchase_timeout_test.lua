@@ -5,7 +5,7 @@ local H = require("tests.support.arena_test_helpers")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
-local Config, Formulas, DevConfig = Kernel.Config, Kernel.Formulas, Kernel.DevConfig
+local Config, Formulas = Kernel.Config, Kernel.Formulas
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
 local UP, MD, RS = Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS
 local raw_id = GoodsCatalog.get_raw_id
@@ -21,19 +21,17 @@ local PAID_CASES = {
 }
 
 describe("server.gate Host 购买超时补发与持久化异常恢复", function()
-  local fake, store, com, orig_gm
+  local fake, store, com
 
   local function cleanup()
     if fake == nil then return end
     Host.dispose()
-    DevConfig.GM_ENABLED = orig_gm
     fake:uninstall()
     fake = nil
   end
 
   local function reset()
     cleanup()
-    orig_gm = DevConfig.GM_ENABLED
     fake = HH.new_fake_host()
     fake:install()
     store, com = fake:account_store(), fake.commodity_service

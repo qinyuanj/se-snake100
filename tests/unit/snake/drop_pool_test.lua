@@ -34,12 +34,12 @@ local function spawn_fed_sim(sx, sy, acc, color, feed_list, opts)
     rng:push_int(roll):push_float(H.unit_for_natural_x(x_m)):push_float(H.unit_for_natural_y(sy))
     if kind == PK.SPEED_PICKUP then tier = tier + 1 end
   end
-  local sim = Core.Simulation.new({ rng = rng, npc_enabled = opts.npc_enabled })
+  local sim = Core.Simulation.new({ rng = rng, npc_enabled = opts.npc_enabled, gm_enabled = true })
   return sim, H.spawn_all(sim, { { account_id = acc, color_index = color } }, opts.levels).snakes[1], rng
 end
 
 local function wall_death_sim(acc)
-  local sim = Core.Simulation.new({ rng = H.wall_spawn_rng() })
+  local sim = Core.Simulation.new({ rng = H.wall_spawn_rng(), gm_enabled = true })
   H.spawn_at_wall(sim, acc)
   local dead, death_t = sim:snapshot().snakes[1], SPAWN_TICK + PROT_TICKS
   H.kill_at(sim, acc, death_t)
@@ -328,7 +328,7 @@ describe("server.arena 公开门面：DropPool 阵亡掉落与生命周期", fun
   it("DropPool 软上限 300 淘汰最早生成项且与满额自然池计数隔离", function()
     local soft_cap = Config.DROP_POOL.SOFT_CAP
     local rng = FakeRng.scripted({ float_default = 0.03, int_default = 1 })
-    local sim = Core.Simulation.new({ rng = rng, npc_enabled = false })
+    local sim = Core.Simulation.new({ rng = rng, npc_enabled = false, gm_enabled = true })
     H.step_many(sim, NAT_TICK * NAT_CAP)
     sim:drain_events()
     local init_set, spawned_ids, seen, overflow_checks = {}, {}, {}, 0

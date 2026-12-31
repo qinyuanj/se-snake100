@@ -24,15 +24,15 @@ class DeviceGate(unittest.TestCase):
         script = """
 local json, device = require("dkjson"), require("tools.device_receipt")
 local input = json.decode(io.read("a"))
-local options = assert(require("tools.smoke").parse_args({"--tier","quick","--expect-mode","prod","--release-check"}))
+local options = assert(require("tools.smoke").parse_args({"--tier","quick","--release-check"}))
 local content = device.content(input.root, options, input.environment)
 local summary = {errorCount=0, warningCount=0}
 local raw = json.encode({
   schema="se-snake100.smoke-report/v1", status="passed", ok=true, passed=1, failed=0, tier="quick",
-  mode={server_gm_enabled=false, client_gm_enabled=false}, summary=summary, editor_verified=true,
+  mode={server_is_studio=true, client_is_studio=true}, summary=summary, editor_verified=true,
   purpose="acceptance", previous_session="old", play_session="new", final_session="new",
   content_digest=content.digest, probe=content.probe, map_id="map", editor_cli="cli", sdk_version="sdk",
-  viewport="4:3/1185x889", goods={ok=true,total=1}, prod_boundary={ok=true},
+  viewport="4:3/1185x889", goods={ok=true,total=1}, gm_boundary={ok=true},
   trace={playSession="new",windowComplete=true,freshness={hasRunBegin=true},summary=summary}
 })
 io.write(json.encode({receipt=device.issue(content, raw),report=raw}))

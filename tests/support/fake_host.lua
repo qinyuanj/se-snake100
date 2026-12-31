@@ -29,11 +29,13 @@ local function register_catalog_goods(commodity_service, currency_type, goods_ca
   end
 end
 
+local DataStoreGetOptions = { New = function() return {} end }
 local Host = {}
 Host.__index = Host
 
 function Host.new(opts)
   local hb, fu, enums = Signal.new(), Signal.new(), FakeServices.new_enums()
+  local close_callbacks = {}
   local task_svc, players_svc = FakeServices.TaskService.new(), FakeServices.PlayersService.new()
   local ds_svc, comm_svc = FakeServices.DataStoreService.new(), FakeServices.CommodityService.new()
   local run_svc = { Heartbeat = hb, FrameUpdate = fu }
@@ -43,15 +45,21 @@ function Host.new(opts)
   local self = setmetatable({
     heartbeat = hb, frame_update = fu, run_service = run_svc, enums = enums, task_service = task_svc,
     players_service = players_svc, data_store_service = ds_svc, commodity_service = comm_svc,
+    is_studio = type(opts) == "table" and opts.is_studio == true or false,
     services = {
       RunService = run_svc, DataStoreService = ds_svc,
       CommodityService = comm_svc, Task = task_svc, Players = players_svc,
     },
     remote_events = {}, sent = {}, _installed = false, _engine_types = setmetatable({}, { __mode = "k" }),
   }, Host)
+  function run_svc.IsStudio() return self.is_studio == true end
   self.local_player = self:make_player("acc-1")
   self.players_service.LocalPlayer = self.local_player
-  self.game = { GetService = function(_, service_name) return self.services[service_name] end }
+  self.close_callbacks = close_callbacks
+  self.game = {
+    GetService = function(_, service_name) return self.services[service_name] end,
+    BindToClose = function(_, callback) close_callbacks[#close_callbacks + 1] = callback end,
+  }
   self.RemoteEvent = { New = function(event_name) return self:remote(event_name) end }
   return self
 end
@@ -93,15 +101,17 @@ end
 function Host:install()
   if self._installed then return end
   self._installed = true
-  self._prev_game, self._prev_remote_event, self._prev_enums = _G.game, _G.RemoteEvent, _G.Enums
+  self._prev_game, self._prev_remote_event, self._prev_enums, self._prev_get_options = _G.game, _G.RemoteEvent, _G.Enums, _G.DataStoreGetOptions
   _G.game, _G.RemoteEvent, _G.Enums = self.game, self.RemoteEvent, self.enums
+  _G.DataStoreGetOptions = DataStoreGetOptions
 end
 
 function Host:uninstall()
   if not self._installed then return end
   self._installed = false
-  _G.game, _G.RemoteEvent, _G.Enums = self._prev_game, self._prev_remote_event, self._prev_enums
-  self._prev_game, self._prev_remote_event, self._prev_enums = nil, nil, nil
+  _G.game, _G.RemoteEvent, _G.Enums, _G.DataStoreGetOptions =
+    self._prev_game, self._prev_remote_event, self._prev_enums, self._prev_get_options
+  self._prev_game, self._prev_remote_event, self._prev_enums, self._prev_get_options = nil, nil, nil, nil
 end
 
 -- 临时包装 _G.type 模拟 SE 引擎按类名返回类型；无论回调返回或抛错都恢复原 _G.type。
@@ -130,6 +140,10 @@ function Host:set_player(player) self.local_player, self.players_service.LocalPl
 function Host:advance_time(dt) self.heartbeat:Fire(dt) end
 
 function Host:advance_frame(dt) self.frame_update:Fire(dt) end
+
+function Host:close()
+  for _, callback in ipairs(self.close_callbacks) do callback() end
+end
 
 function Host:outbound(event_name) return self.sent[event_name] or {} end
 

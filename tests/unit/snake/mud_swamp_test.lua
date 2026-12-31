@@ -312,6 +312,7 @@ describe("server.arena 公开门面：MudSwamp 控场与减速优先级", functi
 
   it("放置物记录 owner_account_id，同账号复活后的新实体 ID 不被自己旧泥坑减速", function()
     local sim, ctx = H.stage_skill_cast(Core.Simulation.new, {
+      sim_options = { gm_enabled = true },
       spawns = {
         { account_id = "acc-owner", x_m = 82, y_m = 0, heading_rad = 0 },
         { account_id = "acc-enemy", x_m = 60, y_m = 0, heading_rad = 0 },

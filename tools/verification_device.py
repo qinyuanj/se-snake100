@@ -17,11 +17,11 @@ MAX_REVIEW_AGE = timedelta(days=7)
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SMOKE_ARGS = {
-    "quick": ("--tier", "quick", "--expect-mode", "prod", "--release-check"),
-    "core": ("--tier", "core", "--expect-mode", "dev"),
-    "matrix": ("--tier", "matrix", "--expect-mode", "prod", "--scenes", "color,hud,leaderboard",
+    "quick": ("--tier", "quick", "--release-check"),
+    "core": ("--tier", "core"),
+    "matrix": ("--tier", "matrix", "--scenes", "color,hud,leaderboard",
                "--viewports", "4x3,1280x720"),
-    "pointer": ("--tier", "pointer", "--expect-mode", "dev"),
+    "pointer": ("--tier", "pointer"),
 }
 LUA_VERIFY = """
 local json = require("dkjson")

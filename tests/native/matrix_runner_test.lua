@@ -61,13 +61,12 @@ describe("smoke --tier matrix 参数契约", function()
     assert.is_false(opts.allow_warnings)
 
     local sub = assert(smoke.parse_args({
-      "--tier", "matrix", "--scenes", "revive, color", "--viewports", "1920x1080,4x3", "--allow-warnings", "--expect-mode", "dev",
+      "--tier", "matrix", "--scenes", "revive, color", "--viewports", "1920x1080,4x3", "--allow-warnings",
     }))
     assert.are.same({ "revive", "color" }, sub.scenes)
     assert.are.equal("1920x1080", sub.viewports[1].label)
     assert.are.equal("Free", sub.viewports[1].ratio)
     assert.is_true(sub.allow_warnings)
-    assert.are.equal("dev", sub.expect_mode)
 
     local quick = assert(smoke.parse_args({}))
     assert.are.equal("quick", quick.tier)
@@ -100,9 +99,7 @@ describe("smoke --tier matrix 参数契约", function()
       { "--clean-evidence", "20261224-160000-2", "--pointer-check" },
       { "--pointer-check", "--pointer-check" },
       { "--clean-evidence", "20261224-160000-abc" },
-      { "--tier", "matrix", "--expect-mode", "prod" },
-      { "--tier", "matrix", "--scenes", "gm", "--expect-mode", "prod" },
-      { "--tier", "matrix", "--scenes", "revive", "--expect-mode", "prod" },
+      { "--tier", "matrix", "--expect-mode", "dev" },
       { "--tier", "matrix", "--release-check" },
       { "--tier", "matrix", "--screenshot" },
     }
@@ -620,21 +617,18 @@ describe("smoke --tier matrix 多画幅编排与证据汇总", function()
     assert.are.equal("color", wreport.warnings[1].scene)
   end)
 
-  it("C10：gm/revive 在生产构建未指定 expect-mode 时显式报开发构建要求；UI 未就绪不注入", function()
-    local prod_deps, prod_calls = fake.make({ server_gm = false, client_gm = false })
+  it("C10：双端非 Studio 时显式报 Studio 校验失败；UI 未就绪不注入", function()
+    local prod_deps, prod_calls = fake.make({ server_studio = false, client_studio = false })
     assert.are.equal(1, smoke.run(prod_deps, { tier = "matrix", scenes = { "gm" }, viewports = "4x3", timeout = 5 }))
     local round = report_of(prod_calls).rounds[1]
     assert.is_false(round.ok)
-    assert.is_truthy(round.error and round.error:find("开发构建", 1, true), tostring(round.error))
+    assert.is_truthy(round.error and round.error:find("Studio", 1, true), tostring(round.error))
     assert.are.equal(0, #file_injections(prod_calls))
 
     local cold_deps, cold_calls = fake.make({ empty_ui_root = true })
     assert.are.equal(1, smoke.run(cold_deps, { tier = "matrix", scenes = { "color" }, viewports = "4x3", timeout = 2 }))
     assert.is_false(report_of(cold_calls).rounds[1].ok)
     assert.are.equal(0, #file_injections(cold_calls))
-
-    local allowed_prod_scenes = smoke.parse_args({ "--tier", "matrix", "--scenes", "color,hud", "--expect-mode", "prod" })
-    assert.is_table(allowed_prod_scenes, "仅含 color,hud 的矩阵与 expect-mode prod 不冲突")
   end)
 
   it("J4/B2：同名秒级证据目录自动追加序号，--clean-evidence 缺 report.json 或带序号规则核验", function()

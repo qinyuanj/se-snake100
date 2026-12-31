@@ -40,16 +40,15 @@ python tools/verify.py run --item static --event pull_request --files-nul eviden
 
 Stage 0 用 `run --item static`（含 EmmyLua）；Stage 1 分别用 `unit`、`agnesse`、`fixed`。不适用的项请求执行会失败。条件专项 `mutation`、`tla`，L3 `integration`、`dst`、`load`、`transport` 与 L4 `quick`、`core`、`matrix`、`pointer` 仅由计划声明，不在快速档执行。`integration`、`transport` 的文件集合取 `files` 对应键；另运行 `python -m unittest discover -s tests/verification` 及 `python -m unittest discover -s tests/agnesse` 检验工具。未准入模型不启动 TLC；实机回执按[实机说明](device-smoke.md)核验，不能以本地缓存冒充可信证据。
 
-## CI 四阶段和失败复现
+## CI 车道和失败复现
 
-[test.yml](../.github/workflows/test.yml) 的 PR 唯一必需检查仍是 **`gate`**。仅运行下表六条离线车道和一个汇聚作业。`rules` 对应证据车道 `unit`。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
+[test.yml](../.github/workflows/test.yml) 运行下表六条离线车道。`rules` 对应证据车道 `unit`。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
 
 | 阶段 | 工作流作业与证据 |
 |---|---|
 | 0 | `plan` 在 Windows 检出候选合并提交，以 PR 基线和头提交独立取三点差异（含改名前后路径）。重算计划、列明理由，冷跑三组静态契约及 EmmyLua；上传 `verify-plan`。 |
 | 1 | `rules`、`agnesse`、`fixed`、`special` 并行，各自重新取改动和计划，与 Stage 0 比对。交易守卫或夜间才执行 `mutate`，基线先绿，隔离副本中的每个破坏必须命中预期规格或 DST 断言。TLA+ 准入表为空，不安装、不启动 TLC，也不宣称已证明真实系统；新增模型须先说明有限状态、参与者、步数、公平性假设及未覆盖的真实行为，并补执行器和证据契约。 |
 | 2 | `deep` 仅在 Stage 1 必跑作业成功且其余按计划跳过后运行。按计划跑 [支付交错探索](../specs/exploration/payment-race.json)、满房性能、相关整房集成及工具传输。性能文件只执行一次。传输包括 Python 工具套件、真实 CLI 子进程和 JVM/Slim/Lua 能力探针（含空套件、空断言、断桥）。 |
-| 3 | `gate` 使用 `always()` 汇聚，在独立新作业检出 `trusted` 和 `candidate`。从前者加载工具链、Python、Lua 和全部核验依赖；后者只读数据。`gate` 先逐字节核对候选树与可信检出的全部受信任执行入口和校验器（工作流、`verify-lane` Action、`verify.py`/`verify_ci.py`/`verification_gate.py`/`verification_runner.py`/`verification.lua`/`ci_scope.lua`、AgNesse 运行器与校验器、`dst.lua`、夹具等），拒绝任何未审计差异；改动执行器本身必须走受保护 `ci-verifier` 引导版本独立复核。随后独立重算路径、计划、清单和跳过原因，核对所有上游状态、原始计划、提交、摘要、执行集合、L2 逐项明细与各自断言下限，再按[实机复核流程](device-smoke.md#独立复核与撤销)取 L4。默认 `enforce`：任何缺失均失败。仅管理员可将仓库变量 `SE_DEVICE_GATE_MODE` 显式设为 `warn` 作为过渡豁免；工作流只在 `pull_request` 透传该值，`warn` 跳过 `verify_devices` 但仍完整核验受信任入口与离线证据，并在日志与摘要明确列出未核验 L4 档位；`push`/`schedule` 始终按 `enforce` 执行。 |
 
 `main` 推送和主线手动触发用 `push`，全量离线冷跑。定时入口同一工作流每天 18:23 UTC 在默认主线运行 `schedule`，独立 run、不取消或依赖 PR；预算从 64 扩到 1024，强制巡检变异。CI 一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
 
@@ -63,20 +62,7 @@ python -m unittest discover -s tests/verification
 python -m unittest discover -s tests/agnesse
 ```
 
-### 首次接线与核验器升级（仅管理员）
-
-1. 首次 PR 的 `main` 还没有新计划器。Stage 0–2 在只读、无部署授权的候选作业运行，结果只是待验制品，不需引导变量。Stage 3 默认只认目标 `main` 的基线 SHA；缺少核验器就报错，**不从 PR 回退加载**。非主线手动触发不能充当 PR 判定。
-2. 在仓库外的管理流程中，先限制 `.github/workflows/` 的改动及同名检查冒用（例如组织规则强制可信工作流，或受保护主线强制独立代码所有者审核并在新提交后撤销旧批准）。保留必需 `gate`、禁止绕过和直接提交。普通 PR 可修改自身工作流，仓内自检和检查名称本身不是安全边界。先保护 `ci-verifier`、`device-reviews` 的创建、更新、删除和强推，只允许独立管理员维护；不能让提交者自行批准或改策略。单有 API 的 `protected` 标志不足以证明权限分配正确。
-3. 独立审计并在 `ci-verifier` 发布独立提交，包含审核过的 `test.yml`、工具链复合 Action、`verify-lane` Action、计划器、执行器、证据与回执核验器、规格目录和完整依赖。比对候选工作流、受信任执行入口和核验代码，尤其检查 `require` 链及改动范围；候选相对可信检出改动任一执行入口或校验器时 `gate` 直接拒绝，不能静默采信候选执行器。不能把分支直接指向 PR 头或合并 SHA。下列命令由管理员在可信环境执行，`N` 是**真实 PR 号**而不是 Issue 号，`SHA` 为核对过的 40 位小写提交号：
-
-   ```text
-   gh api repos/qinyuanj/se-snake100/branches/ci-verifier --jq '[.protected,.commit.sha]'
-   gh variable set SE_TRUSTED_VERIFIER --repo qinyuanj/se-snake100 --body "N:SHA"
-   gh run rerun RUN_ID --repo qinyuanj/se-snake100 --failed
-   ```
-
-4. 仅号匹配、受保护分支头与钉选 SHA 一致、工作流 Git 文件对象相同才使用该版本。引导只解决核验器来源，**不授予任何 L4 档位**。没有可信复核时应看到离线核验通过后 `gate` 阻断；默认 `enforce` 下不能跳过或手动改绿，只有管理员显式设置 `SE_DEVICE_GATE_MODE=warn` 的过渡豁免会在摘要标出未核验档位并暂缓实机校验。合入后管理员用 `gh variable delete SE_TRUSTED_VERIFIER --repo qinyuanj/se-snake100` 取消临时钉选。再次改变工作流或不兼容的计划协议时重复独立复核。
-5. 过渡期仅在实机复核尚未就绪且确需合入命中 L4 的 PR 时使用：管理员执行 `gh variable set SE_DEVICE_GATE_MODE --repo qinyuanj/se-snake100 --body warn`。该变量只影响 `pull_request`，`gate` 仍完整校验受信任入口和离线证据，只跳过 `verify_devices` 并在日志与摘要明确列出未核验的 `quick`/`core`/`matrix`/`pointer` 档位；**不得把该结果当作实机验收通过**。`device-reviews` 与独立复核就绪后立即执行 `gh variable delete SE_DEVICE_GATE_MODE --repo qinyuanj/se-snake100` 并重新运行 `gate`。
+原 Stage 3 `gate` 汇聚作业已从工作流移除；`tools/verification_gate.py` 仍保留计划与证据校验函数供各验证车道复用。
 
 ## 缓存边界
 

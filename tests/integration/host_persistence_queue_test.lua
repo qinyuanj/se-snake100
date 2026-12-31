@@ -18,12 +18,11 @@ local has_err, st_of = HH.has_purchase_error, Host.get_account_status
 local errs_of, retry_lb = Host.get_account_errors, Host.retry_pending_leaderboards
 
 describe("server.gate Host 榜单档案持久化与写队列幂等归属", function()
-  local fake, acc_s, kills_s, rev_s, com, close_tasks, orig_gm
+  local fake, acc_s, kills_s, rev_s, com, close_tasks
 
   local function cleanup()
     if fake == nil then return end
     Host.dispose()
-    DevConfig.GM_ENABLED = orig_gm
     if close_tasks ~= nil then close_tasks() end
     fake:uninstall()
     fake, close_tasks = nil, nil
@@ -31,7 +30,6 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
 
   local function reset()
     cleanup()
-    orig_gm = DevConfig.GM_ENABLED
     fake = HH.new_fake_host()
     fake:install()
     acc_s, kills_s = fake:account_store(), fake:ordered_store("snake_kills")
@@ -43,11 +41,9 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
   after_each(cleanup)
 
   it("榜单增量 ID 使用挂载时宿主随机流给出的运行期 nonce", function()
-    HH.with_gm_enabled(function()
-      assert(Host.mount(function(lower, upper)
-        assert.are.same({ 1, 2147483647 }, { lower, upper })
-        return 197
-      end))
+    HH.mount_with_gm(function(lower, upper)
+      assert.are.same({ 1, 2147483647 }, { lower, upper })
+      return 197
     end)
     local store, player = HH.spawn_waiting_player(fake, 0, COIN_P)
     HH.complete_paid_revive(fake, player, MD.PARADISE_COIN)
@@ -482,19 +478,19 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
   end)
 
   it("榜单投影失败幂等补写，补写按键排序遇首错停下且离线成功项广播复用原 ID", function()
-    rev_s.set_failures = 10
+    rev_s.update_failures = 10
     local p0 = spawn_w(0, COIN_P)
     acc_s.data["acc-1"].lifetime_revive_count = 0
     run(p0, { { "ld" }, { "rc", p0, "retry-lb-revive-1" }, { "a" }, { "rv", "acc-1", nil, H.NIL } })
     ok_t(#errs_of().persistence >= 4)
-    rev_s.set_failures = 0
+    rev_s.update_failures = 0
     run(p0, { { "rl" } })
     chk_ref(REVIVES, 1, { { rank = 1, account_id = "acc-1", value = 1 } })
 
     reset()
     local ps, ids = prep_rev({ "acc-c", "acc-b", "acc-a" }), {}
     for _, p in ipairs(ps) do HH.complete_paid_revive(fake, p, MD.PARADISE_COIN, 3, "retry-ordered-revive") end
-    rev_s.set_failures = 12
+    rev_s.update_failures = 12
     fake:advance_time(STEP_S)
     for _, p in ipairs(ps) do
       local id, r = p.UserId, acc_s.data[p.UserId]
@@ -507,8 +503,8 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     local errs = errs_of().persistence
     eq(12, #errs)
     for i, f in ipairs(errs) do
-      fields(f, { op = "ordered_set_async", key = f.account_id, attempt = (i - 1) % 4 + 1, max_attempts = 4 })
-      assert.is_truthy(f.error:find("simulated_set_error", 1, true))
+      fields(f, { op = "ordered_update_async", key = f.account_id, attempt = (i - 1) % 4 + 1, max_attempts = 4 })
+      assert.is_truthy(f.error:find("simulated_update_error", 1, true))
     end
     fake:remove_player(ps[3])
     local calls = {}
@@ -548,6 +544,52 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     same({ 2, 3, 3 }, { #bcs, bcs[2].data_version, #bcs[2].entries })
   end)
 
+  it("榜单投影经有序存储原子抬升，不覆盖其他房间已写入的更高分", function()
+    local p = prep_rev({ "acc-1" })[1]
+    rev_s.data["acc-1"] = 10
+    run(p, { { "rc", p, "higher-board-revive-1" }, { "a" }, { "rv", "acc-1", 1, 10 } })
+    same({ 1, 10 }, { acc_s.data["acc-1"].lifetime_revive_count, rev_s.data["acc-1"] })
+  end)
+
+  it("同会话离场重进强制绕过读缓存取最新档案并刷新快照", function()
+    acc_s.data["acc-1"] = HH.make_account_record(7, 0, { SNAKE_BODY = 1 })
+    local p = HH.mount_and_spawn(fake, { { account_id = "acc-1", color_index = 1 } }, { advance = 1 })[1]
+    same({ 7, 1 }, { lp(p).gold_beans, lp(p).upgrades.SNAKE_BODY })
+    fake:remove_player(p)
+    local fresh = HH.make_account_record(41, 0, { SNAKE_BODY = 2 })
+    fresh.revision = 1
+    acc_s.data["acc-1"] = fresh
+    local reads = cnt(acc_s, "GetAsync", "acc-1")
+    local p2 = fake:make_player("acc-1")
+    run(p2, { { "sp" }, { "s" } })
+    eq(reads + 1, cnt(acc_s, "GetAsync", "acc-1"))
+    local last_read
+    for i = #acc_s.calls, 1, -1 do
+      local call = acc_s.calls[i]
+      if call.op == "GetAsync" and call.key == "acc-1" then last_read = call; break end
+    end
+    assert.is_table(last_read.options)
+    eq(false, last_read.options.UseCache)
+    same({ 41, 2 }, { lp(p2).gold_beans, lp(p2).upgrades.SNAKE_BODY })
+  end)
+
+  it("BindToClose 关服先补写已受理榜单增量再卸载会话", function()
+    local p = prep_rev({ "acc-1" })[1]
+    local tasks = HH.install_deferred_task_queue(fake)
+    run(p, { { "rc", p, "shutdown-revive-1" } })
+    tasks.pause()
+    run(p, { { "a" }, { "rv", "acc-1", 0, H.NIL } })
+    eq(1, tasks.pending_count())
+    fake:close()
+    same({ 1, 1, 1 }, {
+      acc_s.data["acc-1"].lifetime_revive_count, rev_s.data["acc-1"],
+      #acc_s.data["acc-1"].processed_leaderboard_delta_order,
+    })
+    same({ false, "not_mounted" }, { Host.retry_pending_leaderboards() })
+    eq(1, tasks.flush())
+    same({ 1, 1 }, { acc_s.data["acc-1"].lifetime_revive_count, rev_s.data["acc-1"] })
+  end)
+
   it("源写让出交错：另一账号重载、transform 前离场、同纪元重载迟到及已提交后顶号", function()
     local ps, resume = prep_rev({ "acc-1", "acc-2" }), y_tasks()
     acc_s.on_call = function(op, key)
@@ -577,8 +619,8 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     eq(1, cnt(acc_s, "UpdateAsync", "acc-1"))
     fake:remove_player(ps2[1])
     res2()
-    run(ps2[1], { { "ld", fake:add_player(fake:make_player("acc-1")) }, { "rl" }, { "rv", "acc-1", 0, H.NIL } })
-    same({ 1, 0 }, { cnt(acc_s, "UpdateAsync", "acc-1"), cnt(acc_s, "UpdateAsync", META) })
+    run(ps2[1], { { "ld", fake:add_player(fake:make_player("acc-1")) }, { "rl" }, { "rv", "acc-1", 1, 1 } })
+    same({ 1, 1 }, { cnt(acc_s, "UpdateAsync", "acc-1"), cnt(acc_s, "UpdateAsync", META) })
 
     reset()
     local ps3, res3 = prep_rev({ "acc-1" }), y_tasks()
@@ -593,7 +635,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       { "rv", "acc-1", nil, 1 }, { "rm", ps3[1] }, { "sp" }, { "s" },
       { "lp", { gold_beans = 47, lifetime_revive_count = 1 } },
     })
-    same({ 2, 2 }, { cnt(acc_s, "GetAsync", "acc-1"), lp(rep3).upgrades.SNAKE_BODY })
+    same({ 3, 2 }, { cnt(acc_s, "GetAsync", "acc-1"), lp(rep3).upgrades.SNAKE_BODY })
 
     reset()
     local ps4, res4, sid = prep_rev({ "acc-1", "acc-2" }), y_tasks(), nil
@@ -616,9 +658,14 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
 
     local bcs = HH.leaderboard_updates(fake, rep4, REVIVES)
     eq(1, #bcs)
-    fields(bcs[1], { data_version = 1, entries = { { rank = 1, account_id = oid, value = 1 } } })
+    fields(bcs[1], {
+      data_version = 2,
+      entries = {
+        { rank = 1, account_id = "acc-1", value = 1 }, { rank = 2, account_id = "acc-2", value = 1 },
+      },
+    })
     run(rep4, {
-      { "rv", sid, nil, H.NIL }, { "rv", oid, nil, 1 }, { "sp" }, { "s" },
+      { "rv", sid, nil, 1 }, { "rv", oid, nil, 1 }, { "sp" }, { "s" },
       { "lp", { gold_beans = 47, lifetime_revive_count = 1 } }, { "rl" }, { "rv", sid, 1, 1 },
     })
     chk_ref(REVIVES, 2)
@@ -701,63 +748,61 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
 
   it("同账号同榜同拍两条不同增量 ID 经 Host 均被计入人屠榜与账号真源", function()
     local ps = HH.mount_and_spawn(fake, { "acc-killer", "acc-victim-1", "acc-victim-2" }, { gm = true, advance = 1 })
-    HH.with_gm_enabled(function()
-      local gm, seqs, gseq = assert(fake.remote_events[DevConfig.GM_CHANNEL]), { 2, 2, 2 }, 0
-      local fire_r = Config.SKILLS.FireRing.RADIUS_M
+    local gm, seqs, gseq = assert(fake.remote_events[DevConfig.GM_CHANNEL]), { 2, 2, 2 }, 0
+    local fire_r = Config.SKILLS.FireRing.RADIUS_M
 
-      local function send_gm(i, act, f)
-        gseq = gseq + 1
-        gm.OnServerEvent:Fire(ps[i], assert(Protocol.encode(H.gm_message(gseq, "dk-gm-" .. gseq, act, f))))
-      end
+    local function send_gm(i, act, f)
+      gseq = gseq + 1
+      gm.OnServerEvent:Fire(ps[i], assert(Protocol.encode(H.gm_message(gseq, "dk-gm-" .. gseq, act, f))))
+    end
 
-      local function steer(i, s, tx, ty)
-        local dx, dy = tx - s.x_m, ty - s.y_m
-        local len = math.sqrt(dx * dx + dy * dy)
-        if len <= 1e-6 then return end
-        seqs[i] = seqs[i] + 1
-        HH.send_command_as(fake, ps[i], H.direction_message(seqs[i], dx / len, dy / len))
-      end
+    local function steer(i, s, tx, ty)
+      local dx, dy = tx - s.x_m, ty - s.y_m
+      local len = math.sqrt(dx * dx + dy * dy)
+      if len <= 1e-6 then return end
+      seqs[i] = seqs[i] + 1
+      HH.send_command_as(fake, ps[i], H.direction_message(seqs[i], dx / len, dy / len))
+    end
 
-      for i = 1, 3 do send_gm(i, "immortal.on", { value = 30 }) end
-      send_gm(2, "attr.speed.delta", { value = 15 })
-      send_gm(3, "attr.speed.delta", { value = 15 })
-      for _ = 1, 120 do
-        adv_s(fake, 1)
-        local sk = assert(HH.latest_snapshot_any(fake, ps[1]))
-        local ks = assert(HH.find_snake_by_account(sk, "acc-killer"))
-        local v1 = HH.find_snake_by_account(sk, "acc-victim-1")
-          or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[2])), "acc-victim-1"))
-        local v2 = HH.find_snake_by_account(sk, "acc-victim-2")
-          or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[3])), "acc-victim-2"))
-        local orb = math.atan(ks.y_m, ks.x_m) + 0.8
-        steer(1, ks, math.cos(orb) * 20, math.sin(orb) * 20)
-        steer(2, v1, ks.x_m, ks.y_m)
-        steer(3, v2, ks.x_m, ks.y_m)
-        local ready = ks.buffs.protection_ticks == 0 and v1.buffs.protection_ticks == 0
-          and v2.buffs.protection_ticks == 0 and H.distance_between(ks, v1) < fire_r - 0.8
-          and H.distance_between(ks, v2) < fire_r - 0.8
-        if ready then
-          for _, o in ipairs(sk.snakes) do
-            local aid = o.account_id
-            local actor = aid == "acc-killer" or aid == "acc-victim-1" or aid == "acc-victim-2"
-            local safe = (o.buffs.protection_ticks or 0) > 0 or (o.buffs.golden_bell_ticks or 0) > 0
-            if not actor and not safe and H.distance_between(ks, o) < fire_r + 2 then
-              ready = false
-              break
-            end
+    for i = 1, 3 do send_gm(i, "immortal.on", { value = 30 }) end
+    send_gm(2, "attr.speed.delta", { value = 15 })
+    send_gm(3, "attr.speed.delta", { value = 15 })
+    for _ = 1, 120 do
+      adv_s(fake, 1)
+      local sk = assert(HH.latest_snapshot_any(fake, ps[1]))
+      local ks = assert(HH.find_snake_by_account(sk, "acc-killer"))
+      local v1 = HH.find_snake_by_account(sk, "acc-victim-1")
+        or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[2])), "acc-victim-1"))
+      local v2 = HH.find_snake_by_account(sk, "acc-victim-2")
+        or assert(HH.find_snake_by_account(assert(HH.latest_snapshot_any(fake, ps[3])), "acc-victim-2"))
+      local orb = math.atan(ks.y_m, ks.x_m) + 0.8
+      steer(1, ks, math.cos(orb) * 20, math.sin(orb) * 20)
+      steer(2, v1, ks.x_m, ks.y_m)
+      steer(3, v2, ks.x_m, ks.y_m)
+      local ready = ks.buffs.protection_ticks == 0 and v1.buffs.protection_ticks == 0
+        and v2.buffs.protection_ticks == 0 and H.distance_between(ks, v1) < fire_r - 0.8
+        and H.distance_between(ks, v2) < fire_r - 0.8
+      if ready then
+        for _, o in ipairs(sk.snakes) do
+          local aid = o.account_id
+          local actor = aid == "acc-killer" or aid == "acc-victim-1" or aid == "acc-victim-2"
+          local safe = (o.buffs.protection_ticks or 0) > 0 or (o.buffs.golden_bell_ticks or 0) > 0
+          if not actor and not safe and H.distance_between(ks, o) < fire_r + 2 then
+            ready = false
+            break
           end
         end
-        if ready then
-          send_gm(1, "skill.grant", { skill = Protocol.SKILLS.FIRE_RING })
-          send_gm(2, "immortal.off")
-          send_gm(3, "immortal.off")
-          seqs[1] = seqs[1] + 1
-          HH.send_command_as(fake, ps[1], H.cast_skill_message(seqs[1], "dk-cast", Protocol.SKILLS.FIRE_RING))
-          fake:advance_time(STEP_S)
-          break
-        end
       end
-    end)
+      if ready then
+        send_gm(1, "skill.grant", { skill = Protocol.SKILLS.FIRE_RING })
+        send_gm(2, "immortal.off")
+        send_gm(3, "immortal.off")
+        seqs[1] = seqs[1] + 1
+        HH.send_command_as(fake, ps[1], H.cast_skill_message(seqs[1], "dk-cast", Protocol.SKILLS.FIRE_RING))
+        fake:advance_time(STEP_S)
+        break
+      end
+    end
 
     adv_s(fake, 3)
     local by_tick, dk_tick, distinct = {}, nil, 0
@@ -779,7 +824,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     chk_ref(KILLS, 2, { { rank = 1, account_id = "acc-killer", value = 2 } })
   end)
 
-  it("异步榜单任务按会话有效性、离场顶号纪元及离线延迟指令精准筛除旧写回", function()
+  it("异步榜单任务离场仍结算已受理增量，旧会话与离线延迟指令不回写", function()
     local tasks = HH.install_deferred_task_queue(fake)
     local p = HH.mount_and_spawn(fake, {
       { account_id = "acc-1", paradise_coins = COIN_P * 2, color_index = 1 },
@@ -793,18 +838,18 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     HH.mount_with_gm()
     local before = #acc_s.calls
     same({ "loaded", 1, before }, { st_of("acc-1"), tasks.flush(), #acc_s.calls })
-    run(p, { { "rv", "acc-1", 0, H.NIL } })
+    run(p, { { "rv", "acc-1", 1, 1 } })
     tasks.resume()
-    rev_s.set_failures = 10
+    rev_s.update_failures = 10
     HH.enter_and_select(fake, p, 1, 2)
-    run(p, { { "w" }, { "rc", p, "async-retry-revive-1" }, { "a" }, { "rv", "acc-1", 1, H.NIL } })
-    rev_s.set_failures = 0
+    run(p, { { "w" }, { "rc", p, "async-retry-revive-1" }, { "a" }, { "rv", "acc-1", 2, 1 } })
+    rev_s.update_failures = 0
     tasks.pause()
     ok_t(retry_lb())
     eq(1, tasks.pending_count())
     ok_t(Host.dispose())
     eq(1, tasks.flush())
-    assert.is_nil(rev_s.data["acc-1"])
+    eq(2, rev_s.data["acc-1"])
 
     for _, target in ipairs({ "离场", "顶号" }) do
       reset()
@@ -821,10 +866,12 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
       else
         eq(1, fake:add_player(fake:make_player("acc-1")).LoseClient:listener_count())
       end
-      same({ 0, 1 }, { p2[1].LoseClient:listener_count(), t2.flush() })
+      same({ 0, target == "离场" and 1 or 2 }, { p2[1].LoseClient:listener_count(), t2.flush() })
       t2.resume()
-      run(p2[1], { { "st", "acc-2", "loaded" }, { "rv", "acc-1", 0, H.NIL }, { "rv", "acc-2", 1, 1 } })
-      chk_ref(REVIVES, 1, { { rank = 1, account_id = "acc-2", value = 1 } })
+      run(p2[1], { { "st", "acc-2", "loaded" }, { "rv", "acc-1", 1, 1 }, { "rv", "acc-2", 1, 1 } })
+      chk_ref(REVIVES, 2, {
+        { rank = 1, account_id = "acc-1", value = 1 }, { rank = 2, account_id = "acc-2", value = 1 },
+      })
     end
 
     reset()
@@ -836,7 +883,7 @@ describe("server.gate Host 榜单档案持久化与写队列幂等归属", funct
     eq(2, t3.pending_count())
     fake:remove_player(p3[1])
     eq(2, t3.flush())
-    run(p3[1], { { "rv", "acc-1", 0, H.NIL } })
+    run(p3[1], { { "rv", "acc-1", 1, 1 } })
   end)
 
   it("选色确认推送已有榜单、空闲榜首次落库立即广播与二十次复活冷却合批单飞", function()

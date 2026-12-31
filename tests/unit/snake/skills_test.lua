@@ -28,7 +28,7 @@ end
 
 local function make_hero_sim(pickups, perm, spawn_x, rng_opts)
   local hero = { account_id = "acc-1", color_index = 5, x_m = spawn_x or 0, y_m = 0, heading_rad = 0 }
-  local sim = Core.Simulation.new({ rng = H.build_rng({ hero }, pickups, rng_opts or { unit_default = 0.5 }) })
+  local sim = Core.Simulation.new({ rng = H.build_rng({ hero }, pickups, rng_opts or { unit_default = 0.5 }), gm_enabled = true })
   H.spawn_all(sim, { hero }, perm and { ["acc-1"] = perm } or nil)
   return sim
 end
@@ -352,22 +352,20 @@ describe("R3技能到期边界：Giantize 与 Vacuum 在 expires_tick 当拍停�
   local function run_r3_expiry(spawns, skill, unit_def, on_before, on_after)
     local acc = spawns[1].account_id
     local sim = Core.Simulation.new({
-      rng = H.build_rng(spawns, {}, { unit_default = unit_def }), npc_enabled = false,
+      rng = H.build_rng(spawns, {}, { unit_default = unit_def }), npc_enabled = false, gm_enabled = true,
     })
     local exp = 91 + assert(math.tointeger(Config.SKILLS[skill].DURATION_S * Config.TICK_RATE))
-    H.with_gm_enabled(function()
-      H.spawn_all(sim, spawns)
-      for tick = 2, exp do
-        if on_before ~= nil then on_before(sim, tick, exp) end
-        if tick == 91 then
-          assert.is_true(sim:submit_gm(acc, H.gm_message(tick, "r3-grant", "skill.grant", { skill = skill }), tick))
-          assert.is_true(sim:submit(acc, H.cast_skill_message(tick * 10 + 2, "r3-cast", skill), tick))
-        end
-        assert.are.equal(tick, sim:step())
-        on_after(tick, exp, sim)
-        sim:drain_events()
+    H.spawn_all(sim, spawns)
+    for tick = 2, exp do
+      if on_before ~= nil then on_before(sim, tick, exp) end
+      if tick == 91 then
+        assert.is_true(sim:submit_gm(acc, H.gm_message(tick, "r3-grant", "skill.grant", { skill = skill }), tick))
+        assert.is_true(sim:submit(acc, H.cast_skill_message(tick * 10 + 2, "r3-cast", skill), tick))
       end
-    end)
+      assert.are.equal(tick, sim:step())
+      on_after(tick, exp, sim)
+      sim:drain_events()
+    end
   end
 
   it("R3技能到期：Giantize 到期拍碰撞半径恢复基础值，无敌贴墙内缘同步放宽", function()

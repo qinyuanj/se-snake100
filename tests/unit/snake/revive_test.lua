@@ -27,7 +27,7 @@ local function wall_food_rng(speed_level)
 end
 
 local function alive_sim(ctx, rng)
-  local sim = Core.Simulation.new({ rng = rng or H.wall_spawn_rng() })
+  local sim = Core.Simulation.new({ rng = rng or H.wall_spawn_rng(), gm_enabled = true })
   if ctx ~= nil then assert.is_true(sim:set_account_context("acc-1", ctx)) end
   H.spawn_at_wall(sim, "acc-1")
   return sim
@@ -80,6 +80,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
   it("火环击杀后免费回场再空手阵亡，复用同一编码器只下发当次损失", function()
     local sim = H.stage_skill_cast(Core.Simulation.new, {
       caster_account = "caster", skill = Protocol.SKILLS.FIRE_RING, cast = false,
+      sim_options = { gm_enabled = true },
       spawns = {
         { account_id = "caster", x_m = 0, y_m = 0, heading_rad = 0 },
         { account_id = "acc-1", x_m = 0, y_m = 5.5, heading_rad = -0.05 },
@@ -87,12 +88,10 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
     })
     local death_tick = SPAWN_TICK + PROT_TICKS
     H.step_to(sim, death_tick - 3)
-    H.with_gm_enabled(function()
-      assert(sim:submit_gm("acc-1", H.gm_message(1, "grow", "score.set", { value = 37 }), death_tick - 2))
-      sim:step()
-      assert(sim:submit_gm("acc-1", H.gm_message(2, "hold", "skill.grant", { skill = "InkBomb" }), death_tick - 1))
-      sim:step()
-    end)
+    assert(sim:submit_gm("acc-1", H.gm_message(1, "grow", "score.set", { value = 37 }), death_tick - 2))
+    sim:step()
+    assert(sim:submit_gm("acc-1", H.gm_message(2, "hold", "skill.grant", { skill = "InkBomb" }), death_tick - 1))
+    sim:step()
     H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 37, held_skill = "InkBomb" })
     assert(H.submit_cast(sim, "caster", 3, Protocol.SKILLS.FIRE_RING, death_tick))
     sim:step()
@@ -133,10 +132,8 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
   it("0 分阵亡快照保留 pre_death_segments = 0 并可经协议编解码往返", function()
     local sim = alive_sim()
     local tick = SPAWN_TICK + 1
-    H.with_gm_enabled(function()
-      assert(sim:submit_gm("acc-1", H.gm_message(1, "zero", "score.set", { value = 0 }), tick))
-      assert.are.equal(tick, sim:step())
-    end)
+    assert(sim:submit_gm("acc-1", H.gm_message(1, "zero", "score.set", { value = 0 }), tick))
+    assert.are.equal(tick, sim:step())
     H.assert_fields(H.find_snake(sim:snapshot(), "acc-1"), { score = 0, segments = {} })
     H.kill_at(sim, "acc-1", tick + 1)
     local snap = sim:snapshot("acc-1")
@@ -227,7 +224,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
   end)
 
   it("免费复活重新选择安全出生点，避开边界与存活蛇头蛇身", function()
-    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng({ 0.5, H.unit_for_spawn_x(-60), 0.5 }) })
+    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng({ 0.5, H.unit_for_spawn_x(-60), 0.5 }), gm_enabled = true })
     H.spawn_all(sim, { { account_id = "acc-1", color_index = 8 }, { account_id = "acc-2", color_index = 3 } })
     local old_id = sim:snapshot().snakes[1].entity_id
     H.kill_at(sim, "acc-1", SPAWN_TICK + PROT_TICKS)
@@ -243,7 +240,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
 
   it("账号上下文合法注入可回传并支持编解码，非法字段与非法值被整体拒绝且无部分写入", function()
     local lv = { SNAKE_BODY = 1, SPEED = 0, SIZE = 2, MAGNET = 3, REVIVE_TIME_CARD = 0 }
-    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng() })
+    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng(), gm_enabled = true })
     assert.is_true(sim:set_account_context("acc-1", {
       gold_beans = 9, paradise_coins = 120, lifetime_revive_count = 7, permanent_levels = lv,
     }))
@@ -423,7 +420,7 @@ describe("server.arena 公开门面：阵亡与免费复活", function()
   end)
 
   it("账号档案重载更新减时卡等级后实时重算倒计时，流式快照线格式与选色边界保持一致", function()
-    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng() })
+    local sim = Core.Simulation.new({ rng = H.wall_spawn_rng(), gm_enabled = true })
     local function set_card(lv, tot, rem)
       assert.is_true(sim:set_account_context("acc-1", { permanent_levels = { REVIVE_TIME_CARD = lv } }))
       if tot ~= nil then H.assert_fields(lp(sim).revive, { total_ticks = tot, remaining_ticks = rem }) end

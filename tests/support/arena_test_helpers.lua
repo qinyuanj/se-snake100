@@ -3,7 +3,7 @@ local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local FakeRng = require("tests.support.fake_rng")
 
-local Config, Formulas, DevConfig = Kernel.Config, Kernel.Formulas, Kernel.DevConfig
+local Config, Formulas = Kernel.Config, Kernel.Formulas
 local KINDS, MSG_TYPES, TWO_PI = Protocol.PICKUP_KINDS, Protocol.MESSAGE_TYPES, math.pi * 2
 
 local TICK_RATE = Config.TICK_RATE
@@ -308,16 +308,7 @@ function H.step_until_revive(sim, account_id, max_ticks)
   assert(false, "超过最大步数仍未完成复活: " .. tostring(account_id))
 end
 
-function H.with_gm_enabled(fn)
-  local previous = DevConfig.GM_ENABLED
-  DevConfig.GM_ENABLED = true
-  local results = table.pack(xpcall(fn, debug.traceback))
-  DevConfig.GM_ENABLED = previous
-  if not results[1] then error(results[2], 0) end
-  return table.unpack(results, 2, results.n)
-end
-
--- 用开发通道指定阵亡拍，独立于玩家指令序号；只在执行该拍期间开启 GM。
+-- 用 GM 通道指定阵亡拍，独立于玩家指令序号；调用方须在 Simulation.new 中启用 gm_enabled = true。
 function H.kill_at(sim, account_id, tick)
   H.step_to(sim, tick - 1)
   local accounts = type(account_id) == "table" and account_id or { account_id }
@@ -331,7 +322,7 @@ function H.kill_at(sim, account_id, tick)
       action = "quick.kill",
     }), tick))
   end
-  local result = H.with_gm_enabled(function() return sim:step() end)
+  local result = sim:step()
   assert.are.equal(tick, result)
   for _, target in ipairs(accounts) do
     local player = assert(sim:snapshot(target).local_player)

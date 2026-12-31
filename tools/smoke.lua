@@ -10,8 +10,8 @@ local M = {
   LOG_MAX_MATCHES = 10000, MARKER_PATTERN = "\\[TEST:", END_PATTERN = "\\[TEST:END\\]",
 }
 
-local TIERS, MODES = { quick = 1, core = 1, matrix = 1, pointer = 1 }, { dev = 1, prod = 1 }
-local SCENES, DEV_ONLY = { "color", "hud", "gm", "leaderboard", "revive" }, { gm = 1, revive = 1 }
+local TIERS = { quick = 1, core = 1, matrix = 1, pointer = 1 }
+local SCENES = { "color", "hud", "gm", "leaderboard", "revive" }
 local SUITES = { color = "color_panel", hud = "hud_panel", gm = "gm_panel",
   leaderboard = "leaderboard_panel", revive = "revive_panel" }
 local BFLAGS = { ["--help"] = "help", ["-h"] = "help", ["--no-restart"] = "no_restart",
@@ -68,7 +68,13 @@ end
 
 local MOUNT_CODE = B_HDR .. "return B.view() ~= nil and B.input() ~= nil\n"
 local TICK_CODE = B_HDR .. "local v = B.view()\nreturn v and v.latest_tick or nil\n"
-local BUILD_MODE_CODE = K_HDR .. "return K.DevConfig.GM_ENABLED == true\n"
+local STUDIO_MODE_CODE = SAFE_HDR .. [[
+local rs = sv('RunService')
+if rs == nil then return false end
+local ok, v = pcall(function() return rs:IsStudio() end)
+if not ok then return false end
+return v
+]]
 local UI_ROOT_READY_CODE = ROOT_HDR
   .. "local d = rt and sf(function() return rt:GetDescendants() end)\nreturn rt ~= nil and type(d) == 'table' and #d > 0\n"
 local QUICK_UI_CODE = ROOT_HDR .. [[
@@ -89,7 +95,7 @@ for _, node in ipairs(rt:GetDescendants()) do
 end
 return true
 ]]
-local PROD_ENTER_CODE = B_HDR .. FIND_LOCAL .. "local inp = B.input()\n"
+local STUDIO_ENTER_CODE = B_HDR .. FIND_LOCAL .. "local inp = B.input()\n"
   .. "if not fl(B.view()) and inp then pcall(inp.select_color, inp, 3) end\nreturn fl(B.view()) ~= nil\n"
 
 local RESOLUTION_CODE = ROOT_HDR .. [[
@@ -124,32 +130,25 @@ end
 return { ok = all_ok and #items == 7, total = #items, items = items }
 ]]
 
--- 生产服务端只读探针：严禁新建通道，仅枚举容器子节点。
-local PROD_SERVER_CODE = K_HDR .. P_HDR .. SAFE_HDR .. [[
-local ch, in_p, cnt = K.DevConfig.GM_CHANNEL, false, 0
+-- Studio 服务端通道隔离只读探针：严禁新建通道，确认 GM 通道未进入协议通道表且服务端运行在 Studio。
+local GM_SERVER_CODE = K_HDR .. P_HDR .. SAFE_HDR .. [[
+local ch, in_p = K.DevConfig.GM_CHANNEL, false
 for _, name in pairs(P.CHANNELS) do
   if name == ch then in_p = true end
 end
-for _, sn in ipairs({ 'World', 'ReplicatedStorage', 'ReplicatedFirst', 'ServerStorage' }) do
-  local s = sv(sn)
-  for _, c in ipairs(s and sf(function() return s:GetChildren() end) or {}) do
-    if sf(function() return c.Name end) == ch then cnt = cnt + 1 end
-  end
-end
-return { gm = K.DevConfig.GM_ENABLED == true, in_p = in_p, found = cnt > 0 }
+local rs = sv('RunService')
+local studio = sf(function() return rs ~= nil and rs:IsStudio() == true end) == true
+return { studio = studio, in_p = in_p }
 ]]
 
-local PROD_PRECHECK_CODE = B_HDR .. K_HDR .. ROOT_HDR .. FIND_LOCAL .. [[
-local gm_n = 0
-for _, n in ipairs(rt and rt:GetDescendants() or {}) do
-  if type(n.Name) == 'string' and n.Name:sub(1, 3) == 'gm_' then gm_n = gm_n + 1 end
-end
-local ok_g, s = B.send_gm({ action = 'score.set', value = 99999 }), fl(B.view())
-return { gm = K.DevConfig.GM_ENABLED == true, gm_n = gm_n, send = ok_g == true,
-  has = s ~= nil, score = s and s.score, head = s and s.heading_rad }
+local GM_PRECHECK_CODE = B_HDR .. SAFE_HDR .. FIND_LOCAL .. [[
+local rs = sv('RunService')
+local studio = sf(function() return rs ~= nil and rs:IsStudio() == true end) == true
+local s = fl(B.view())
+return { studio = studio, has = s ~= nil, score = s and s.score, head = s and s.heading_rad }
 ]]
 
-local PROD_FORGE_CODE = B_HDR .. K_HDR .. P_HDR .. [[
+local MAIN_FORGE_CODE = B_HDR .. P_HDR .. [[
 local seq, st = math.min(P.LIMITS.MAX_SEQ - 2, 1000000), { 0 }
 local h = B.on_message(function(m)
   for _, ev in ipairs(type(m) == 'table' and type(m.events) == 'table' and m.events or {}) do
@@ -167,14 +166,7 @@ local function send(ch, sq, rid)
   return ok, err
 end
 local ok_m = send(P.CHANNELS.COMMAND, seq, 'forge-main-134')
-local ok_d, err_d = send(K.DevConfig.GM_CHANNEL, seq + 1, 'forge-dev-134')
-local low, unav = string.lower(tostring(err_d or '')), false
-local kws = { 'not registered', 'unregistered', 'unavailable', 'not found',
-  'unknown channel', '未注册', '不存在', '不可用' }
-for _, k in ipairs(kws) do
-  if low:find(k, 1, true) then unav = true end
-end
-return { main = ok_m == true, dev = ok_d == true, unav = not ok_d and unav }
+return { main = ok_m == true }
 ]]
 
 local function build_prod_step(turn, exp, h0, th)
@@ -204,8 +196,8 @@ local function build_viewport_code(sp)
 end
 
 function M.usage()
-  return "用法: lua tools/cli.lua smoke [--no-restart] [--timeout <秒>] [--allow-warnings] [--expect-mode <dev|prod>]\n"
-    .. "      [--fast [--apply --expect-mode <dev|prod>]]（定向热调，不签发正式回执）\n"
+  return "用法: lua tools/cli.lua smoke [--no-restart] [--timeout <秒>] [--allow-warnings]\n"
+    .. "      [--fast [--apply]]（定向热调，不签发正式回执）\n"
     .. "      [--release-check] [--tier <quick|core|matrix|pointer>] [--screenshot] [--pointer-check]\n"
     .. "      [--scenes <csv>] [--viewports <csv>] [--editor-instance <id>] | --clean-evidence <YYYYMMDD-HHMMSS[-序号]>\n"
     .. "说明：Ratio4X3/WxH；SendInput skipped 退出码 0；evidence/playtest-<时间戳>。\n"
@@ -297,11 +289,9 @@ function M.parse_args(args)
       local s = ton(v)
       if not s or s <= 0 or s == math.huge or s ~= s then return nil, "--timeout 非法" end
       o.timeout, i = s, i + 1
-    elseif a == "--tier" or a == "--expect-mode" then
-      local k = a == "--tier" and "tier" or "expect_mode"
-      local set = k == "tier" and TIERS or MODES
-      if not v or not set[v] or (seen[k] and seen[k] ~= v) then return nil, a .. " 冲突" end
-      seen[k], o[k], dirty, i = v, v, true, i + 1
+    elseif a == "--tier" then
+      if not v or not TIERS[v] or (seen.tier and seen.tier ~= v) then return nil, a .. " 冲突" end
+      seen.tier, o.tier, dirty, i = v, v, true, i + 1
     elseif a == "--scenes" or a == "--viewports" then
       if v == nil then return nil, a .. " 缺值" end
       local list, err = parse_csv(v, a:sub(3))
@@ -316,19 +306,15 @@ function M.parse_args(args)
   end
   if o.help then return o end
   if ptr == 1 and not seen.tier then o.tier = "pointer" end
-  if o.apply and not (o.fast and o.expect_mode) then return nil, "--apply 需 --fast 与 --expect-mode" end
+  if o.apply and not o.fast then return nil, "--apply 需配合 --fast" end
   if o.fast and o.tier ~= "quick" then return nil, "--fast 仅限 quick 定向探针" end
   if o.fast then o.no_restart = true end
   if ptr > 1 or (ptr == 1 and seen.tier and seen.tier ~= "pointer") then return nil, "pointer 冲突" end
-  if (o.tier == "core" or o.tier == "pointer") and o.expect_mode == "prod" then return nil, "prod 冲突" end
   if (csv and o.tier ~= "matrix") or (o.clean_evidence and dirty) then return nil, "参数冲突" end
   if o.tier == "matrix" and (o.no_restart or o.release_check or o.screenshot) then return nil, "matrix 冲突" end
   if o.tier == "matrix" then
     o.scenes = o.scenes or assert(parse_csv(nil, "scenes"))
     o.viewports = o.viewports or assert(parse_csv(nil, "viewports"))
-    if o.expect_mode == "prod" and (has_item(o.scenes, "gm") or has_item(o.scenes, "revive")) then
-      return nil, "gm/revive 需开发构建"
-    end
   end
   return o
 end
@@ -634,13 +620,12 @@ local function check_logs(d, exe, sid, aw, rep)
   return not has_err and (info.warningCount == 0 or aw == true)
 end
 
-local function check_build_mode(d, exe, opts, rep)
-  local sv, se = exec_plat(d, exe, "server", BUILD_MODE_CODE)
-  local cv, ce = exec_plat(d, exe, "client", BUILD_MODE_CODE)
-  local exp = opts.expect_mode or (opts.tier == "core" and "dev" or nil)
+local function check_studio_mode(d, exe, rep)
+  local sv, se = exec_plat(d, exe, "server", STUDIO_MODE_CODE)
+  local cv, ce = exec_plat(d, exe, "client", STUDIO_MODE_CODE)
   if se or ce or type(sv) ~= "boolean" or type(cv) ~= "boolean" then return false end
-  rep.mode = { server_gm_enabled = sv, client_gm_enabled = cv }
-  return sv == cv and (not exp or sv == (exp == "dev")), sv
+  rep.mode = { server_is_studio = sv, client_is_studio = cv }
+  return sv == true and cv == true, sv
 end
 
 local function check_goods(d, exe, rep)
@@ -659,21 +644,21 @@ local function check_goods(d, exe, rep)
   return all_ok
 end
 
-local function check_prod_boundary(d, exe, ts, rep)
+local function check_gm_boundary(d, exe, ts, rep)
   local function fail(msg, clean)
     if clean then pcall(exec_client, d, exe, B_HDR .. DISPOSE_FORGE) end
     return log_fail(d, msg, false)
   end
   local function cx(code) return tbl(exec_client(d, exe, code)) end
-  local si, serr = exec_plat(d, exe, "server", PROD_SERVER_CODE)
-  if serr or not tbl(si) or si.gm ~= false or si.in_p then return fail("生产服务端 GM 异常") end
-  if si.found then return fail("生产服务端存在开发通道 snake_gm_dev") end
-  if not poll_client(d, exe, math.min(ts, 30), 500, PROD_ENTER_CODE) then return fail("本地蛇未进入") end
-  local pre = cx(PROD_PRECHECK_CODE)
-  if not (pre and pre.gm == false and pre.gm_n == 0 and pre.send == false
-    and pre.has and is_n(pre.score) and is_n(pre.head)) then return fail("预检失败（gm_ 节点或 send_gm）") end
-  local fg = cx(PROD_FORGE_CODE)
-  if not (fg and fg.main and (fg.dev or fg.unav)) then return fail("伪造发送异常", true) end
+  local si, serr = exec_plat(d, exe, "server", GM_SERVER_CODE)
+  if serr or not tbl(si) or si.studio ~= true or si.in_p then return fail("服务端 GM 通道隔离异常") end
+  if not poll_client(d, exe, math.min(ts, 30), 500, STUDIO_ENTER_CODE) then return fail("本地蛇未进入") end
+  local pre = cx(GM_PRECHECK_CODE)
+  if not (pre and pre.studio == true and pre.has and is_n(pre.score) and is_n(pre.head)) then
+    return fail("主通道边界预检失败")
+  end
+  local fg = cx(MAIN_FORGE_CODE)
+  if not (fg and fg.main) then return fail("主通道伪造发送异常", true) end
   d.sleep(M.PROD_FORGE_SETTLE_MS)
   local tn = cx(build_prod_step(true, pre.score))
   if not (tn and tn.gmc == 0 and is_n(tn.delta) and tn.delta < 5000 and tn.sent and is_n(tn.h)) then
@@ -684,8 +669,8 @@ local function check_prod_boundary(d, exe, ts, rep)
   if not (v and v.delta and v.delta < 5000 and v.gmc == 0 and v.conv and v.rest) then
     return fail("转向收敛或恢复朝向失败", true)
   end
-  rep.prod_boundary = { ok = true, score_delta = tn.delta, client_gm_nodes = pre.gm_n,
-    send_gm_ok = pre.send, dev_channel_registered = si.found == true }
+  rep.gm_boundary = { ok = true, score_delta = tn.delta, main_channel_rejected = true,
+    gm_channel_isolated = true }
   return true
 end
 
@@ -864,14 +849,13 @@ local function run_matrix(d, exe, opts, rep, ev_dir, ts)
     r.previous_session, r.play_session = idle.play_session or "", sid
     if st_err then return st_err end
     if not check_logs(d, exe, sid, aw, r) then return "启动期日志未通过" end
-    local mode_ok, s_gm = check_build_mode(d, exe, opts, r)
+    local mode_ok = check_studio_mode(d, exe, r)
     local ri = tbl(exec_client(d, exe, RESOLUTION_CODE))
     if ri then
       r.device_resolution, r.root_size = wh(ri.device_width, ri.device_height), wh(ri.root_width, ri.root_height)
       r.camera_viewport_size = wh(ri.camera_width, ri.camera_height)
     end
-    if not mode_ok then return "双端构建开关失败" end
-    if s_gm == false and DEV_ONLY[sc] then return "场景 " .. sc .. " 需开发构建" end
+    if not mode_ok then return "双端 Studio 运行模式校验失败" end
     if not (pos_wh(r.device_resolution) and pos_wh(r.camera_viewport_size)) then return "分辨率读取失败" end
     if not poll_client(d, exe, math.min(max(ts, 0.2), 10), 200, UI_ROOT_READY_CODE) then return "UI 根未就绪" end
     local sok, sinfo = run_playtest(d, exe, { script = root_p .. "/client/test/ui/" .. sc .. "_playtest.lua",
@@ -1024,14 +1008,15 @@ function M.run(d, opts, env)
     local t2 = exec_client(d, exe, TICK_CODE)
     if not mark(is_n(t2) and t2 > t1) then return 1 end
     rep.geom[#rep.geom + 1] = "latest_tick " .. str(t1) .. " -> " .. str(t2)
-    local mode_ok, s_gm = check_build_mode(d, exe, opts, rep)
+    local mode_ok = check_studio_mode(d, exe, rep)
     if not mark(mode_ok) then return 1 end
-    if opts.tier == "quick" then
+    local tier = opts.tier or "quick"
+    if tier == "quick" then
       local ui = tbl(exec_client(d, exe, QUICK_UI_CODE))
       rep.missing_node = ui and ui.missing
       if not mark(ui and ui.ready == true) then return 1 end
     end
-    if not step_if(s_gm == false and not opts.fast, check_prod_boundary, d, exe, ts, rep) then return 1 end
+    if not step_if(tier == "quick" and not opts.fast, check_gm_boundary, d, exe, ts, rep) then return 1 end
     if not step_if(opts.release_check, check_goods, d, exe, rep) then return 1 end
     if opts.tier == "core" then
       local sok = run_playtest(d, exe, { script = repo_root .. "/client/test/ui/core_live_playtest.lua",
@@ -1046,7 +1031,7 @@ function M.run(d, opts, env)
 
   if opts.tier == "pointer" then
     local host = { start_session = start_session, stop_play = stop_play, exec_client = exec_client,
-      check_logs = check_logs, check_build_mode = check_build_mode,
+      check_logs = check_logs, check_studio_mode = check_studio_mode,
       decode_json = decode_json, poll_until = poll_until,
       list_editor_instances = function()
         return cli_json(d, exe, { "editor-instances", "list", "--json" }, "editor-instances list")

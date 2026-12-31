@@ -4,7 +4,6 @@ local core = deploy
 local ROOT = "/repo"
 local WS = "/host"
 local NOW = 1700000000
-local DEV_CONFIG_REL = "common/arena_rules/dev_config.lua"
 local REALMS = { "client", "common", "server" }
 
 local function parent_of(path) return path:match("^(.*)/[^/]+$") end
@@ -439,35 +438,18 @@ describe("deploy CLI 薄壳", function()
     assert.same({}, changed_ctx.finalize.calls)
   end)
 
-  it("--dev 只在宿主副本注入 GM 开关，工作树保持生产态；默认部署恢复关闭", function()
+  it("已移除 --dev 参数，dev_config.lua 作为普通三端源码原样同步", function()
     local fs, ctx = seeded()
-    fs.file(ROOT .. "/common/arena_rules/dev_config.lua", "local D = {}\nD.GM_ENABLED = false\nreturn D\n")
-    fs.file(WS .. "/common/arena_rules/dev_config.lua", "local D = {}\nD.GM_ENABLED = false\nreturn D\n")
+    local body = "local D = {}\nD.GM_CHANNEL = 'snake_gm_dev'\nreturn D\n"
+    fs.file(ROOT .. "/common/arena_rules/dev_config.lua", body)
 
-    local init_code, init_out = run_cli(ctx, { apply = true })
-    assert.are.equal(0, init_code, init_out.err)
+    assert.is_nil(core.usage():find("--dev", 1, true))
+    assert.are.equal(2, core.main({ "--dev" }))
 
-    local before_dev = assert(core.plan(ctx, { dev = true }))
-    assert.same({ DEV_CONFIG_REL }, before_dev.changes.change)
-    assert.are.equal(1, #before_dev.writes)
-
-    local clean_dev = assert(core.plan(ctx, { dev = true, clean = true }))
-    assert.are.equal(0, #clean_dev.writes)
-
-    local code, out = run_cli(ctx, { dev = true, apply = true })
+    local code, out = run_cli(ctx, { apply = true })
     assert.are.equal(0, code, out.err)
-    assert.matches("D.GM_ENABLED = true", fs.read_file(WS .. "/common/arena_rules/dev_config.lua"), 1, true)
-    assert.matches("D.GM_ENABLED = false", fs.read_file(ROOT .. "/common/arena_rules/dev_config.lua"), 1, true)
-
-    local after_dev = assert(core.plan(ctx, { dev = true }))
-    assert.same({}, after_dev.changes.change)
-    assert.are.equal(0, #after_dev.writes)
-    local after_prod = assert(core.plan(ctx, {}))
-    assert.same({ DEV_CONFIG_REL }, after_prod.changes.change)
-
-    code, out = run_cli(ctx, { apply = true })
-    assert.are.equal(0, code, out.err)
-    assert.matches("D.GM_ENABLED = false", fs.read_file(WS .. "/common/arena_rules/dev_config.lua"), 1, true)
+    assert.are.equal(body, fs.read_file(WS .. "/common/arena_rules/dev_config.lua"))
+    assert.are.equal(body, fs.read_file(ROOT .. "/common/arena_rules/dev_config.lua"))
     assert_converged(ctx)
   end)
 

@@ -83,7 +83,6 @@ end
 function M.content(root, opts, environment)
   assert(present(environment.map_id) and present(environment.editor_cli), "缺少实机环境")
   assert(present(environment.sdk_version), "缺少实机 SDK 版本")
-  assert(opts.expect_mode == "dev" or opts.expect_mode == "prod", "缺少构建模式")
   local labels = {}
   for index, viewport in ipairs(opts.viewports or {}) do labels[index] = viewport.label end
   local probe = table.concat({ opts.fast and "tick" or opts.tier, opts.release_check and "goods" or "base",
@@ -91,9 +90,9 @@ function M.content(root, opts, environment)
   local files = inputs(root, opts)
   local viewport = opts.tier ~= "matrix" and environment.viewport or ""
   local sdk = environment.sdk_version
-  local digest = sha256.hex(json.encode({ probe, opts.expect_mode, environment.map_id,
+  local digest = sha256.hex(json.encode({ probe, "studio", environment.map_id,
     environment.editor_cli, sdk, viewport, files }))
-  return { digest = digest, files = files, probe = probe, tier = opts.tier, mode = opts.expect_mode,
+  return { digest = digest, files = files, probe = probe, tier = opts.tier, mode = "studio",
     map_id = environment.map_id, editor_cli = environment.editor_cli, viewports = labels, scenes = opts.scenes,
     viewport = viewport, sdk_version = sdk, release_check = opts.release_check, screenshot = opts.screenshot },
     sha256.hex(digest .. assert(seam.read_file(root .. "/" .. FORMULAS)))
@@ -117,7 +116,7 @@ function M.window_incomplete(trace)
     or (fresh_status ~= "" and not active_or_done) or (fresh ~= nil and fresh.hasRunBegin == false)
 end
 
-local function session(report, mode, seen)
+local function session(report, seen)
   local current = report.play_session
   assert(type(report.previous_session) == "string" and present(current) and not seen[current]
     and current ~= report.previous_session and current == report.final_session, "旧会话或中途切换")
@@ -126,14 +125,14 @@ local function session(report, mode, seen)
   assert(trace.playSession == current and trace.windowComplete == true and not M.window_incomplete(trace)
     and trace.freshness.hasRunBegin == true and trace.summary.errorCount == 0
     and trace.summary.warningCount == 0, "原始日志不属于已通过会话")
-  local dev = mode == "dev"
   local actual = (report.pointer or report).mode
-  assert(actual.server_gm_enabled == dev and actual.client_gm_enabled == dev, "构建模式错配")
+  assert(type(actual) == "table" and actual.server_is_studio == true and actual.client_is_studio == true,
+    "运行模式错配")
   return current
 end
 
 local function collect_sessions(content, report)
-  if content.tier ~= "matrix" then return { session(report, content.mode, {}) } end
+  if content.tier ~= "matrix" then return { session(report, {}) } end
   local sessions, seen = {}, {}
   for _, viewport in ipairs(content.viewports) do
     for _, scene in ipairs(content.scenes) do
@@ -141,7 +140,7 @@ local function collect_sessions(content, report)
       passed(round)
       assert(round.viewport == viewport and round.scene == scene and round.final_logs_ok == true
         and round.stop_ok == true, "画幅或场景未通过")
-      sessions[#sessions + 1] = session(round, content.mode, seen)
+      sessions[#sessions + 1] = session(round, seen)
     end
   end
   assert(#sessions > 0 and #sessions == #report.rounds, "画幅轮次错配")
@@ -160,8 +159,8 @@ function M.issue(content, raw)
   if content.release_check then
     assert(report.goods.ok == true and report.goods.total > 0, "商品探针缺失")
   end
-  if content.tier == "quick" and content.mode == "prod" then
-    assert(report.prod_boundary.ok == true, "缺少生产边界探针")
+  if content.tier == "quick" then
+    assert(type(report.gm_boundary) == "table" and report.gm_boundary.ok == true, "缺少主通道 GM 边界探针")
   end
   if content.screenshot then assert(#report.screenshots > 0, "缺少截图") end
   if content.tier == "pointer" then

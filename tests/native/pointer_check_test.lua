@@ -21,13 +21,12 @@ local function make_pointer_fake(extra)
 end
 
 describe("真实桌面指针抽检参数与纯函数映射", function()
-  it("CLI 支持 --tier pointer 与 --pointer-check 别名，拒绝生产模式与档位冲突并在帮助中写明语义", function()
+  it("CLI 支持 --tier pointer 与 --pointer-check 别名，拒绝档位冲突并在帮助中写明语义", function()
     local a = assert(smoke.parse_args({ "--tier", "pointer", "--timeout", "60" }))
     assert.are.equal("pointer", a.tier)
     local b = assert(smoke.parse_args({ "--pointer-check", "--allow-warnings" }))
     assert.are.equal("pointer", b.tier)
     assert.is_true(b.allow_warnings)
-    assert.is_nil(smoke.parse_args({ "--tier", "pointer", "--expect-mode", "prod" }))
     assert.is_nil(smoke.parse_args({ "--pointer-check", "--tier", "matrix" }))
     local help = smoke.usage()
     for _, needle in ipairs({ "--tier <quick|core|matrix|pointer>", "--pointer-check", "skipped", "SendInput", "退出码 0" }) do

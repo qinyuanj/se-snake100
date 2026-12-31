@@ -10,7 +10,11 @@ local Config, DevConfig, Formulas, EV = Kernel.Config, Kernel.DevConfig, Kernel.
 local FIXED_SEED, FIXED_STEP_S = 20261221, 1 / Config.TICK_RATE
 
 local function new_spawned_sim(opts, ctx)
-  local sim = Core.Simulation.new(opts or { seed = FIXED_SEED })
+  local merged = { seed = FIXED_SEED, gm_enabled = true }
+  if type(opts) == "table" then
+    for k, v in pairs(opts) do merged[k] = v end
+  end
+  local sim = Core.Simulation.new(merged)
   if ctx ~= nil then assert.is_true(sim:set_account_context("acc-1", ctx)) end
   sim:submit("acc-1", H.enter_message(1, "enter-1"), 1)
   sim:step()
@@ -51,17 +55,6 @@ local function send_gm(gm_remote, seq, action, fields)
 end
 
 describe("开发期 GM 权威操作", function()
-  local original_flag
-
-  before_each(function()
-    original_flag = DevConfig.GM_ENABLED
-    DevConfig.GM_ENABLED = true
-  end)
-
-  after_each(function()
-    DevConfig.GM_ENABLED = original_flag
-  end)
-
   it("开发态：积分与蛇节在 Tick 内改写回显、夹紧到上限 5129 与 512 节封顶", function()
     local sim = new_spawned_sim()
     local ev = assert(apply_gm(sim, 3, "score.set", { value = 555 }))
@@ -124,10 +117,21 @@ describe("开发期 GM 权威操作", function()
     end
     apply_gm(sim, 13, "skill.clear")
     assert.is_nil(sim:snapshot().snakes[1].held_skill)
-    DevConfig.GM_ENABLED = false
-    local before = sim:snapshot().snakes[1]
-    assert.is_nil(apply_gm(sim, 14, "score.set", { value = 555 }))
-    assert_score(sim, before.score, #before.segments)
+    for _, invalid_flag in ipairs({ false, "true", 1, {} }) do
+      local disabled = new_spawned_sim({ gm_enabled = invalid_flag })
+      local before = disabled:snapshot().snakes[1]
+      assert.is_nil(apply_gm(disabled, 3, "score.set", { value = 555 }))
+      assert_score(disabled, before.score, #before.segments)
+    end
+    local default_sim = Core.Simulation.new({ seed = FIXED_SEED })
+    default_sim:submit("acc-1", H.enter_message(1, "enter-d"), 1)
+    default_sim:step()
+    default_sim:submit("acc-1", H.select_color_message(2, "color-d", 3), 2)
+    default_sim:step()
+    default_sim:drain_events()
+    local def_before = default_sim:snapshot().snakes[1]
+    assert.is_nil(apply_gm(default_sim, 3, "score.set", { value = 555 }))
+    assert_score(default_sim, def_before.score, #def_before.segments)
   end)
 
   it("开发态：无敌锁只控制金钟罩且不混写出生保护，四条快捷指令均生效", function()
@@ -164,71 +168,115 @@ describe("GM 传输层防伪造", function()
     fake:uninstall()
   end)
 
-  it("开发构建注册独立 GM 通道，指令在 Tick 内生效并回显", function()
-    H.with_gm_enabled(function()
-      local gm_remote, gm_events = mount_gm_host(fake), {}
-      fake:remote(Protocol.CHANNELS.EVENT).OnClientEvent:Connect(function(payload)
-        for _, ev in ipairs(H.events_of_type(assert(Protocol.decode(payload)).events, EV.GM_INJECT)) do
-          gm_events[#gm_events + 1] = ev
-        end
-      end)
-      send_gm(gm_remote, 1, "score.set", { value = 555 })
-      HostH.advance_snapshots(fake, 1)
-      assert.is_true(#gm_events == 1 and gm_events[1].action == "score.set")
-      assert.are.equal(555, assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1].score)
-      for _, wire in ipairs({
-        { seq = 2, request_id = "bad-action", action = "bad action!" },
-        { seq = 3, request_id = "bad-val", action = "score.set", value = Protocol.LIMITS.MAX_GM_VALUE_ABS + 100 },
-        { seq = 4, request_id = "bad-field", action = "score.set", value = 100, unknown_field = true },
-      }) do
-        wire.version, wire.channel = Protocol.VERSION, Protocol.CHANNELS.COMMAND
-        wire.type = Protocol.MESSAGE_TYPES.GM_COMMAND
-        gm_remote:FireServer({ version = Protocol.VERSION, wire = wire })
+  it("Studio 试玩注册独立 GM 通道，指令在 Tick 内生效并回显", function()
+    fake.is_studio = true
+    local gm_remote, gm_events = mount_gm_host(fake), {}
+    fake:remote(Protocol.CHANNELS.EVENT).OnClientEvent:Connect(function(payload)
+      for _, ev in ipairs(H.events_of_type(assert(Protocol.decode(payload)).events, EV.GM_INJECT)) do
+        gm_events[#gm_events + 1] = ev
       end
-      HostH.advance_snapshots(fake, 1)
-      assert.are.equal(1, #gm_events)
-      assert.are.equal(555, assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1].score)
     end)
+    send_gm(gm_remote, 1, "score.set", { value = 555 })
+    HostH.advance_snapshots(fake, 1)
+    assert.is_true(#gm_events == 1 and gm_events[1].action == "score.set")
+    assert.are.equal(555, assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1].score)
+    for _, wire in ipairs({
+      { seq = 2, request_id = "bad-action", action = "bad action!" },
+      { seq = 3, request_id = "bad-val", action = "score.set", value = Protocol.LIMITS.MAX_GM_VALUE_ABS + 100 },
+      { seq = 4, request_id = "bad-field", action = "score.set", value = 100, unknown_field = true },
+    }) do
+      wire.version, wire.channel = Protocol.VERSION, Protocol.CHANNELS.COMMAND
+      wire.type = Protocol.MESSAGE_TYPES.GM_COMMAND
+      gm_remote:FireServer({ version = Protocol.VERSION, wire = wire })
+    end
+    HostH.advance_snapshots(fake, 1)
+    assert.are.equal(1, #gm_events)
+    assert.are.equal(555, assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1].score)
+  end)
+
+  it("非 Studio（false / 缺失 / 抛错 / 非布尔真值）不注册 GM 通道与事件，伪造指令零改写且正常转向不受影响", function()
+    for _, mode in ipairs({ "false", "missing", "error", "str_true", "num_one", "table" }) do
+      ServerApp.Host.dispose()
+      fake:uninstall()
+      fake = HostH.new_fake_host()
+      if mode == "missing" then
+        fake.run_service.IsStudio = nil
+      elseif mode == "error" then
+        fake.run_service.IsStudio = function() error("studio probe failed") end
+      elseif mode == "str_true" then
+        fake.run_service.IsStudio = function() return "true" end
+      elseif mode == "num_one" then
+        fake.run_service.IsStudio = function() return 1 end
+      elseif mode == "table" then
+        fake.run_service.IsStudio = function() return {} end
+      end
+      fake:install()
+      assert.is_true(ServerApp.Host.mount())
+      assert.is_nil(fake.remote_events[DevConfig.GM_CHANNEL])
+      HostH.enter_and_select(fake, fake.local_player, 1, 3)
+      HostH.advance_snapshots(fake, 1)
+      local gm_sig = fake.local_player:GetCustomEventSignal(Config.EVENTS.GM)
+      assert.are.equal(0, gm_sig:listener_count())
+      local before = assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1]
+      gm_sig:Fire({ action = "score.set", value = 555 })
+      HostH.send_command_as(fake, fake.local_player, H.gm_message(3, "forge-" .. mode, "score.set", { value = 555 }))
+      HostH.advance_snapshots(fake, 1)
+      local after_forge = assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1]
+      assert.are.equal(before.score, after_forge.score)
+      local h0 = after_forge.heading_rad
+      HostH.send_command_as(fake, fake.local_player, H.direction_message(3, -math.sin(h0), math.cos(h0)))
+      HostH.advance_snapshots(fake, 1)
+      local after_turn = assert(HostH.latest_snapshot_any(fake, fake.local_player)).snakes[1]
+      assert.is_true(after_turn.heading_rad ~= h0)
+    end
+
+    ServerApp.Host.dispose()
+    fake:uninstall()
+    fake = HostH.new_fake_host({ is_studio = true })
+    fake.services.RunService = nil
+    fake:install()
+    local ok, err = ServerApp.Host.mount()
+    assert.is_false(ok)
+    assert.are.equal("run_service_unavailable", err)
+    assert.is_nil(fake.remote_events[DevConfig.GM_CHANNEL])
   end)
 end)
 
 describe("R1事件：权威事件队列与广播分包不丢事件", function()
   it("R1事件：24 条 12 节蛇同拍阵亡的全部领域事件均可从公开队列取走", function()
-    H.with_gm_enabled(function()
-      local count, spawns = 24, {}
-      for i = 1, count do
-        spawns[i] = {
-          account_id = "acc-burst-" .. i, x_m = -80 + ((i - 1) % 6) * 8,
-          y_m = -30 + ((i - 1) // 6) * 20, heading_rad = 0, color_index = (i % 12) + 1,
-        }
-      end
-      local sim = Core.Simulation.new({ seed = FIXED_SEED, rng = H.build_rng(spawns), npc_enabled = false })
-      H.spawn_all(sim, spawns)
-      for i, sp in ipairs(spawns) do
-        assert.is_true(sim:submit_gm(sp.account_id, H.gm_message(i, "gm-" .. i, "score.set", { value = 120 }), 2))
-      end
-      assert.are.equal(2, sim:step())
-      assert.are.equal(count, #sim:drain_events())
-      for i, sp in ipairs(spawns) do
-        assert.is_true(sim:submit_gm(sp.account_id, H.gm_message(100 + i, "gm-k-" .. i, "quick.kill"), 3))
-      end
-      assert.are.equal(3, sim:step())
-      local evs = sim:drain_events()
-      assert.are.same({}, sim:snapshot().snakes)
-      for _, sp in ipairs(spawns) do assert.is_not_nil(assert(sim:snapshot(sp.account_id).local_player).revive) end
-      local exp_drops = count * Formulas.deathFood10DropCount(12, 0)
-      assert.are.same(
-        { count, count, exp_drops, count * 2 + exp_drops },
-        { #H.events_of_type(evs, EV.DEATH), #H.events_of_type(evs, EV.GM_INJECT), count_food10_drops(evs), #evs }
-      )
-    end)
+    local count, spawns = 24, {}
+    for i = 1, count do
+      spawns[i] = {
+        account_id = "acc-burst-" .. i, x_m = -80 + ((i - 1) % 6) * 8,
+        y_m = -30 + ((i - 1) // 6) * 20, heading_rad = 0, color_index = (i % 12) + 1,
+      }
+    end
+    local sim = Core.Simulation.new({ seed = FIXED_SEED, rng = H.build_rng(spawns), npc_enabled = false, gm_enabled = true })
+    H.spawn_all(sim, spawns)
+    for i, sp in ipairs(spawns) do
+      assert.is_true(sim:submit_gm(sp.account_id, H.gm_message(i, "gm-" .. i, "score.set", { value = 120 }), 2))
+    end
+    assert.are.equal(2, sim:step())
+    assert.are.equal(count, #sim:drain_events())
+    for i, sp in ipairs(spawns) do
+      assert.is_true(sim:submit_gm(sp.account_id, H.gm_message(100 + i, "gm-k-" .. i, "quick.kill"), 3))
+    end
+    assert.are.equal(3, sim:step())
+    local evs = sim:drain_events()
+    assert.are.same({}, sim:snapshot().snakes)
+    for _, sp in ipairs(spawns) do assert.is_not_nil(assert(sim:snapshot(sp.account_id).local_player).revive) end
+    local exp_drops = count * Formulas.deathFood10DropCount(12, 0)
+    assert.are.same(
+      { count, count, exp_drops, count * 2 + exp_drops },
+      { #H.events_of_type(evs, EV.DEATH), #H.events_of_type(evs, EV.GM_INJECT), count_food10_drops(evs), #evs }
+    )
   end)
 
   it("R1事件：宿主把单拍超过 128 条事件拆成多条合法 EVENT 消息并递增 seq", function()
-    local fake = HostH.new_fake_host()
+    local fake = HostH.new_fake_host({ is_studio = true })
     ServerApp.Host.dispose()
     fake:install()
-    local ok, err = pcall(H.with_gm_enabled, function()
+    local ok, err = pcall(function()
       local gm_remote, iv = mount_gm_host(fake), Protocol.SNAPSHOT.INTERVAL_TICKS
       local snap_msg = assert(HostH.latest_snapshot_any(fake, fake.local_player))
       send_gm(gm_remote, 3, "score.set", { value = 2000 })

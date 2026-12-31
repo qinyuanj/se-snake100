@@ -24,7 +24,7 @@ function Simulation.new(options)
   options = options or {}
   return setmetatable({
     _state = State.new({ seed = options.seed, rng = options.rng, npc_enabled = options.npc_enabled }),
-    _commands = Commands.new(),
+    _commands = Commands.new({ gm_enabled = options.gm_enabled == true }),
     _events = Events.new_queue(),
   }, Simulation)
 end

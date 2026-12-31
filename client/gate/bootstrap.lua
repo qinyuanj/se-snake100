@@ -67,6 +67,12 @@ local function get_service(name)
   return ok and svc or nil
 end
 
+local function is_studio_run(run_service)
+  if run_service == nil then return false end
+  local ok, value = pcall(function() return run_service:IsStudio() end)
+  return ok and value == true
+end
+
 local function safe_connect(sig, cb)
   if sig == nil or sig.Connect == nil then return nil end
   local ok, conn = pcall(sig.Connect, sig, function(...) pcall(cb, ...) end)
@@ -2158,6 +2164,7 @@ end
 ---@field local_account_id string?
 ---@field gm_remote ClientBootstrapRemoteEvent?
 ---@field gm_seq integer
+---@field gm_enabled boolean
 ---@field control_error string?
 ---@field init_error string?
 ---@field project_modal boolean?
@@ -2386,7 +2393,7 @@ local ClientSessionRoot = Spoke.Epoch.extend("ClientSessionRoot", {
     builder:use(s.channel)
     s.command_remote = mount_remote(CH.COMMAND)
     if type(s.command_remote.FireServer) ~= "function" then mount(nil, "remote_event_unavailable") end
-    if Kernel.DevConfig.GM_ENABLED == true then s.gm_remote = mount_remote(DEV_GM_CHANNEL) end
+    if s.gm_enabled then s.gm_remote = mount_remote(DEV_GM_CHANNEL) end
     local aid = root.options.local_account_id
     if aid == nil then
       aid = resolve_local_account_id()
@@ -2543,7 +2550,7 @@ function Bootstrap.init(options)
   options = type(options) == "table" and options or {}
   ---@type ClientBootstrapSession
   local s = {
-    channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0,
+    channel = channel, cleanups = {}, sync_rev = Spoke.State.new(0), visual_attached = false, gm_seq = 0, gm_enabled = is_studio_run(rs),
     pending_controls = {}, control_pass = 0, disabled_core_gui_mask = (1 << #DISABLED_CORE_GUI) - 1,
     clock_s = 0, last_input_throttle_ms = 0, last_input_seq = 0, last_snap_interval_ms = 0,
     snap_recv_count = 0, spawn_create_unit_base = 0, spawn_create_unit_count = 0,
@@ -2648,11 +2655,11 @@ function Bootstrap.send(message)
   return active_session.channel:send(active_session.command_remote, message)
 end
 
--- 开发期 GM 指令下发：走独立的开发通道，生产构建直接拒绝。
+-- 编辑器试玩期 GM 指令下发：走独立 GM 通道，非 Studio 环境直接拒绝。
 function Bootstrap.send_gm(fields)
   local s = active_session
   if s == nil then return false, "not_initialized" end
-  if Kernel.DevConfig.GM_ENABLED ~= true then return false, "gm_disabled" end
+  if not s.gm_enabled then return false, "gm_disabled" end
   if s.gm_remote == nil then return false, "gm_unavailable" end
   s.gm_seq = s.gm_seq + 1
   local payload = {}
@@ -2924,7 +2931,7 @@ install_auto_mount = function(builder, s, store)
     { key = "leaderboard_toggle", create = function(_, f) return create_leaderboard_toggle(s, f) end, control = true },
     { key = "combat_banner", create = create_combat_banner, control = true, banner = true },
   }
-  if Kernel.DevConfig.GM_ENABLED == true then slots[#slots + 1] = { key = "gm_panel", create = create_gm_panel } end
+  if s.gm_enabled then slots[#slots + 1] = { key = "gm_panel", create = create_gm_panel } end
 
   local function try_mount(key, fn)
     local ok, err = pcall(dock.call, dock, key, Spoke.LambdaEpoch.new(fn))

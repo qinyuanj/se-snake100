@@ -38,8 +38,8 @@ local function new_env(max_retries, preload)
   local revives = ds:GetOrderedDataStore("snake_revives", "global")
   local ports = {
     account_store = { get_async = bind(acc.GetAsync, acc), update_async = bind(acc.UpdateAsync, acc) },
-    kills_store = { set_async = bind(kills.SetAsync, kills), list_async = bind(visit_sorted, kills) },
-    revives_store = { set_async = bind(revives.SetAsync, revives), list_async = bind(visit_sorted, revives) },
+    kills_store = { update_async = bind(kills.UpdateAsync, kills), list_async = bind(visit_sorted, kills) },
+    revives_store = { update_async = bind(revives.UpdateAsync, revives), list_async = bind(visit_sorted, revives) },
     max_retries = max_retries,
   }
   local p = ServerApp.Persistence.new(ports)
@@ -186,17 +186,17 @@ describe("server.gate Persistence 持久化端口与重试", function()
     local p, acc, kills, revives = new_env(1, "acc-1")
     run_deltas(p, { { KILLS, "acc-1", 2, nil, 2 } })
     same({ 2, 2 }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
-    revives.set_failures = 2
+    revives.update_failures = 2
     local r_ok, r_tot, r_err = p:record_leaderboard_delta(REVIVES, "acc-1", 1)
-    local set_errs = 0
+    local project_errs = 0
     for _, e in ipairs(p:get_errors()) do
-      if e.op == "ordered_set_async" then set_errs = set_errs + 1 end
+      if e.op == "ordered_update_async" then project_errs = project_errs + 1 end
     end
     assert.is_nil(revives.data["acc-1"])
     same({ false, 1, "string", 2, 1 }, {
-      r_ok, r_tot, type(r_err), set_errs, acc.data["acc-1"].lifetime_revive_count,
+      r_ok, r_tot, type(r_err), project_errs, acc.data["acc-1"].lifetime_revive_count,
     })
-    local sync_ok = p:set_leaderboard_value(REVIVES, "acc-1", 1)
+    local sync_ok = p:sync_leaderboard_value(REVIVES, "acc-1", 1)
     same({ true, 1 }, { sync_ok, revives.data["acc-1"] })
 
     local pc, ac, kc = new_env(1, "acc-1")
@@ -242,12 +242,12 @@ describe("server.gate Persistence 持久化端口与重试", function()
 
     local ip, ia, ik = new_env(1, "acc-1")
     local did, one = "ld:run1:kills:10:acc-1:1", { { rank = 1, account_id = "acc-1", value = 1 } }
-    ik.set_failures = 10
+    ik.update_failures = 10
     local f_ok, f_tot, f_err = ip:record_leaderboard_delta(KILLS, "acc-1", 1, did)
     assert.is_nil(ik.data["acc-1"])
     same({ false, 1, "string", 1 }, { f_ok, f_tot, type(f_err), ia.data["acc-1"].lifetime_kill_count })
     assert_board(ip, KILLS, 0, {})
-    ik.set_failures = 0
+    ik.update_failures = 0
     ia.on_call = function(op, key)
       if op == "UpdateAsync" and key ~= "acc-1" then ia.update_failures = 1 end
     end
@@ -284,6 +284,54 @@ describe("server.gate Persistence 持久化端口与重试", function()
     chk_k(mp, ma, mk, 2, 2)
     same({ 2, 2 }, { ma.data["acc-1"].lifetime_revive_count, mr.data["acc-1"] })
     assert_board(mp, REVIVES, 2, { { rank = 1, account_id = "acc-1", value = 2 } })
+  end)
+
+  it("榜单投影只抬升，跨房迟到写回与低值不覆盖较新分数", function()
+    local ds = FakeServices.DataStoreService.new()
+    local acc = ds:GetDataStore("snake_accounts", "global")
+    local kills = ds:GetOrderedDataStore("snake_kills", "global")
+    local function make_ports(update)
+      return {
+        account_store = { get_async = bind(acc.GetAsync, acc), update_async = bind(acc.UpdateAsync, acc) },
+        kills_store = { update_async = update, list_async = bind(visit_sorted, kills) },
+      }
+    end
+    local yielded = false
+    local old_update = function(store, key, transform)
+      if not yielded then
+        yielded = true
+        coroutine.yield("old-room-projection")
+      end
+      return store:UpdateAsync(key, transform)
+    end
+    local old_room = ServerApp.Persistence.new(make_ports(bind(old_update, kills)))
+    local new_room = ServerApp.Persistence.new(make_ports(bind(kills.UpdateAsync, kills)))
+    ok_t(old_room:load_account("acc-1"))
+    ok_t(new_room:load_account("acc-1"))
+    local late = coroutine.create(function()
+      local ok, total = old_room:record_leaderboard_delta(KILLS, "acc-1", 2, "old-room-delta")
+      same({ true, 2 }, { ok, total })
+    end)
+    assert.is_true(coroutine.resume(late))
+    assert.are.equal("suspended", coroutine.status(late))
+    same({ 2, nil }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
+    ok_t(new_room:record_leaderboard_delta(KILLS, "acc-1", 1, "new-room-delta"))
+    same({ 3, 3 }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
+    local version = kills.versions["acc-1"]
+    assert.is_true(coroutine.resume(late))
+    assert.are.equal("dead", coroutine.status(late))
+    ok_t(old_room:sync_leaderboard_value(KILLS, "acc-1", 1))
+    same({ 3, 3, version }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"], kills.versions["acc-1"] })
+    assert_board(old_room, KILLS, 2, {
+      { rank = 1, account_id = "acc-1", value = 3 },
+    })
+
+    kills.data["corrupt"] = 2.5
+    ok_t(new_room:load_account("corrupt"))
+    local sync_ok, sync_err = new_room:sync_leaderboard_value(KILLS, "corrupt", 5)
+    assert.is_false(sync_ok)
+    assert.is_truthy(sync_err:find("invalid_leaderboard_value", 1, true))
+    eq(2.5, kills.data["corrupt"])
   end)
 
   it("经 Host 门面读取旧档并保持 v3 复活商城条目顺序与购买落盘", function()

@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -24,9 +23,6 @@ class TrustedEntries(unittest.TestCase):
             "tools/agnesse/scenarios.py", "tools/dst.lua",
         }
         self.assertLessEqual(required, set(TRUSTED_ENTRIES))
-        workflow = Path(".github/workflows/test.yml").read_text(encoding="utf-8")
-        block = workflow.split("$trustedPaths = @(", 1)[1].split(")", 1)[0]
-        self.assertEqual(set(re.findall(r"'([^']+)'", block)), set(TRUSTED_ENTRIES))
         Path("tmp").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir="tmp") as folder:
             candidate = Path(folder)

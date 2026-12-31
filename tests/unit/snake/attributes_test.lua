@@ -17,7 +17,7 @@ local function spawn_one(sim, acc, levels)
 end
 
 local function make_sim(pickups, levels, rng_opts)
-  local sim = Core.Simulation.new({ rng = H.build_rng({ ORIGIN }, pickups, rng_opts) })
+  local sim = Core.Simulation.new({ rng = H.build_rng({ ORIGIN }, pickups, rng_opts), gm_enabled = true })
   return sim, spawn_one(sim, "acc-1", levels)
 end
 

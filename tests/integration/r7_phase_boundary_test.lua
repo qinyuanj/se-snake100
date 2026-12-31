@@ -5,7 +5,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local FakeRng = require("tests.support.fake_rng")
 local H = require("tests.support.arena_test_helpers")
 
-local Config, DevConfig, EV, SK = Kernel.Config, Kernel.DevConfig, Protocol.EVENT_TYPES, Protocol.SKILLS
+local Config, EV, SK = Kernel.Config, Protocol.EVENT_TYPES, Protocol.SKILLS
 local FIXED_SEED, TICK_RATE, BASE_STEP_M = 20261220, Config.TICK_RATE, H.BASE_STEP_M
 local HALF_W, HALF_H, dist = Config.ARENA.WIDTH_M / 2, Config.ARENA.HEIGHT_M / 2, H.distance_between
 local SAFE_MIN_X, NAT_M = -HALF_W + Config.SPAWN.BOUNDARY_MARGIN_M, Config.NATURAL_SPAWN_POOL.BOUNDARY_MARGIN_M
@@ -36,7 +36,7 @@ end
 
 local function new_phase8_world(roll)
   local rng = FakeRng.scripted()
-  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = true }), rng)
+  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = true, gm_enabled = true }), rng)
   drv:push_spawn(-80, -80, 0)
   drv:spawn("r7-world-anchor", 1, 1)
   step_evs(drv)
@@ -155,17 +155,6 @@ local function track_phase8_placed(roll, skill, kind, end_tick, on_tick)
 end
 
 describe("R7 阶段⑧首效拍与计时边界", function()
-  local original_gm
-
-  before_each(function()
-    original_gm = DevConfig.GM_ENABLED
-    DevConfig.GM_ENABLED = true
-  end)
-
-  after_each(function()
-    DevConfig.GM_ENABLED = original_gm
-  end)
-
   it("NPC 第 1 拍阶段⑧出生的 3 秒出生保护覆盖第 2～91 拍并在第 92 拍解除", function()
     local last_t = 1 + H.SPAWN_PROTECTION_TICKS
     local _, pos = probe_npc(nil, { last_t, last_t + 1 }, nil)

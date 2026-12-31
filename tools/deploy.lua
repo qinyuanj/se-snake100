@@ -7,10 +7,10 @@ local exit_code = seam.exit_code
 local M = {}
 
 local REALMS, REALM_SET = { "client", "common", "server" }, { client = true, common = true, server = true }
-local DEV_CONFIG_REL, LOG_MAX_BYTES, LOG_MAX_AGE_SEC = "common/arena_rules/dev_config.lua", 512 * 1024, 4 * 3600
+local LOG_MAX_BYTES, LOG_MAX_AGE_SEC = 512 * 1024, 4 * 3600
 local REASON_LABEL = { size = "超过 512KB", age = "超过 4 小时未写入" }
 local FLAG_MAP = {
-  ["--apply"] = "apply", ["--allow-delete"] = "allow_delete", ["--clean"] = "clean", ["--dev"] = "dev",
+  ["--apply"] = "apply", ["--allow-delete"] = "allow_delete", ["--clean"] = "clean",
 }
 
 local function is_lua(name)
@@ -25,34 +25,26 @@ local function brief(paths)
   return table.concat(head, ", ")
 end
 
-local function build_plan(ctx, clean, dev)
+local function build_plan(ctx, clean)
   local fs, root, ws = ctx.fs, ctx.root, ctx.ws
   if not fs.is_dir(ws) then error("编辑器宿主目录不存在（缺 " .. tostring(ws) .. "）", 0) end
   local ch = { add = {}, change = {}, delete = {}, unchanged = 0 }
-  local p = { root = root, ws = ws, clean = clean, dev = dev == true, changes = ch,
+  local p = { root = root, ws = ws, clean = clean, changes = ch,
     deletes = {}, writes = {}, ensure_dirs = {}, empty_dir_roots = {} }
   local function del(rel, path, dir)
     local d = rel .. (dir and "/" or "")
     p.deletes[#p.deletes + 1], ch.delete[#ch.delete + 1] = { rel = d, path = path, dir = dir == true }, d
   end
-  if not clean and p.dev then
-    local body = fs.read_file(root .. "/" .. DEV_CONFIG_REL)
-    if body == nil then error("读不出开发期配置: " .. DEV_CONFIG_REL, 0) end
-    local patched, n = body:gsub("GM_ENABLED = false", "GM_ENABLED = true", 1)
-    if n ~= 1 then error("宿主配置缺少唯一的 GM_ENABLED = false 行", 0) end
-    p.dev_body = patched
-  end
   local function sync_file(rel, src, dst, exists)
-    local ov = (p.dev and rel == DEV_CONFIG_REL) and p.dev_body or nil
     if exists then
-      local sb, db = ov or fs.read_file(src), fs.read_file(dst)
+      local sb, db = fs.read_file(src), fs.read_file(dst)
       if sb == nil or db == nil then error("无法比较文件: " .. rel, 0) end
       if sb == db then
         ch.unchanged = ch.unchanged + 1
         return
       end
     end
-    p.writes[#p.writes + 1] = { rel = rel, src = src, dst = dst, body = ov }
+    p.writes[#p.writes + 1] = { rel = rel, src = src, dst = dst }
     table.insert(exists and ch.change or ch.add, rel)
   end
   for _, r in ipairs(REALMS) do
@@ -110,7 +102,7 @@ local function build_plan(ctx, clean, dev)
 end
 
 function M.plan(ctx, opts)
-  local ok, res = pcall(build_plan, ctx, opts and opts.clean == true, opts and opts.dev == true)
+  local ok, res = pcall(build_plan, ctx, opts and opts.clean == true)
   if not ok then return nil, tostring(res) end
   return res
 end
@@ -156,7 +148,7 @@ local function mutate(p, ctx, lines)
     if not ok then error("写入失败: " .. w.rel .. "（" .. tostring(werr) .. "）", 0) end
   end
   if #p.writes > 0 then lines[#lines + 1] = "已写入 " .. #p.writes .. " 个文件" end
-  local after, err = M.plan(ctx, { clean = false, dev = p.dev == true })
+  local after, err = M.plan(ctx, { clean = false })
   if not after then error("部署后校验失败：" .. tostring(err), 0) end
   local c = after.changes
   if #c.add + #c.change + #c.delete == 0 then return end
@@ -237,14 +229,14 @@ function M.default_fs()
   }
 end
 
-function M.usage() return "用法: lua tools/cli.lua deploy [--clean] [--apply] [--allow-delete] [--dev]\n" end
+function M.usage() return "用法: lua tools/cli.lua deploy [--clean] [--apply] [--allow-delete]\n" end
 
 function M.run(opts, ctx, out)
   local function fail_o(msg, code)
     out.err("deploy: " .. tostring(msg))
     return code
   end
-  local plan, err = M.plan(ctx, { clean = opts.clean, dev = opts.dev })
+  local plan, err = M.plan(ctx, { clean = opts.clean })
   if not plan then return fail_o(err, exit_code.FAILURE) end
   local c = plan.changes
   for _, it in ipairs({ { c.add, "新增" }, { c.change, "修改" }, { c.delete, "删除" } }) do
