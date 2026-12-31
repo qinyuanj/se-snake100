@@ -99,9 +99,9 @@ local Layout = {
   HUD_WIDTH = 348, HUD_PAD = 8, HUD_ROW_GAP = 8,
   HUD_BADGE_COLUMNS = 3, HUD_BADGE_ROWS = 2,
   TOGGLE_WIDTH = 160, TOGGLE_HEIGHT = 56, TOGGLE_MIN_WIDTH = 96, TOGGLE_MIN_HEIGHT = 40,
-  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 224, SKILL_BUTTON_MIN_SIZE = 120,
-  SKILL_CENTER_RIGHT = 224, SKILL_CENTER_BOTTOM = 204, SKILL_DISC_SIZE = 208, SKILL_ICON_SIZE = 144,
-  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4, LARGE_BUTTON_SIZE = 264,
+  JOYSTICK_SIZE = 160, JOYSTICK_MIN_SIZE = 120, SKILL_BUTTON_SIZE = 264, SKILL_BUTTON_MIN_SIZE = 120,
+  SKILL_CENTER_RIGHT = 248, SKILL_CENTER_BOTTOM = 296, SKILL_DISC_SIZE = 244, SKILL_ICON_SIZE = 220,
+  SKILL_CAPTION_HEIGHT = 56, SKILL_CAPTION_CHARS = 4, LARGE_BUTTON_SIZE = 296,
   OFFSET_LIMIT = 48, OFFSET_STEP = 16,
   SETTINGS_ROWS = 6, SETTINGS_MIN_HEIGHT = 28,
   GM_WIDTH = 440, GM_MIN_WIDTH = 280, GM_HEIGHT = 580,
@@ -315,7 +315,7 @@ local function hand_controls(frame)
   local pref = frame.preferences
   local mirrored = pref.handedness == "left"
   set_rect(frame.joystick, mirrored and sw - margin - joy or margin, sh - bmargin - joy, joy, joy)
-  local base = math.max(action_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
+  local base = math.max(frame.core_scale, Layout.SKILL_BUTTON_MIN_SIZE / Layout.SKILL_BUTTON_SIZE)
   local scale = pref.skill_button_size == "large" and base * Layout.LARGE_BUTTON_SIZE / Layout.SKILL_BUTTON_SIZE or base
   local side = round4(Layout.SKILL_BUTTON_SIZE * scale)
   frame.skill_caption_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Layout.MIN_FONT_SIZE)
@@ -332,7 +332,8 @@ local function hand_controls(frame)
   local anchor = round4(Layout.SKILL_CENTER_RIGHT * base)
   local cx = (mirrored and anchor or sw - anchor) + round4(shift.x * base)
   cx = math.max(margin + side / 2, math.min(sw - margin - side / 2, cx))
-  local cy = sh - math.max(round4(Layout.SKILL_CENTER_BOTTOM * base) - round4(shift.y * base), bmargin + side / 2)
+  local anchor_bottom = round4(Layout.SKILL_CENTER_BOTTOM * base)
+  local cy = sh - math.max(anchor_bottom - round4(shift.y * base), bmargin + side / 2)
   centered_square(frame.skill_button_disc, side, round4(Layout.SKILL_DISC_SIZE * scale))
   centered_square(frame.skill_button_icon, side, round4(Layout.SKILL_ICON_SIZE * scale))
   local pad = s4(Tokens.FONT_SIZE.SUBTITLE, frame.scale, Tokens.SPACE.LG)

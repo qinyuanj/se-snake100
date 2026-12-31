@@ -441,7 +441,7 @@ describe("真实引擎宿主接入与入口启动", function()
     snap(1, nil, SKILLS.INK_BOMB)
     local button = skill_btn()
     ok_t(js_enabled())
-    same({ 1584, 92, 224, 224 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    same({ 1540, 164, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
     expect_ui({ "btn_settings", VT_ON, "skill_cast_badge", true })
     click("btn_settings")
     expect_ui({
@@ -453,7 +453,7 @@ describe("真实引擎宿主接入与入口启动", function()
     click("btn_settings")
     expect_ui({ "pref_caption", { Visible = false, TouchEnabled = false }, "hud_card_bg", true })
     snap(2, nil, SKILLS.INK_BOMB)
-    same({ 1584, 92, 224, 224 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    same({ 1540, 164, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
     ok_t(skill_btn_ready())
     click("btn_settings")
     expect_ui({ "pref_caption_text", "纯图标" })
@@ -482,7 +482,7 @@ describe("真实引擎宿主接入与入口启动", function()
     })
     local count = #engine.created
     click("pref_size")
-    eq(264, skill_btn().Size.x)
+    eq(296, skill_btn().Size.x)
     click("pref_x_minus")
     click("pref_y_plus")
     click("pref_density")
@@ -495,7 +495,7 @@ describe("真实引擎宿主接入与入口启动", function()
     enter()
     expect_ui({ "pref_size_text", "技能键：大号", "pref_density_text", "信息：完整", "skill_cast_badge", false })
     local button = skill_btn()
-    same({ 1548, 56, 264, 264 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
+    same({ 1508, 132, 296, 296 }, { button.Position.x, button.Position.y, button.Size.x, button.Size.y })
     click("btn_settings")
     local speed, value = req("stat_speed_caption"), req("stat_speed_value")
     ok_t(speed.Position.y >= value.Position.y + value.Size.y)
@@ -510,7 +510,7 @@ describe("真实引擎宿主接入与入口启动", function()
     enter()
     click("pref_size")
     click("btn_settings")
-    eq(264, skill_btn().Size.x)
+    eq(296, skill_btn().Size.x)
   end)
 
   it("操作设置镜像切换真实摇杆来源，四向转向、左手施放、回中与键盘接管", function()
@@ -1601,34 +1601,40 @@ describe("真实引擎宿主接入与入口启动", function()
       SpeedBoots = boost, Giantize = boost, Vacuum = boost,
     }
     local scene, world, hud = req("skill_scene_1"), req("skill_scene_1_icon"), req("skill_cast_icon")
+    local hud_btn, hud_clip = req("skill_cast_button"), req("skill_cast_icon_clip")
     eq(0.5, scene.Anchor.x)
     eq(0, scene.Anchor.y)
     ok_t(scene.Size.x > 0 and scene.Size.x == scene.Size.y)
     local count, casts = #engine.nodes, collect_cmds(MSG.CAST_SKILL)
-    local function check_icon(node, skill)
+    local function check_icon(node, skill, mark_parent, origin)
+      local parent = mark_parent or node
+      local ox, oy = origin and origin.x or 0, origin and origin.y or 0
+      local prefix = node.Name .. "_mark_"
       eq(SKILL_UI[skill][2], node.Image, skill)
       eq(node.Size.x, node.Size.y)
       ok_t(node.Visible and node.Size.x > 0 and not node.TouchEnabled)
       same(rgba_t({ 255, 255, 255 }), node.Color)
-      local badge = req(node.Name .. "_mark_1")
+      local badge = req(prefix .. "1")
       eq("official://image/11018", badge.Image)
       same(rgba_t(colors[skill]), badge.Color, skill)
       local strokes = {}
       for _, layer in ipairs(engine.nodes) do
-        if layer.Parent == node and layer.Visible then
-          local size = node.Size.x
+        if layer.Parent == parent and layer.Visible and string.sub(layer.Name, 1, #prefix) == prefix then
+          local size, rx, ry = node.Size.x, layer.Position.x - ox, layer.Position.y - oy
           ok_t(not layer.TouchEnabled and layer.Size.x > 0 and layer.Size.y > 0)
-          ok_t(layer.Position.x >= 0 and layer.Position.x + layer.Size.x <= size)
-          ok_t(layer.Position.y >= 0 and layer.Position.y + layer.Size.y <= size)
+          ok_t(rx >= 0 and rx + layer.Size.x <= size)
+          ok_t(ry >= 0 and ry + layer.Size.y <= size)
           strokes[#strokes + 1] = string.format("%s:%.3f:%.3f:%.3f:%.3f", layer.Image,
-            layer.Position.x / size, layer.Position.y / size, layer.Size.x / size, layer.Size.y / size)
+            rx / size, ry / size, layer.Size.x / size, layer.Size.y / size)
         end
       end
-      ok_t(badge.Visible and badge.Parent == node and #strokes >= 3)
+      ok_t(badge.Visible and badge.Parent == parent and #strokes >= 3)
       return table.concat(strokes, ";")
     end
     eq("EUISceneNode", scene.unit_type)
     eq(scene, world.Parent)
+    eq(hud_btn, hud_clip.Parent)
+    eq(hud_clip, hud.Parent)
     local specs, seen = require("tests.support.skill_ui_expectations").list, {}
     for index, spec in ipairs(specs) do
       local seq, skill = index * 4, spec.id
@@ -1647,11 +1653,11 @@ describe("真实引擎宿主接入与入口启动", function()
       ok_t(scene.Position.y > 1)
       assert_skill_ui(skill)
       eq(shape, check_icon(world, skill))
-      eq(shape, check_icon(hud, skill))
+      eq(shape, check_icon(hud, skill, hud_btn, hud_clip.Position))
       local replacement = specs[index % #specs + 1].id
       snap(seq + 2, nil, replacement, nil, SNAP_DT)
       assert_skill_ui(replacement)
-      eq(check_icon(hud, replacement), check_icon(world, replacement))
+      eq(check_icon(hud, replacement, hud_btn, hud_clip.Position), check_icon(world, replacement))
       click_skill_btn()
       eq(replacement, casts[index].skill)
       ok_t(scene.Visible and hud.Visible)
@@ -3100,12 +3106,12 @@ describe("真实引擎宿主接入与入口启动", function()
     adv(0.91)
     ok_t(skill_btn_ready())
     eq(1, #casts, "不自动补发等待期间的操作")
-    local ready_y = req("skill_cast_icon").Position.y
+    local ready_y = req("skill_cast_icon_clip").Position.y
     key_down("Space")
     click_skill_btn()
     eq(2, #casts)
     ok_t(btn.Visible and not btn.TouchEnabled)
-    ok_t(req("skill_cast_icon").Position.y < ready_y, "空格提交同步下沉")
+    ok_t(req("skill_cast_icon_clip").Position.y < ready_y, "空格提交同步下沉")
     same(rgba_t(UiTokens.COLOR.HUD_ACCENT), btn.Color)
     snap(3, "revive")
     assert.is_false(req("skill_cast_wave").Visible or req("skill_cast_caption").Visible)

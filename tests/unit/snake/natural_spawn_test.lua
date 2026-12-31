@@ -1,4 +1,4 @@
--- server.arena 自然刷新池单测：刷新速率、16 种权重、100 硬上限相位与只读快照。
+-- server.arena 自然刷新池单测：刷新速率、16 种权重、200 硬上限相位与只读快照。
 local Core = require("server.arena.api")
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
@@ -62,7 +62,7 @@ local function consume_pickups(sim, target)
 end
 
 describe("server.arena 公开门面：NaturalSpawnPool / 自然刷新池", function()
-  it("按 tick 精确折算每秒 5 个：每 6 tick 新增 1 个，30 tick 共 5 个", function()
+  it("按 tick 精确折算每秒 10 个：每 3 tick 新增 1 个，30 tick 共 10 个", function()
     local sim = Core.Simulation.new({ seed = FIXED_SEED })
     for _, row in ipairs({ { TPS - 1, 0 }, { 1, 1 }, { Config.TICK_RATE - TPS, POOL.RATE_PER_S } }) do
       H.step_many(sim, row[1])
@@ -94,7 +94,7 @@ describe("server.arena 公开门面：NaturalSpawnPool / 自然刷新池", funct
     end
   end)
 
-  it("达到 100 硬上限停止新增，物品永不过期，移除空位后按刷新节奏继续补充", function()
+  it("达到 200 硬上限停止新增，物品永不过期，移除空位后按刷新节奏继续补充", function()
     local sim = Core.Simulation.new({ seed = FIXED_SEED, npc_enabled = false })
     H.step_many(sim, Config.TICK_RATE * (POOL.MAX_COUNT / POOL.RATE_PER_S))
     local first_id = sim:snapshot().pickups[1].entity_id
@@ -113,14 +113,14 @@ describe("server.arena 公开门面：NaturalSpawnPool / 自然刷新池", funct
     end
   end)
 
-  it("满池期间保持全局刷新相位，单空位按相位回填，双并存空位按 98→99→100 逐拍回填且旧 ID 不复活", function()
+  it("满池期间保持全局刷新相位，单空位按相位回填，双并存空位按 198→199→200 逐拍回填且旧 ID 不复活", function()
     local floats = pool_coords(-90.0, { { 0.0, 0.0 }, { 20.0, 0.0 }, { 20.0, 0.1 } }, {
       0.0, 0.0, 0.0, -90.0, -90.0, 0.0, 20.0, 0.0, -90.0, -90.0, -90.0, -90.0,
     })
     local sim = Core.Simulation.new({ rng = FakeRng.exact(floats), npc_enabled = false })
     for _, phase in ipairs({
-      { "acc-phase-1", 1, 903, 1, { { 904, 905, 99 }, { 906, 906, 100 } } },
-      { "acc-phase-2", 2, 909, 2, { { 910, 911, 98 }, { 912, 917, 99 }, { 918, 918, 100 } } },
+      { "acc-phase-1", 1, 901, 1, { { 902, 902, 199 }, { 903, 903, 200 } } },
+      { "acc-phase-2", 2, 907, 2, { { 908, 908, 198 }, { 909, 911, 199 }, { 912, 912, 200 } } },
     }) do
       H.step_to(sim, phase[3] - 1)
       assert.are.equal(POOL.MAX_COUNT, #sim:snapshot().pickups)
@@ -186,7 +186,7 @@ describe("server.arena 公开门面：NaturalSpawnPool / 自然刷新池", funct
     })
   end)
 
-  it("满池（100）封顶期间不消费随机数流，消耗空位后仅在下一个刷新相位重新消费", function()
+  it("满池（200）封顶期间不消费随机数流，消耗空位后仅在下一个刷新相位重新消费", function()
     local units = pool_coords(0.0, { { 0.5, 0.5 } }, { 0.5, 0.5, 0.5 })
     local rng = FakeRng.new({ int_default = 1, unit_values = units, unit_default = 0.0 })
     local sim = Core.Simulation.new({ rng = rng, npc_enabled = false })
@@ -195,10 +195,10 @@ describe("server.arena 公开门面：NaturalSpawnPool / 自然刷新池", funct
       assert_pool_rng(sim, rng, POOL.MAX_COUNT, POOL.MAX_COUNT, POOL.MAX_COUNT * 2)
     end
     sim:drain_events()
-    assert.are.equal(631, sim:snapshot().tick + 1)
-    eat_on_spawn(sim, "acc-cap-rng", 1, 631, 1)
+    assert.are.equal(616, sim:snapshot().tick + 1)
+    eat_on_spawn(sim, "acc-cap-rng", 1, 616, 1)
     local ic, fc = #rng.int_calls, #rng.float_calls
-    for _, seg in ipairs({ { 632, 635, POOL.MAX_COUNT - 1, 0, 0 }, { 636, 636, POOL.MAX_COUNT, 1, 2 } }) do
+    for _, seg in ipairs({ { 617, 617, POOL.MAX_COUNT - 1, 0, 0 }, { 618, 618, POOL.MAX_COUNT, 1, 2 } }) do
       for tick = seg[1], seg[2] do
         assert.are.equal(tick, sim:step())
         assert_pool_rng(sim, rng, seg[3], ic + seg[4], fc + seg[5])

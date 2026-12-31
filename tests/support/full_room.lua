@@ -1,4 +1,4 @@
--- 满员离线压测夹具：100 蛇 + 100 自然拾取物 + 300 爆出物 + 60 放置物。
+-- 满员离线压测夹具：100 蛇 + 满自然池（200）拾取物 + 300 爆出物 + 60 放置物。
 -- 负载观察走 sim:snapshot()；内部 state 仅用于满载装填与网格/NPC 热路径白盒。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
@@ -12,7 +12,9 @@ local Npc = require("server.arena.npc")
 
 local Config, KINDS = Kernel.Config, Protocol.PICKUP_KINDS
 local NATURAL_POOL = Protocol.PICKUP_POOLS.NATURAL
-local SNAKE_COUNT, NATURAL_COUNT, DROP_COUNT, PLACED_PER_KIND = 100, 100, 300, 20
+local SNAKE_COUNT, PLACED_PER_KIND = 100, 20
+local DROP_COUNT = assert(math.tointeger(Config.DROP_POOL.SOFT_CAP))
+local NATURAL_COUNT = assert(math.tointeger(Config.NATURAL_SPAWN_POOL.MAX_COUNT))
 local PICKUP_KINDS = {
   KINDS.FOOD1, KINDS.FOOD3, KINDS.FOOD5, KINDS.SPEED_PICKUP, KINDS.SIZE_PICKUP, KINDS.MAGNET_PICKUP,
   KINDS.INK_BOMB, KINDS.FIRE_RING, KINDS.MUD_SWAMP, KINDS.AUTO_TURRET, KINDS.SCALPEL, KINDS.GOLDEN_BELL,

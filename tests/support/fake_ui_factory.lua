@@ -190,6 +190,15 @@ function Factory:create_image(name, options)
   return node
 end
 
+function Factory:create_clipping(name, options)
+  local node, opts = self:_create("EUIClippingNode", name, options)
+  node.ClippingImage = opts.image or "official://image/11018"
+  node.AlphaThreshold = type(opts.alpha_threshold) == "number" and opts.alpha_threshold or 0.05
+  node.Inverted, node.ClippingEnabled = opts.inverted == true, opts.enabled ~= false
+  node.TouchEnabled, node.SwallowTouchEnabled = false, false
+  return node
+end
+
 -- 与宿主一致：按钮是「EUIImage 色块 + 子 EUITextLabel」，文字由子标签承载。
 function Factory:create_button(name, options)
   local node, opts = self:_create("EUIImage", name, options)

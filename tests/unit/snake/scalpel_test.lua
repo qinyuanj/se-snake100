@@ -72,6 +72,10 @@ local function run_immunity(mode)
     { roll = ROLLS.SCALPEL, at_spawn = CASTER },
     { roll = ROLLS.GOLDEN_BELL, at_spawn = body_guard },
   } or { { roll = ROLLS.SCALPEL, at_spawn = CASTER } }
+  if not is_bell then
+    target.spawn_tick = prot_spawn
+    body_guard.spawn_tick = prot_spawn
+  end
   local spawns = is_bell and { CASTER, target, body_guard, control } or { CASTER, control, target, body_guard }
   local sim = Core.Simulation.new({ rng = H.build_rng(spawns, pickups) })
   local perm = { ["acc-target"] = { SNAKE_BODY = 2 }, ["acc-body-guard"] = { SNAKE_BODY = 2 } }

@@ -80,8 +80,8 @@ local function run_turret_compaction_case()
   local violations, ready_checks, died_t, died_by_t, pv_kept = {}, 0, nil, false, false
   for tick = 2, 220 do
     local before = drv.sim:snapshot()
-    if tick % 6 == 0 and tick <= 60 then
-      local s = H.find_snake_by_id(before, feed_ids[tick // 6])
+    if tick % H.NATURAL_SPAWN_INTERVAL_TICKS == 0 and tick <= 60 then
+      local s = H.find_snake_by_id(before, feed_ids[tick // H.NATURAL_SPAWN_INTERVAL_TICKS])
       if s ~= nil then drv:push_natural(s.x_m, s.y_m, H.ROLLS.AUTO_TURRET) end
     end
     if tick == 61 then
@@ -224,7 +224,7 @@ describe("R6阶段边界与生命周期行为", function()
     local r = run_turret_compaction_case()
     assert.is_true(r.t1_id ~= nil and r.t2_id ~= nil and r.i_pv ~= nil and r.i_t2 ~= nil and r.i_pv < r.i_t2)
     H.assert_fields(r, {
-      victim_died_tick = 94, victim_died_by_turret = true, pv_kept_on_death_tick = true, violations = {},
+      victim_died_tick = 109, victim_died_by_turret = true, pv_kept_on_death_tick = true, violations = {},
     }, "R6 炮台压缩不变量")
     assert.is_true(r.ready_checks >= 20)
   end)

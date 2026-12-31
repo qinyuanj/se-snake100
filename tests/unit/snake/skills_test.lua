@@ -53,11 +53,12 @@ local function stage_buff(skill, buff_field, extra_pickups, perm, step_m)
 end
 
 local function assert_buff_refresh(sim, skill, buff_field, full)
-  step_to(sim, NAT_INT * 2 + 1)
+  local cast_tick = NAT_INT + 2
+  step_to(sim, cast_tick + 5)
   local before = sim:snapshot().snakes[1]
   assert.are.equal(full - 5, before.buffs[buff_field])
   sim:drain_events()
-  cast_at(sim, "acc-1", 4, skill, NAT_INT * 2 + 2)
+  cast_at(sim, "acc-1", 4, skill, cast_tick + 6)
   local after = sim:snapshot().snakes[1]
   assert.is_true(math.type(after.buffs[buff_field]) == "integer" and after.buffs[buff_field] == full)
   assert.is_nil(after.held_skill)
@@ -112,18 +113,20 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
       { roll = ROLLS.FOOD1, x_m = 9.0, y_m = 0 },
     }, { MAGNET = 30 })
     step_to(sim, NAT_INT * 2)
-    assert.is_near(8.0, pickup_by_kind(sim:snapshot(), KINDS.SPEED_BOOTS).x_m, EPSILON)
+    assert.is_near(11.0, pickup_by_kind(sim:snapshot(), KINDS.SPEED_BOOTS).x_m, EPSILON)
     step_to(sim, NAT_INT * 2 + 1)
     assert.are.equal(SKILLS.GOLDEN_BELL, sim:snapshot().snakes[1].held_skill)
-    assert.is_near(8.0, pickup_by_kind(sim:snapshot(), KINDS.SPEED_BOOTS).x_m, EPSILON)
+    assert.is_near(11.0, pickup_by_kind(sim:snapshot(), KINDS.SPEED_BOOTS).x_m, EPSILON)
     sim:drain_events()
-    step_to(sim, NAT_INT * 3 + 3)
+    step_to(sim, NAT_INT * 3)
+    local scripted_food_id = assert(pickup_by_kind(sim:snapshot(), KINDS.FOOD1)).entity_id
+    step_to(sim, NAT_INT * 3 + 6)
     local fin = sim:snapshot()
     assert_fields(fin.snakes[1], {
       held_skill = SKILLS.GOLDEN_BELL, score = Config.SCORE.INITIAL + Config.FOOD.Food1.SCORE,
     })
-    assert.is_nil(pickup_by_kind(fin, KINDS.FOOD1))
-    assert.is_near(8.0, pickup_by_kind(fin, KINDS.SPEED_BOOTS).x_m, EPSILON)
+    assert.is_nil(H.find_pickup(fin, scripted_food_id))
+    assert.is_near(11.0, pickup_by_kind(fin, KINDS.SPEED_BOOTS).x_m, EPSILON)
     assert_fields(sim:drain_events()[1], {
       event_type = EVENTS.PICKUP, pickup_kind = KINDS.FOOD1, score_delta = Config.FOOD.Food1.SCORE,
     })
@@ -249,15 +252,15 @@ describe("server.arena 公开门面：技能持有与自身 Buff", function()
     }, { MAGNET = Config.ATTRIBUTES.MAGNET.MAX_BASE_TIERS })
     step_to(sim, NAT_INT * 3 + 2)
     local mid = sim:snapshot()
-    assert.is_near(16.0, pickup_by_kind(mid, KINDS.GOLDEN_BELL).x_m, EPSILON)
-    assert_fields(pickup_by_kind(mid, KINDS.DISGUISE_MINE), { x_m = near(28.0), y_m = near(0) })
+    assert.is_near(19.0, pickup_by_kind(mid, KINDS.GOLDEN_BELL).x_m, EPSILON)
+    assert_fields(pickup_by_kind(mid, KINDS.DISGUISE_MINE), { x_m = near(30.0), y_m = near(0) })
     assert.is_nil(mid.snakes[1].held_skill)
     sim:drain_events()
     step_to(sim, cast_tick + 19)
     local picked = sim:snapshot()
     assert.are.equal(SKILLS.GOLDEN_BELL, picked.snakes[1].held_skill)
     assert.is_nil(pickup_by_kind(picked, KINDS.GOLDEN_BELL))
-    assert_fields(pickup_by_kind(picked, KINDS.DISGUISE_MINE), { x_m = near(22.0), y_m = near(0) })
+    assert_fields(pickup_by_kind(picked, KINDS.DISGUISE_MINE), { x_m = near(23.0), y_m = near(0) })
     assert_fields(sim:drain_events()[1], { pickup_kind = KINDS.GOLDEN_BELL })
   end)
 

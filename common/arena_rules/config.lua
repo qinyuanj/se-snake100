@@ -115,7 +115,7 @@ local Config = freeze({
     ENEMY_MUD_SWAMP = { SPEED_MPS = 5, AFFECTS_OWNER = false, IMMUNE_DURING_GOLDEN_BELL = true },
   },
   NATURAL_SPAWN_POOL = {
-    RATE_PER_S = 5, MAX_COUNT = 100, BOUNDARY_MARGIN_M = 3, TOTAL_WEIGHT = 1000, ITEM_EXPIRES = false,
+    RATE_PER_S = 10, MAX_COUNT = 200, BOUNDARY_MARGIN_M = 3, TOTAL_WEIGHT = 1000, ITEM_EXPIRES = false,
     WEIGHTS = {
       Food1 = 350, Food3 = 200, Food5 = 100, Food10 = 0,
       SpeedPickup = 50, SizePickup = 50, MagnetPickup = 50,

@@ -435,16 +435,16 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
       if width == 1920 and height == 1080 then
         panel:advance_pulse(0.25)
-        assert.are.same({ x = 1584, y = 764, w = 224, h = 224 }, button)
-        assert.are.equal(700, badge.y)
-        assert.are.equal(208, nodes.skill_cast_disc:world_rect().w)
-        assert.are.equal(144, nodes.skill_cast_icon:world_rect().w)
+        assert.are.same({ x = 1540, y = 652, w = 264, h = 264 }, button)
+        assert.are.equal(588, badge.y)
+        assert.are.equal(244, nodes.skill_cast_disc:world_rect().w)
+        assert.are.equal(220, nodes.skill_cast_icon:world_rect().w)
       end
       if width == 1920 and height >= 1080 then
         assert.are.equal(32, caption.FontSize, tag)
         assert.are.equal(36, nodes.stat_score_value.FontSize, tag)
       end
-      if width == 1920 and height >= 1440 then assert.is_true(button.w >= 296, tag) end
+      if width == 1920 and height >= 1080 then assert.are.equal(264, button.w, tag) end
       assert.is_true(button.w >= 120, tag)
     end
     panel:dispose()
@@ -1139,7 +1139,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(rect.y + rect.h + 4 <= frame.skill_button_caption.y, "浮层须在技能名签上方留空 " .. sw .. "x" .. sh)
       assert.is_true(rect.w <= sw * 0.36 and rect.h <= sh * 0.47)
       if sw == 1920 and sh == 1080 then
-        assert.is_true(rect.w >= 560 and rect.h >= 480 and rect.y + rect.h <= sh - 380)
+        assert.is_true(rect.w >= 560 and rect.h >= 420 and rect.y + rect.h <= sh - 480)
       end
       assert.is_true(n.leaderboard_list:world_rect().h >= n.leaderboard_row_1_rank:world_rect().h)
       assert_text_fits(n.leaderboard_tab_kills, "人屠榜", 8)

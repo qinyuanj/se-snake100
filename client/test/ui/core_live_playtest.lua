@@ -74,6 +74,13 @@ local function hud_ok()
 end
 
 -- 遍历世界渲染单位并安全提取字段，避免单属性异常导致整单位丢失。
+-- 池化单位复用时会改变网格、颜色或透明度，或从点击前坐标瞬移；
+-- 仅用于非放置类特效判定，放置物单位另行绑定本次权威放置坐标以避免被移动的 Food5 误触发。
+local function same_visible_state(prev, cur)
+  return prev ~= nil and prev.mesh == cur.mesh and prev.r == cur.r and prev.g == cur.g and prev.b == cur.b
+    and prev.alpha == cur.alpha and dist2(prev.x, prev.z, cur.x, cur.z) <= 0.25
+end
+
 local function scan_units(visible_before, fn)
   local children, count, skin_zero = prop(world_service, "GetChildren") and world_service:GetChildren() or nil, 0, 0
   for _, u in ipairs(type(children) == "table" and children or {}) do
@@ -85,9 +92,11 @@ local function scan_units(visible_before, fn)
       if fn ~= nil and prop(u, "ModelVisible") ~= false then
         local p, s, c, uid = prop(u, "Position"), prop(u, "Scale"), prop(u, "ModelColor1"), prop(u, "UnitId")
         local key = uid ~= nil and tostring(uid) or tostring(u)
-        fn({ key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
+        local item = { key = key, mesh = mesh, skin = skin, alpha = prop(u, "ModelAlpha"),
           r = prop(c, "r"), g = prop(c, "g"), b = prop(c, "b"), x = prop(p, "x") or 0, z = prop(p, "z") or 0,
-          sx = prop(s, "x") or 0, newly_visible = visible_before == nil or not visible_before[key] })
+          sx = prop(s, "x") or 0 }
+        item.newly_visible = not same_visible_state(visible_before ~= nil and visible_before[key] or nil, item)
+        fn(item)
       end
     end
   end
@@ -114,8 +123,7 @@ local watch = { active = false, skill = nil, visible_before = {} }
 local function mc(i, id, rgb, tol) return i.mesh == "official://mesh/" .. id and color3_near(i, rgb, tol or 12) end
 
 local function match_world(skill, i, dx, dz, ch, sh)
-  local d2, u = dx * dx + dz * dz, WORLD_SKILLS[skill] and WORLD_SKILLS[skill].unit or nil
-  if u ~= nil then return i.mesh == u[2] and i.skin ~= PLACEHOLDER_SKIN and d2 <= 900 and u[1] or nil end
+  local d2 = dx * dx + dz * dz
   if skill == "InkBomb" then
     -- InkBomb 投掷距离为 20m，计入客户端发包到服务端执行的蛇体前移容差，统一用 30m 上限（d2 <= 900）。
     if mc(i, 59269, { 255, 72, 72 }) and d2 <= 900 then return "ink_ring" end
@@ -138,11 +146,41 @@ end
 
 local function scan_watch_world()
   if not watch.active or watch.skill == nil then return end
+  local sp, snap = WORLD_SKILLS[watch.skill], watch.snap
+  local unit_spec = sp and sp.unit or nil
   local counts, ch, sh = {}, math.cos(watch.heading_rad), math.sin(watch.heading_rad)
+  ---@type any
+  local best_unit = nil
+  local best_d2, best_fresh = 2.25, false
   local _, sz = scan_units(watch.visible_before, function(i)
-    local tag = i.newly_visible and match_world(watch.skill, i, i.x - watch.origin_x, i.z - watch.origin_y, ch, sh) or nil
-    if tag ~= nil then counts[tag], watch.obs[tag .. "_sample"] = (counts[tag] or 0) + 1, i end
+    if unit_spec ~= nil then
+      if snap.x_m ~= nil and snap.y_m ~= nil and i.mesh == unit_spec[2] and i.skin ~= PLACEHOLDER_SKIN
+        and (not unit_spec[3] or color3_near(i, VisualConfig.PALETTE[ctx.color_index].rgb, 8)) then
+        local d2 = dist2(i.x, i.z, snap.x_m, snap.y_m)
+        local prev = watch.visible_before[i.key]
+        local was_at_target = prev ~= nil and prev.mesh == i.mesh and dist2(prev.x, prev.z, snap.x_m, snap.y_m) <= 2.25
+        local fresh = prev == nil or prev.mesh ~= i.mesh or prev.r ~= i.r or prev.g ~= i.g or prev.b ~= i.b
+        local max_d2 = fresh and 2.25 or 1.0
+        if not was_at_target and d2 <= max_d2 then
+          if best_unit == nil or (fresh and not best_fresh) or (fresh == best_fresh and d2 < best_d2) then
+            best_unit, best_d2, best_fresh = i, d2, fresh
+          end
+        end
+      end
+    else
+      local tag = i.newly_visible and match_world(watch.skill, i, i.x - watch.origin_x, i.z - watch.origin_y, ch, sh) or nil
+      if tag ~= nil then counts[tag], watch.obs[tag .. "_sample"] = (counts[tag] or 0) + 1, i end
+    end
   end)
+  if unit_spec ~= nil and best_unit ~= nil then
+    local tag = unit_spec[1]
+    best_unit.newly_visible = true
+    counts[tag] = 1
+    local cur_best = watch.obs[tag .. "_best_d2"]
+    if cur_best == nil or best_d2 <= cur_best then
+      watch.obs[tag .. "_sample"], watch.obs[tag .. "_best_d2"] = best_unit, best_d2
+    end
+  end
   for tag, n in pairs(counts) do watch.obs[tag .. "_max"] = math.max(watch.obs[tag .. "_max"] or 0, n) end
   watch.obs.scan_count, watch.obs.max_skin_zero = watch.obs.scan_count + 1, math.max(watch.obs.max_skin_zero, sz)
 end
@@ -162,6 +200,9 @@ local listener = Bootstrap.on_message(function(msg)
         if ev.event_type == Protocol.EVENT_TYPES.SKILL_CAST and ev.entity_id == watch.local_entity_id
           and ev.skill == watch.skill then
           watch.cast_seen = true
+          -- 以权威施放事件的原点与朝向校正观察坐标系，避免客户端点击帧滞后使远端轨迹越出判定锥。
+          if type(ev.x_m) == "number" and type(ev.y_m) == "number" then watch.origin_x, watch.origin_y = ev.x_m, ev.y_m end
+          if type(ev.heading_rad) == "number" then watch.heading_rad = ev.heading_rad end
           take(sn, ev, { "radius_m", "length_m", "width_m" }, true)
         end
       end
@@ -311,21 +352,32 @@ for _, skill in ipairs(SKILL_ORDER) do
     watch = { active = true, skill = skill, local_entity_id = s and s.entity_id or nil,
       origin_x = s and s.x_m or 0, origin_y = s and s.y_m or 0, heading_rad = tonumber(s and s.heading_rad) or 0,
       visible_before = {}, cast_seen = false, snap = { owner_ok = false }, obs = { scan_count = 0, max_skin_zero = 0 } }
-    scan_units(nil, function(i) watch.visible_before[i.key] = true end)
+    scan_units(nil, function(i) watch.visible_before[i.key] = i end)
     if skill == "Giantize" and s ~= nil then
       local hb = find_unit_near(s.x_m, s.y_m, 25, HEAD_MESH_ID, false)
       c.g_sx, c.g_cam = hb and hb.sx, cam_dist(Bootstrap.view())
     end
     local view = Bootstrap.view()
     c["tick_" .. skill] = view and view.latest_tick or 0
+    c["seq_" .. skill] = s and s.skill_cast_seq or 0
     PH.log_node_geom("skill_cast_button", TF.findNode("skill_cast_button"))
     local clicked = TF.safeClick(r, "skill_cast_button")
     r:assert(skill .. "_cast_clicked", clicked == true)
   end, 0.25)
   add_wait("cleared_" .. skill, function(s)
-    return s.held_skill == nil and core_gui_enabled("JumpButton") == false
-      and not node_visible("skill_cast_button") and not node_visible("skill_cast_icon")
-      and not node_visible("skill_cast_caption")
+    -- 自然刷新池更密集时，施放清空后可能立刻自动吸附新技能；以权威施放序号递增确认消耗，
+    -- 再核对 HUD 与当前手持态一致（空手隐藏，持新技能显示对应图标与名签）。
+    if s == nil or (s.skill_cast_seq or 0) <= (ctx["seq_" .. skill] or 0) or core_gui_enabled("JumpButton") ~= false then
+      return false
+    end
+    if s.held_skill == nil then
+      return not node_visible("skill_cast_button") and not node_visible("skill_cast_icon")
+        and not node_visible("skill_cast_caption")
+    end
+    local ui = SKILL_UI[s.held_skill]
+    return ui ~= nil and node_visible("skill_cast_button") and node_visible("skill_cast_icon")
+      and prop(TF.findNode("skill_cast_icon"), "Image") == ui[2]
+      and text_has("skill_cast_caption", ui[1]) and node_visible("skill_cast_caption")
   end, 3, 0.15, true)
   add_run("verify_" .. skill, function(r, c)
     local view, key = Bootstrap.view(), BUFF_KEYS[skill]
@@ -356,7 +408,7 @@ for _, skill in ipairs(SKILL_ORDER) do
         and (not sp.dims or (near_val(snap.length_m, sp.dims[1]) and near_val(snap.width_m, sp.dims[2])))
         and (not sp.disguise or snap.disguise_as == sp.disguise)
         and (not sp.unit or (u ~= nil and u.newly_visible and u.mesh == sp.unit[2] and u.skin ~= PLACEHOLDER_SKIN
-          and snap.x_m ~= nil and dist2(u.x, u.z, snap.x_m, snap.y_m) <= 25
+          and snap.x_m ~= nil and dist2(u.x, u.z, snap.x_m, snap.y_m) <= 2.25
           and (not sp.unit[3] or color3_near(u, VisualConfig.PALETTE[ctx.color_index].rgb, 8))))
         and type(snap.rem) == "number" and snap.rem > 0 and snap.rem <= mt
         and (snap.dur == nil or (snap.dur > 0 and snap.dur <= mt)),

@@ -71,6 +71,7 @@ local function run_immunity_case(case)
     account_id = "acc-guarded", x_m = target_x,
     y_m = -dy - BASE_STEP_M * (move_end - g_spawn_t), heading_rad = math.pi / 2,
   }
+  if is_prot then guarded.spawn_tick = g_spawn_t end
   local px, py = H.snake_position_after_moves(caster, NAT_INT)
   local pickups = { [1] = { roll = H.roll_for_pickup(case.skill), x_m = px, y_m = py } }
   if not is_prot then

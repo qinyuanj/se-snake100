@@ -101,6 +101,7 @@ H.unit_for_natural_y = make_unit(-HALF_H + NAT_M, HALF_H - NAT_M)
 H.find_snake = make_finder("snakes", "account_id")
 H.find_snake_by_id = make_finder("snakes", "entity_id")
 H.find_pickup = make_finder("pickups", "entity_id")
+H.find_pickup_by_kind = make_finder("pickups", "pickup_kind")
 H.find_placed = make_finder("placed", "entity_id")
 
 H.pickups_in_pool = make_filter("pickups", "pool")
@@ -171,19 +172,48 @@ function H.spawn_for_position_at(acc, x_m, y_m, rad, tick)
 end
 
 -- 支持按自然刷新序号映射（{ [idx] = { roll, x_m, y_m } }）或数组。
+-- 出生与自然刷新共用同一随机流：spawn_tick 显式指定出生拍，按拍号推进浮点槽位（同拍先出生后刷新）。
 function H.build_rng(spawns, natural_pickups, options)
   local unit_values, int_values = {}, {}
-  for i = 1, #spawns do
-    local s, base = spawns[i], (i - 1) * 3
-    unit_values[base + 1], unit_values[base + 2], unit_values[base + 3] =
-      H.unit_for_heading(s.heading_rad), H.unit_for_spawn_x(s.x_m), H.unit_for_spawn_y(s.y_m)
-  end
   for idx, p in pairs(natural_pickups or {}) do
     int_values[idx] = p.roll or FOOD1_ROLL
-    local x_m, y_m = p.x_m, p.y_m
-    if p.at_spawn ~= nil then x_m, y_m = H.snake_position_after_moves(p.at_spawn, idx * NAT_INTERVAL - 1) end
-    local base = #spawns * 3 + (idx - 1) * 2
-    unit_values[base + 1], unit_values[base + 2] = H.unit_for_natural_x(x_m), H.unit_for_natural_y(y_m)
+  end
+  local spawns_by_tick, last_tick = {}, SPAWN_TICK
+  for i = 1, #spawns do
+    local s = spawns[i]
+    local tick = s.spawn_tick or SPAWN_TICK
+    spawns_by_tick[tick] = spawns_by_tick[tick] or {}
+    table.insert(spawns_by_tick[tick], s)
+    if tick > last_tick then last_tick = tick end
+  end
+  for idx in pairs(natural_pickups or {}) do
+    local tick = idx * NAT_INTERVAL
+    if tick > last_tick then last_tick = tick end
+  end
+  local slot = 0
+  for tick = SPAWN_TICK, last_tick do
+    local list = spawns_by_tick[tick]
+    if list ~= nil then
+      for _, s in ipairs(list) do
+        unit_values[slot + 1] = H.unit_for_heading(s.heading_rad)
+        unit_values[slot + 2] = H.unit_for_spawn_x(s.x_m)
+        unit_values[slot + 3] = H.unit_for_spawn_y(s.y_m)
+        slot = slot + 3
+      end
+    end
+    if tick % NAT_INTERVAL == 0 then
+      local idx = tick // NAT_INTERVAL
+      local p = natural_pickups and natural_pickups[idx]
+      if p ~= nil then
+        local x_m, y_m = p.x_m, p.y_m
+        if p.at_spawn ~= nil then
+          x_m, y_m = H.snake_position_after_moves(p.at_spawn, idx * NAT_INTERVAL - (p.at_spawn.spawn_tick or SPAWN_TICK))
+        end
+        unit_values[slot + 1] = H.unit_for_natural_x(x_m)
+        unit_values[slot + 2] = H.unit_for_natural_y(y_m)
+      end
+      slot = slot + 2
+    end
   end
   local unit_default = 0.99
   if options ~= nil and options.unit_default ~= nil then unit_default = options.unit_default end

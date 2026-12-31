@@ -57,12 +57,15 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
     local sim, born = make_hero_sim({ { roll = ROLLS.FOOD1, x_m = px, y_m = 0 } })
     assert.is_true(born.score == Config.SCORE.INITIAL and #born.segments == Formulas.segmentsFromScore(born.score))
     step_to(sim, NAT_INT)
-    assert_fields(sim:snapshot().pickups[1], { pickup_kind = KINDS.FOOD1, x_m = near(px) })
+    local first = assert(sim:snapshot().pickups[1])
+    assert_fields(first, { pickup_kind = KINDS.FOOD1, x_m = near(px) })
     step_to(sim, NAT_INT + 3)
-    assert.is_true(#sim:snapshot().pickups == 1 and sim:snapshot().snakes[1].score == Config.SCORE.INITIAL)
+    local mid = sim:snapshot()
+    assert.is_true(H.find_pickup(mid, first.entity_id) ~= nil and mid.snakes[1].score == Config.SCORE.INITIAL)
     step_to(sim, NAT_INT + 4)
     local snap = sim:snapshot()
-    assert.is_true(#snap.pickups == 0 and #snap.snakes[1].segments == 1)
+    assert.is_true(H.find_pickup(snap, first.entity_id) == nil and #snap.snakes[1].segments == 1)
+    assert.are.equal(1, #snap.pickups)
     assert.are.equal(Config.SCORE.INITIAL + Config.FOOD.Food1.SCORE, snap.snakes[1].score)
   end)
 
@@ -102,9 +105,11 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
     }, evs[1])
     assert.are.same(evs, H.round_trip_events(evs, 1))
     step_to(sim, 12)
-    local stat = sim:snapshot().pickups[1]
+    local stat = assert(H.find_pickup_by_kind(sim:snapshot(), KINDS.SPEED_PICKUP))
     step_to(sim, 13)
-    assert.is_true(#sim:snapshot().pickups == 0 and sim:snapshot().snakes[1].score == Config.SCORE.INITIAL + 3)
+    local snap13 = sim:snapshot()
+    assert.is_true(H.find_pickup(snap13, food.entity_id) == nil and H.find_pickup(snap13, stat.entity_id) == nil
+      and snap13.snakes[1].score == Config.SCORE.INITIAL + 3)
     assert_fields(sim:drain_events()[1], {
       event_type = EVENTS.PICKUP, pickup_id = stat.entity_id, pickup_kind = KINDS.SPEED_PICKUP, score_delta = 0,
     })
@@ -112,30 +117,30 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
 
   it("R>0 时有效半径按 Formulas 结算，仅覆盖前方 180° 半圆与半径边界", function()
     local absorb_step = Formulas.absorptionSpeedMps(10) / Config.TICK_RATE
-    local bx, ox, oy = 5 * BASE_STEP_M - 1.2, 11 * BASE_STEP_M + 0.5, 3.5
-    local fx, sx = 18 * BASE_STEP_M + 1.99, 23 * BASE_STEP_M + 1.0
+    local bx, ox, oy = (NAT_INT - 1) * BASE_STEP_M - 1.2, (2 * NAT_INT - 1) * BASE_STEP_M + 0.5, 3.5
+    local fx, sx = 3 * NAT_INT * BASE_STEP_M + 1.99, (4 * NAT_INT - 1) * BASE_STEP_M + 1.0
     local sim = make_hero_sim({
       { roll = ROLLS.FOOD1, x_m = bx, y_m = 0 }, { roll = ROLLS.FOOD1, x_m = ox, y_m = oy },
       { roll = ROLLS.FOOD1, x_m = fx, y_m = 0 }, { roll = ROLLS.FOOD1, x_m = sx, y_m = 1.8 },
     }, { MAGNET = 4 })
-    step_to(sim, 7)
+    step_to(sim, NAT_INT + 1)
     local behind_id = sim:snapshot().pickups[1].entity_id
     assert.is_near(bx, sim:snapshot().pickups[1].x_m, EPSILON)
-    step_to(sim, 13)
+    step_to(sim, NAT_INT * 2 + 1)
     local outside_id = sim:snapshot().pickups[2].entity_id
     assert_fields(sim:snapshot().pickups[2], { x_m = near(ox), y_m = near(oy) })
-    step_to(sim, 18)
+    step_to(sim, NAT_INT * 3)
     local front_id = sim:snapshot().pickups[3].entity_id
-    step_to(sim, 19)
-    local s19 = sim:snapshot()
-    assert.is_near(bx, H.find_pickup(s19, behind_id).x_m, EPSILON)
-    assert_fields(H.find_pickup(s19, outside_id), { x_m = near(ox), y_m = near(oy) })
-    local front = H.find_pickup(s19, front_id)
+    step_to(sim, NAT_INT * 3 + 1)
+    local after_front = sim:snapshot()
+    assert.is_near(bx, H.find_pickup(after_front, behind_id).x_m, EPSILON)
+    assert_fields(H.find_pickup(after_front, outside_id), { x_m = near(ox), y_m = near(oy) })
+    local front = H.find_pickup(after_front, front_id)
     assert.is_near(fx - absorb_step, front.x_m, EPSILON)
-    assert.is_true(math.abs(front.x_m - s19.snakes[1].x_m) < 1.99)
-    step_to(sim, 24)
+    assert.is_true(math.abs(front.x_m - after_front.snakes[1].x_m) < 1.99)
+    step_to(sim, NAT_INT * 4)
     local side_id = sim:snapshot().pickups[#sim:snapshot().pickups].entity_id
-    step_to(sim, 25)
+    step_to(sim, NAT_INT * 4 + 1)
     local side = H.find_pickup(sim:snapshot(), side_id)
     assert.is_true(side ~= nil and side.y_m < 1.6)
   end)
@@ -285,10 +290,13 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
       step_to(sim, 7)
       assert.are.equal(Config.SCORE.INITIAL + 3, sim:snapshot().snakes[1].score)
       step_to(sim, 13)
-      assert.is_true(#sim:snapshot().pickups == 0 and sim:snapshot().snakes[1].score == Config.SCORE.INITIAL + 8)
+      local snap13 = sim:snapshot()
+      assert.is_true(#snap13.pickups == 2 and H.find_pickup_by_kind(snap13, KINDS.SPEED_PICKUP) ~= nil
+        and snap13.snakes[1].score == Config.SCORE.INITIAL + 8)
       step_to(sim, 18)
       local snap = sim:snapshot()
-      assert_fields(snap.pickups[1], {
+      local kept = assert(H.find_pickup_by_kind(snap, KINDS.SPEED_PICKUP))
+      assert_fields(kept, {
         pickup_kind = KINDS.SPEED_PICKUP, pool = Protocol.PICKUP_POOLS.NATURAL, x_m = near(50), y_m = near(50),
       })
       assert.are.equal(Formulas.segmentsFromScore(snap.snakes[1].score), #snap.snakes[1].segments)
@@ -314,11 +322,18 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
     })
     spawn_hero(sim)
     step_to(sim, 18)
-    assert.is_true(#sim:snapshot().pickups == 3 and sim:snapshot().snakes[1].stat_pickup_counts.magnet == 0)
+    local before = sim:snapshot()
+    local near_ids = {}
+    for _, p in ipairs(before.pickups) do
+      if math.abs(p.x_m - hx) < 1.0 then near_ids[#near_ids + 1] = p.entity_id end
+    end
+    assert.are.equal(3, #near_ids)
+    assert.are.equal(0, before.snakes[1].stat_pickup_counts.magnet)
     sim:drain_events()
     assert.are.equal(19, sim:step())
     local after = sim:snapshot()
-    assert.is_true(after.snakes[1].stat_pickup_counts.magnet == 2 and #after.pickups == 0)
+    assert.are.equal(2, after.snakes[1].stat_pickup_counts.magnet)
+    for _, id in ipairs(near_ids) do assert.is_nil(H.find_pickup(after, id)) end
     assert.is_near(1.0, Formulas.effectiveMagnetRadiusM(0, 2, false), EPSILON)
     assert.are.equal(Config.SCORE.INITIAL + Config.FOOD.Food1.SCORE, after.snakes[1].score)
     assert.are.equal(3, #H.events_of_type(sim:drain_events(), EVENTS.PICKUP))
@@ -333,7 +348,7 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
       x0 + 24 * BASE_STEP_M + 0.1, y0, h909, y0,
     }
     local ints = { ROLLS.VACUUM, ROLLS.MAGNET_PICKUP, ROLLS.MAGNET_PICKUP, ROLLS.GOLDEN_BELL, ROLLS.SPEED_BOOTS }
-    for _ = 1, 97 do
+    for _ = 1, 197 do
       ints[#ints + 1], floats[#floats + 1], floats[#floats + 2] = ROLLS.FOOD1, 80.0, 80.0
     end
     ints[#ints + 1], floats[#floats + 1], floats[#floats + 2] = ROLLS.FOOD1, food_x, y0
@@ -354,7 +369,7 @@ describe("server.arena 公开门面：吸附拾取与 Food 积分成长", functi
       sim:drain_events()
       local snap = sim:snapshot()
       if tick == 906 then
-        assert.are.equal(100, #snap.pickups)
+        assert.are.equal(Config.NATURAL_SPAWN_POOL.MAX_COUNT, #snap.pickups)
         for _, p in ipairs(snap.pickups) do
           if p.pickup_kind == KINDS.MAGNET_PICKUP then
             magnet_ids[#magnet_ids + 1] = p.entity_id

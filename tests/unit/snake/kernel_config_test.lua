@@ -151,10 +151,10 @@ describe("common.arena_rules 公开门面：Config 只读与基础战场配置",
     end)
   end
 
-  it("NaturalSpawnPool 刷新速率、上限、边界与权重表符合 v1.00", function()
+  it("NaturalSpawnPool 刷新速率、上限、边界与权重表符合当前策划配置", function()
     local pool = Config.NATURAL_SPAWN_POOL
     H.assert_fields(pool, {
-      RATE_PER_S = 5, MAX_COUNT = 100, BOUNDARY_MARGIN_M = 3, TOTAL_WEIGHT = 1000, ITEM_EXPIRES = false,
+      RATE_PER_S = 10, MAX_COUNT = 200, BOUNDARY_MARGIN_M = 3, TOTAL_WEIGHT = 1000, ITEM_EXPIRES = false,
     })
     H.assert_fields(pool.WEIGHTS, {
       Food1 = 350, Food3 = 200, Food5 = 100, SpeedPickup = 50, SizePickup = 50, MagnetPickup = 50, Food10 = 0,

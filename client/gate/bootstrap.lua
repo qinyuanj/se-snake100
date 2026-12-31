@@ -19,9 +19,17 @@ local M_COLOR, M_REVIVE, M_HUD, M_LB, M_GM = "SelectColor", "ReviveWaiting", "HU
 local M2U, RES_POLL_FRAMES, ENTER_RETRY_S, MOUNT_RETRY_S = 1, 30, 0.6, 1
 local INPUT_BUFFER_WINDOW_S, RENDER_POOL_CAPACITY = 0.40, 416
 local PREWARM_BUDGET_S, PREWARM_MAX_PER_FRAME, PREWARM_MAX_FRAME_DT_S = 0.0025, 6, 0.025
--- 自然刷新池 100 件中技能类权重占 20%，满额约 20 件；为阵亡爆出等场景留出余量后作为启动预建上限。
-local SCENE_SKILL_POOL_LIMIT = 24
--- 实机高频及技能拾取物 RenderUnit 错峰预热目标（总计 352 <= RENDER_POOL_CAPACITY 416，避免爆豆、技能入镜与切视野触发 CreateUnit 尖峰）。
+local function compute_scene_skill_pool_limit()
+  local pool = Kernel.Config.NATURAL_SPAWN_POOL
+  local skill_weight = 0
+  for skill_id in pairs(Kernel.Config.SKILLS) do
+    skill_weight = skill_weight + (pool.WEIGHTS[skill_id] or 0)
+  end
+  return math.ceil(pool.MAX_COUNT * skill_weight / pool.TOTAL_WEIGHT * 1.2)
+end
+-- 由自然刷新池上限与技能权重比例推导期望峰值，并保留 20% 阵亡爆出余量。
+local SCENE_SKILL_POOL_LIMIT = compute_scene_skill_pool_limit()
+-- 实机高频及技能拾取物 RenderUnit 错峰预热目标（总计 396 <= RENDER_POOL_CAPACITY 416，覆盖自然刷新翻倍后的高频食物及爆豆、技能入镜，避免触发 CreateUnit 尖峰）。
 ---@type string[]
 local PREWARM_MESHES = {
   "official://mesh/59274", "official://mesh/58068", "official://mesh/59269", "official://mesh/54402",
@@ -30,7 +38,7 @@ local PREWARM_MESHES = {
   "official://mesh/7000250", "official://mesh/400807", "official://mesh/400895",
 }
 ---@type integer[]
-local PREWARM_TARGETS = { 128, 96, 32, 20, 20, 16, 16, 8, 3, 3, 2, 2, 2, 2, 2 }
+local PREWARM_TARGETS = { 128, 96, 32, 20, 48, 28, 20, 8, 3, 3, 2, 2, 2, 2, 2 }
 local SKILL_BUFFER_WINDOW_S, SKILL_NEAR_PICKUP_SQ = 0.150, 4.0 * 4.0
 local BANNER_KILL_DURATION_S = 1.60
 local KILL_STREAK_TEXT = {
@@ -436,6 +444,16 @@ function EuiUiFactory:create_image(name, opts)
     Image = opts.image or "", TouchEnabled = touch, SwallowTouchEnabled = touch and (opts.swallow_touch ~= false),
     Opacity = type(opts.opacity) == "number" and opts.opacity or nil,
   }, opts.color, nil, opts.stretch)
+end
+
+function EuiUiFactory:create_clipping(name, opts)
+  opts = type(opts) == "table" and opts or {}
+  return create_unit_node(self, "EUIClippingNode", name, opts, T.Z.HUD_ACCENT, {
+    ClippingImage = opts.image or T.ASSET.CIRCLE,
+    AlphaThreshold = type(opts.alpha_threshold) == "number" and opts.alpha_threshold or 0.05,
+    Inverted = opts.inverted == true, ClippingEnabled = opts.enabled ~= false,
+    TouchEnabled = false, SwallowTouchEnabled = false,
+  })
 end
 
 function EuiUiFactory:create_button(name, opts)

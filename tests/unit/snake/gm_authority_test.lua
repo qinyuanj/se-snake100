@@ -85,10 +85,15 @@ describe("开发期 GM 权威操作", function()
     local spawns = { { account_id = "acc-1", x_m = 0, y_m = 0, heading_rad = 0 } }
     local sim = new_spawned_sim({ rng = H.build_rng(spawns, { { roll = H.FOOD1_ROLL, at_spawn = spawns[1] } }) })
     apply_gm(sim, 3, "score.set", { value = 5129 })
+    local target_id = assert(sim:snapshot().pickups[1].entity_id)
     H.step_to(sim, 11)
     local pickups = H.events_of_type(sim:drain_events(), EV.PICKUP)
-    assert.are.equal(Protocol.PICKUP_KINDS.FOOD1, assert(pickups[#pickups]).pickup_kind)
-    assert.are.equal(0, #sim:snapshot().pickups)
+    local matched
+    for _, ev in ipairs(pickups) do
+      if ev.pickup_id == target_id then matched = ev end
+    end
+    assert.are.equal(Protocol.PICKUP_KINDS.FOOD1, assert(matched).pickup_kind)
+    assert.is_nil(H.find_pickup(sim:snapshot(), target_id))
     assert_score(sim, 5129, 512)
   end)
 
