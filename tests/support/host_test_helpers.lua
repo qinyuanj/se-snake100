@@ -12,6 +12,27 @@ local SNAPSHOT_STEP_S = STEP_S * Protocol.SNAPSHOT.INTERVAL_TICKS
 
 local H = {}
 
+H.ARCHIVE_ID = { kills = 1001, revives = 1002 }
+
+function H.archive_data(fake, board)
+  local id = H.ARCHIVE_ID[board]
+  fake.archive_service.data[id] = fake.archive_service.data[id] or {}
+  return fake.archive_service.data[id]
+end
+
+function H.set_rank_score(fake, board, uid, score)
+  H.archive_data(fake, board)[tostring(uid)] = score
+end
+
+function H.rank_score(fake, board, uid)
+  local data = fake.archive_service.data[H.ARCHIVE_ID[board]]
+  return data and data[tostring(uid)] or nil
+end
+
+function H.set_embed_rows(fake, board, rows)
+  fake.rank_service:set_rows("archive", tostring(H.ARCHIVE_ID[board]), rows)
+end
+
 -- 创建带正式商品目录预注册的服务端离线宿主，供 server.gate 与跨端集成测试复用。
 function H.new_fake_host(opts)
   local merged = { goods_catalog = GateHarness.GoodsCatalog }
@@ -292,9 +313,12 @@ function H.install_yielding_task(fake)
 
   function fake.task_service.Spawn(_, fn)
     local task = coroutine.create(fn)
+    fake.task_service._inside[task] = true
     local ok, label = coroutine.resume(task)
     assert(ok, label)
-    if coroutine.status(task) == "suspended" then
+    if coroutine.status(task) == "dead" then
+      fake.task_service._inside[task] = nil
+    else
       local key = label or "default"
       assert.is_nil(suspended[key])
       suspended[key] = task
@@ -306,7 +330,9 @@ function H.install_yielding_task(fake)
     local key = label or "default"
     local task = assert(suspended[key])
     local ok, err = coroutine.resume(task)
-    if coroutine.status(task) == "dead" then suspended[key] = nil end
+    if coroutine.status(task) == "dead" then
+      suspended[key], fake.task_service._inside[task] = nil, nil
+    end
     assert(ok, err)
     assert.are.equal("dead", coroutine.status(task))
   end

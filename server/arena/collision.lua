@@ -240,7 +240,8 @@ function Collision.settle_deaths(state, events)
           if kill ~= nil then kill.killer_id, kill.victim_id, kill.cause = killer_id, victim_id, cause end
           local killer_account = snake.pending_killer_account_id
           if snake.pending_killer_kind == Protocol.ENTITY_KINDS.PLAYER
-            and type(killer_account) == "string" and #killer_account > 0
+            and snake.kind == Protocol.ENTITY_KINDS.PLAYER
+            and killer_id ~= victim_id and type(killer_account) == "string" and #killer_account > 0
           then
             local delta = Events.push(events, Protocol.EVENT_TYPES.LEADERBOARD_DELTA, tick)
             if delta ~= nil then

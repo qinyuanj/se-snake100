@@ -225,7 +225,7 @@ describe("server.gate Host 购买超时补发与持久化异常恢复", function
       local p = HH.mount_and_spawn(fake, {
         { account_id = "acc-1", gold_beans = c.beans, paradise_coins = c.coins, color_index = 1 },
       }, { gm = true })[1]
-      local revives, exp_lp = fake:ordered_store("snake_revives"), { [c.field] = c.bal, lifetime_revive_count = 1 }
+      local exp_lp = { [c.field] = c.bal, lifetime_revive_count = 1 }
       wait_w(fake, p)
       store.update_failures = 4
       HH.complete_paid_revive(fake, p, c.mode, 3, c.tag .. "-revive-1")
@@ -245,13 +245,13 @@ describe("server.gate Host 购买超时补发与持久化异常恢复", function
       adv_s(fake, 1)
       fields(store.data["acc-1"], exp_lp)
       fields(lp(p), exp_lp)
-      eq(1, revives.data["acc-1"])
+      eq(1, HH.rank_score(fake, "revives", "acc-1"))
       wait_w(fake, p)
       eq(3, #lp(p).revive.available_modes)
       HH.choose_revive(fake, p, c.mode, 4, c.tag .. "-revive-2")
       adv_s(fake, 1)
       fields(store.data["acc-1"], exp_lp)
-      eq(1, revives.data["acc-1"])
+      eq(1, HH.rank_score(fake, "revives", "acc-1"))
     end
 
     for _, c in ipairs({

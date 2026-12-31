@@ -1,4 +1,4 @@
--- 宿主持久化与事务编排：带 schema 版本号、有限重试、错误记录、账号门控与榜单双写状态机，零引擎全局。
+-- 宿主持久化与事务编排：账号档案、购买幂等与全服历史榜自定义存档状态机，零引擎全局。
 local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Spoke = require("common.packages.spoke.api")
@@ -6,14 +6,17 @@ local Spoke = require("common.packages.spoke.api")
 local LIMITS = Protocol.LIMITS
 local MAX_SCORE, MAX_AID, AID_PAT = LIMITS.MAX_SCORE, LIMITS.MAX_ACCOUNT_ID_BYTES, "^[A-Za-z0-9_%.:@%-]+$"
 local DEFAULT_MAX_RETRIES, DEFAULT_MAX_ERRORS, SCHEMA_VERSION = 3, 100, 2
--- OrderedDataStore:GetSortedAsync 的 pageSize 平台上限为 100；复用账号 DataStore 保存榜单元版本与去重记录。
-local ORDERED_PAGE_SIZE, ORDERED_MAX_PAGES, META_KEY, META_VER = 100, 64, "__snake_leaderboard_meta__", 1
+local DEFAULT_ARCHIVE_FAILURES, DEFAULT_ARCHIVE_BACKOFF_S = 3, 1.0
+local ARCHIVE_NOT_CONFIGURED_PREFIX = "archive_not_configured:"
 local STATUS = { UNLOADED = "unloaded", LOADING = "loading", LOADED = "loaded", LOAD_FAILED = "load_failed" }
 local KILLS_BOARD, REVIVES_BOARD = Protocol.LEADERBOARD_BOARDS.KILLS, Protocol.LEADERBOARD_BOARDS.REVIVES
 local LEADERBOARD_BOARDS = { KILLS_BOARD, REVIVES_BOARD }
 local BOARD_FIELDS = { [KILLS_BOARD] = "lifetime_kill_count", [REVIVES_BOARD] = "lifetime_revive_count" }
+local BOARD_ARCHIVES = {
+  [KILLS_BOARD] = { name = Kernel.Config.GLOBAL_ARCHIVE_NAMES.KILL, field = BOARD_FIELDS[KILLS_BOARD] },
+  [REVIVES_BOARD] = { name = Kernel.Config.GLOBAL_ARCHIVE_NAMES.REVIVE, field = BOARD_FIELDS[REVIVES_BOARD] },
+}
 local COUNT_FIELDS = { "gold_beans", "paradise_coins", "lifetime_kill_count", "lifetime_revive_count" }
-local META_TABLES = { "processed_delta_ids", "processed_delta_order" }
 local RECORD_TABLES = {
   "processed_requests", "processed_request_order", "processed_leaderboard_deltas", "processed_leaderboard_delta_order",
 }
@@ -37,10 +40,6 @@ table.sort(UPGRADE_LIMITS, function(a, b) return a.key < b.key end)
 ---@field processed_leaderboard_deltas table<string, table>
 ---@field processed_leaderboard_delta_order string[]
 
----@class SnakeLeaderboardMeta
----@field schema_version integer
----@field boards table<string, table>
-
 ---@class SnakeAccountLoad
 ---@field account_id string
 ---@field previous_status string
@@ -52,10 +51,41 @@ table.sort(UPGRADE_LIMITS, function(a, b) return a.key < b.key end)
 ---@field account_id string
 ---@field delta integer
 ---@field delta_id string
----@field source_committed? boolean
----@field initial_owner? fun(): boolean
----@field queued? boolean
----@field in_flight_owner? fun(): boolean
+---@field state SnakeArchiveState
+---@field seq integer
+---@field archive_committed boolean
+---@field local_committed boolean
+---@field done? boolean
+
+---@class SnakeArchiveWork
+---@field force boolean?
+---@field load_all boolean?
+---@field run fun(): boolean, string?
+---@field on_spawn_failed? fun(err: any)
+
+---@class SnakeArchiveItem
+---@field configured boolean
+---@field id? integer
+---@field loaded boolean
+---@field base integer
+---@field delta integer
+---@field dirty boolean
+---@field load_failures integer
+---@field next_load_at number
+---@field write_failures integer
+---@field next_write_at number
+
+---@class SnakeArchiveState
+---@field account_id string
+---@field player table
+---@field is_current? fun(): boolean
+---@field active boolean
+---@field epoch integer
+---@field next_seq integer
+---@field items table<string, SnakeArchiveItem>
+---@field processed table<string, SnakePendingLeaderboardDelta>
+---@field processed_order string[]
+---@field pending_by_board table<string, SnakePendingLeaderboardDelta[]>
 
 local function deep_copy(v)
   if type(v) ~= "table" then return v end
@@ -78,6 +108,10 @@ end
 local function valid_aid(id) return type(id) == "string" and #id > 0 and #id <= MAX_AID and id:match(AID_PAT) ~= nil end
 
 local function exact_int(v, a, b) return math.type(v) == "integer" and v >= a and (not b or v <= b) and v or nil end
+
+local function is_finite_number(v)
+  return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
 
 local function parse_uint(v, hi)
   if v == nil then return 0 end
@@ -102,28 +136,6 @@ local function defer_spawn(ports, fn, on_fail)
     local ok, err = ports.spawn(fn)
     if not ok and on_fail then on_fail(err) end
   end)
-end
-
-local function normalize_meta(raw)
-  local boards, pre = {}, "invalid_leaderboard_meta:"
-  for _, b in ipairs(LEADERBOARD_BOARDS) do
-    boards[b] = { data_version = 0, processed_delta_ids = {}, processed_delta_order = {} }
-  end
-  if raw == nil then return { schema_version = META_VER, boards = boards }, nil end
-  if type(raw) ~= "table" then return nil, "corrupted_leaderboard_meta" end
-  if raw.schema_version ~= nil and not exact_int(raw.schema_version, 1, META_VER) then
-    return nil, "unsupported_leaderboard_meta_schema_version"
-  end
-  if raw.boards ~= nil and type(raw.boards) ~= "table" then return nil, pre .. "boards" end
-  for name, rb in pairs(raw.boards or {}) do
-    if BOARD_FIELDS[name] == nil then return nil, pre .. "unknown_board" end
-    if type(rb) ~= "table" then return nil, pre .. "board" end
-    boards[name].data_version = parse_uint(rb.data_version, MAX_SCORE)
-    if boards[name].data_version == nil then return nil, pre .. "data_version" end
-    local ok, err = copy_tables(boards[name], rb, META_TABLES, pre)
-    if not ok then return nil, err end
-  end
-  return { schema_version = META_VER, boards = boards }, nil
 end
 
 -- 归一化与版本校验：未知高版本或损坏记录一律拒载，避免用空数据覆盖已有进度。
@@ -162,12 +174,15 @@ end
 ---@class SnakePersistence
 ---@field _account_store? table
 ---@field _stores table<string, table?>
+---@field _archive? table
+---@field _archive_states table<string, SnakeArchiveState>
+---@field _archive_backoff_s number
+---@field _archive_max_failures integer
 ---@field _max_retries integer
 ---@field _max_errors integer
 ---@field _max_processed_requests integer
 ---@field _auto_delta_seq integer
 ---@field _pending_leaderboard_deltas table<string, SnakePendingLeaderboardDelta>
----@field _leaderboard_meta? SnakeLeaderboardMeta
 ---@field _records table<string, SnakeAccountRecord>
 ---@field _record_orders table<string, integer>
 ---@field _next_record_order integer
@@ -178,17 +193,63 @@ end
 local Persistence = { SCHEMA_VERSION = SCHEMA_VERSION, STATUS = STATUS }
 Persistence.__index = Persistence
 
+local function new_archive_item()
+  return {
+    configured = true, loaded = false, base = 0, delta = 0, dirty = false,
+    load_failures = 0, next_load_at = 0.0, write_failures = 0, next_write_at = 0.0,
+  }
+end
+
+local function new_archive_state(aid, player, is_current)
+  local items = {}
+  for _, board in ipairs(LEADERBOARD_BOARDS) do items[board] = new_archive_item() end
+  return {
+    account_id = aid, player = player, is_current = is_current, active = true,
+    epoch = 0, next_seq = 0, items = items, processed = {}, processed_order = {},
+    pending_by_board = { [KILLS_BOARD] = {}, [REVIVES_BOARD] = {} },
+  }
+end
+
+local function parse_archive_count(raw)
+  if raw == nil then return 0 end
+  if type(raw) ~= "number" or raw ~= raw or raw == math.huge or raw == -math.huge then return nil end
+  if raw < 0 or raw > MAX_SCORE or raw ~= math.floor(raw) then return nil end
+  return math.tointeger(raw)
+end
+
+local function archive_total(item)
+  return math.min(MAX_SCORE, item.base + item.delta)
+end
+
+local function is_archive_not_configured(reason)
+  return type(reason) == "string" and reason:sub(1, #ARCHIVE_NOT_CONFIGURED_PREFIX) == ARCHIVE_NOT_CONFIGURED_PREFIX
+end
+
+local function player_user_id(player)
+  if player == nil then return nil end
+  local ok, value = pcall(function() return player.UserId end)
+  if not ok or value == nil then return nil end
+  local text = tostring(value)
+  return #text > 0 and text or nil
+end
+
 ---@param options? table
 ---@return SnakePersistence
 function Persistence.new(options)
   options = options or {}
+  local archive = options.archive
+  if type(archive) ~= "table" then archive = nil end
   return setmetatable({
     _account_store = options.account_store,
-    _stores = { [KILLS_BOARD] = options.kills_store, [REVIVES_BOARD] = options.revives_store },
+    _archive = archive,
+    _archive_states = {},
+    _archive_backoff_s = is_finite_number(options.archive_backoff_s) and math.max(0, options.archive_backoff_s)
+      or DEFAULT_ARCHIVE_BACKOFF_S,
+    _archive_max_failures = exact_int(options.archive_max_failures, 0) or DEFAULT_ARCHIVE_FAILURES,
     _max_retries = exact_int(options.max_retries, 0) or DEFAULT_MAX_RETRIES,
     _max_errors = exact_int(options.max_errors, 1) or DEFAULT_MAX_ERRORS,
     _max_processed_requests = exact_int(options.max_processed_requests, 1) or LIMITS.MAX_TRACKED_REQUESTS,
-    _auto_delta_seq = 0, _pending_leaderboard_deltas = {}, _leaderboard_meta = nil,
+    _auto_delta_seq = 0, _pending_leaderboard_deltas = {},
     _records = {}, _record_orders = {}, _next_record_order = 0, _loads = {},
     _is_session_alive = options.is_session_alive, _statuses = {}, _errors = {},
   }, Persistence)
@@ -234,8 +295,8 @@ function Persistence:get_account_context(aid)
   local levels, revives = {}, rec.lifetime_revive_count or 0
   for _, item in ipairs(UPGRADE_LIMITS) do levels[item.key] = rec.permanent_levels[item.key] or 0 end
   for _, e in pairs(self._pending_leaderboard_deltas) do
-    if e.account_id == aid and e.board == REVIVES_BOARD and not rec.processed_leaderboard_deltas[e.delta_id]
-      and (not e.initial_owner or e.initial_owner()) and (not e.in_flight_owner or e.in_flight_owner())
+    if e.account_id == aid and e.board == REVIVES_BOARD and not e.local_committed
+      and not rec.processed_leaderboard_deltas[e.delta_id] and e.state.active
     then
       revives = math.min(revives + e.delta, MAX_SCORE)
     end
@@ -304,12 +365,9 @@ function Persistence:cancel_load(aid)
   if load then self._loads[aid], self._statuses[aid] = nil, load.previous_status end
 end
 
--- 统一 DataStore UpdateAsync 原子读写管道（服务账号存档与榜单元数据）。
-function Persistence:_atomic_update(is_meta, aid, key, mutate, is_current)
-  local op = is_meta and "update_leaderboard_meta" or "update_async"
-  local tr_op = is_meta and "update_leaderboard_meta_transform" or "update_transform"
-  local res_op = is_meta and "normalize_leaderboard_meta_result" or "normalize_result"
-  local norm = is_meta and normalize_meta or normalize_record
+-- 统一 DataStore UpdateAsync 原子读写管道（服务账号存档）。
+function Persistence:_atomic_update(aid, key, mutate, is_current)
+  local op, tr_op, res_op, norm = "update_async", "update_transform", "normalize_result", normalize_record
   local store, src = self._account_store, "not_submitted"
   local function fail(err_op, reason, aborted)
     self:_record_error(err_op, aid, key, reason)
@@ -331,16 +389,14 @@ function Persistence:_atomic_update(is_meta, aid, key, mutate, is_current)
     last_seen = deep_copy(base)
     local nw = mutate(deep_copy(base), key_info)
     if nw == nil then return abort_with(nil) end
-    if not is_meta then
-      ---@cast base SnakeAccountRecord
-      local write_err
-      nw, write_err = normalize_record(nw)
-      if nw == nil then return abort_with(write_err) end
-      clamp_tracked(nw.processed_requests, nw.processed_request_order, self._max_processed_requests)
-      clamp_tracked(nw.processed_leaderboard_deltas, nw.processed_leaderboard_delta_order, self._max_processed_requests)
-      if base.revision == math.maxinteger then return abort_with("account_revision_exhausted") end
-      nw.revision = base.revision + 1
-    end
+    ---@cast base SnakeAccountRecord
+    local write_err
+    nw, write_err = normalize_record(nw)
+    if nw == nil then return abort_with(write_err) end
+    clamp_tracked(nw.processed_requests, nw.processed_request_order, self._max_processed_requests)
+    clamp_tracked(nw.processed_leaderboard_deltas, nw.processed_leaderboard_delta_order, self._max_processed_requests)
+    if base.revision == math.maxinteger then return abort_with("account_revision_exhausted") end
+    nw.revision = base.revision + 1
     proposed = true
     return nw
   end
@@ -357,10 +413,7 @@ function Persistence:_atomic_update(is_meta, aid, key, mutate, is_current)
   end, is_current)
   if not ok then return false, nil, err, false, src end
   if tr_err ~= nil then return fail(tr_op, tr_err, true) end
-  if (not is_meta and did_abort) or result == nil then
-    if is_meta and last_seen == nil then return fail(op, "missing_meta_result", true) end
-    return true, last_seen, nil, true, src
-  end
+  if did_abort or result == nil then return true, last_seen, nil, true, src end
   local normalized, norm_err = norm(result)
   if normalized == nil then return fail(res_op, norm_err, false) end
   return true, normalized, nil, false, src
@@ -376,59 +429,97 @@ function Persistence:update_account(aid, transform_fn, is_current)
   end
   self._next_record_order = self._next_record_order + 1
   local order = self._next_record_order
-  local ok, val, err, aborted, src = self:_atomic_update(false, aid, aid, transform_fn, is_current)
+  local ok, val, err, aborted, src = self:_atomic_update(aid, aid, transform_fn, is_current)
   if not ok then return false, nil, err, aborted, src end
   if val ~= nil then self:_install_record(aid, val, order) end
   return true, deep_copy(self._records[aid]), nil, aborted, src
 end
 
-function Persistence:sync_leaderboard_value(board, aid, int_val, is_current)
-  if not valid_aid(aid) then return false, "invalid_account_id" end
-  if self:get_status(aid) ~= STATUS.LOADED then
-    self:_record_error("sync_leaderboard", aid, aid, "account_not_loaded")
-    return false, "account_not_loaded"
-  end
-  if not exact_int(int_val, 0, MAX_SCORE) then return false, "invalid_leaderboard_value" end
-  if BOARD_FIELDS[board] == nil then return false, "unknown_leaderboard" end
-  local store = self._stores[board]
-  if not store or not store.update_async then
-    self:_record_error("ordered_update_async", aid, aid, "ordered_store_unavailable")
-    return false, "ordered_store_unavailable"
-  end
-  local invalid = false
-  local ok, _, err = self:_with_retry("ordered_update_async", aid, aid, function()
-    invalid = false
-    return store.update_async(aid, function(current)
-      if current == nil then return int_val end
-      if not exact_int(current, 0, MAX_SCORE) then
-        invalid = true
-        return nil
-      end
-      if current < int_val then return int_val end
-      return nil
-    end)
-  end, is_current)
-  if ok and invalid then
-    self:_record_error("sync_leaderboard", aid, aid, "invalid_leaderboard_value")
-    return false, "invalid_leaderboard_value"
-  end
-  return ok, err
+local function archive_now(self)
+  local fn = self._archive and self._archive.now
+  if type(fn) ~= "function" then return 0.0 end
+  local ok, value = pcall(fn)
+  return ok and is_finite_number(value) and value or 0.0
 end
 
-function Persistence:discard_waiting_leaderboard_deltas(aid)
-  local failed = self:get_status(aid) == STATUS.LOAD_FAILED
-  for k, e in pairs(self._pending_leaderboard_deltas) do
-    if e.account_id == aid and e.initial_owner and (failed or not e.initial_owner()) then
-      self._pending_leaderboard_deltas[k] = nil
+function Persistence:_archive_live(state, is_current)
+  if not state.active then return false end
+  return self:_is_current(state.is_current) and self:_is_current(is_current)
+end
+
+function Persistence:_archive_guard(state, epoch, is_current)
+  return function()
+    return state.active and state.epoch == epoch and self:_archive_live(state, is_current)
+  end
+end
+
+function Persistence:open_archive_session(aid, player, is_current)
+  if not valid_aid(aid) or player == nil then return nil, "invalid_archive_player" end
+  local previous = self._archive_states[aid]
+  if previous then
+    previous.active, previous.epoch = false, previous.epoch + 1
+    self:_retire_state_entries(previous)
+  end
+  local state = new_archive_state(aid, player, is_current)
+  self._archive_states[aid] = state
+  return state
+end
+
+function Persistence:get_archive_state(aid)
+  local state = self._archive_states[aid]
+  if state and state.active then return state end
+  return nil
+end
+
+function Persistence:_retire_state_entries(state)
+  for key, entry in pairs(self._pending_leaderboard_deltas) do
+    if entry.state == state then
+      self._pending_leaderboard_deltas[key] = nil
+      entry.done = true
     end
   end
 end
 
-function Persistence:_stage_leaderboard_delta(board, aid, delta, delta_id, is_current)
+function Persistence:_retire_pending_entry(entry)
+  if entry.done or not (entry.archive_committed and entry.local_committed) then return end
+  entry.done = true
+  local key = entry.account_id .. "\0" .. entry.delta_id
+  if self._pending_leaderboard_deltas[key] == entry then self._pending_leaderboard_deltas[key] = nil end
+end
+
+function Persistence:_mark_archive_committed(state, board, max_seq)
+  local list, write = state.pending_by_board[board], 0
+  for i = 1, #list do
+    local entry = list[i]
+    if not entry.archive_committed and entry.seq <= max_seq then entry.archive_committed = true end
+    self:_retire_pending_entry(entry)
+    if not entry.archive_committed then
+      write = write + 1
+      list[write] = entry
+    end
+  end
+  for i = write + 1, #list do list[i] = nil end
+end
+
+function Persistence:_reset_exhausted_backoff(item)
+  if item.loaded then
+    if item.write_failures > self._archive_max_failures then
+      item.write_failures, item.next_write_at = 0, 0.0
+    end
+  elseif item.load_failures > self._archive_max_failures then
+    item.load_failures, item.next_load_at = 0, 0.0
+  end
+end
+
+function Persistence:_stage_leaderboard_delta(board, aid, delta, delta_id, is_current, state)
   if not self:_is_current(is_current) then return nil, "stale_task" end
   if not exact_int(delta, 1, MAX_SCORE) then return nil, "invalid_delta" end
   if BOARD_FIELDS[board] == nil then return nil, "unknown_leaderboard" end
   if not valid_aid(aid) then return nil, "invalid_account_id" end
+  state = state or self._archive_states[aid]
+  if not state or not state.active or not self:_archive_live(state, is_current) then
+    return nil, "archive_session_unavailable"
+  end
   if delta_id == nil then
     self._auto_delta_seq = self._auto_delta_seq + 1
     delta_id = "auto:" .. tostring(self._auto_delta_seq)
@@ -437,185 +528,252 @@ function Persistence:_stage_leaderboard_delta(board, aid, delta, delta_id, is_cu
   then
     return nil, "invalid_delta_id"
   end
-  local key = aid .. "\0" .. delta_id
-  local ex = self._pending_leaderboard_deltas[key]
-  if ex then
-    if ex.board ~= board or ex.delta ~= delta then return nil, "delta_id_conflict" end
-    return ex, nil, false
+  local existing = state.processed[delta_id]
+  if existing then
+    if existing.board ~= board or existing.delta ~= delta then return nil, "delta_id_conflict" end
+    return existing, nil, false
   end
-  local entry = { board = board, account_id = aid, delta = delta, delta_id = delta_id, initial_owner = is_current }
-  self._pending_leaderboard_deltas[key] = entry
+  state.next_seq = state.next_seq + 1
+  local entry = {
+    board = board, account_id = aid, delta = delta, delta_id = delta_id, state = state, seq = state.next_seq,
+    archive_committed = false, local_committed = false,
+  }
+  state.processed[delta_id], state.processed_order[#state.processed_order + 1] = entry, delta_id
+  clamp_tracked(state.processed, state.processed_order, self._max_processed_requests)
+  state.pending_by_board[board][#state.pending_by_board[board] + 1] = entry
+  self._pending_leaderboard_deltas[aid .. "\0" .. delta_id] = entry
+  local item = state.items[board]
+  if item.configured ~= false then
+    self:_reset_exhausted_backoff(item)
+    item.delta = math.min(MAX_SCORE - item.base, item.delta + delta)
+    item.dirty = item.delta > 0
+    if item.delta == 0 and item.base >= MAX_SCORE then entry.archive_committed = true end
+  end
+  self:_retire_pending_entry(entry)
   return entry, nil, true
 end
 
--- 榜单双写 4 阶段：归属与加载态校验 → 账号真源累加 → OrderedDataStore 单调投影 → 榜单元版本推进。
-function Persistence:_write_pending_delta(entry, is_current)
-  local board, aid, delta, delta_id = entry.board, entry.account_id, entry.delta, entry.delta_id
-  local pending, key, init_owner = self._pending_leaderboard_deltas, aid .. "\0" .. delta_id, entry.initial_owner
-  if pending[key] ~= entry then return false, nil, "stale_task" end
-  entry.queued, is_current = false, init_owner or is_current
-  local function fail(val, reason, clear)
-    entry.in_flight_owner = nil
-    if clear then pending[key] = nil end
-    return false, val, reason
+function Persistence:_load_archive_item(state, board, item, now, is_current)
+  local port = self._archive
+  if not port or type(port.resolve_id) ~= "function" or type(port.read) ~= "function" then
+    return false, "archive_service_unavailable"
   end
-  if not self:_is_current(is_current) then return fail(nil, "stale_task", init_owner ~= nil) end
-  local status = self:get_status(aid)
-  if status == STATUS.LOADING then return false, nil, "account_loading" end
-  if init_owner and status ~= STATUS.LOADED then return fail(nil, "account_not_loaded", true) end
+  local spec = BOARD_ARCHIVES[board]
+  local function fail(reason)
+    item.load_failures = item.load_failures + 1
+    item.next_load_at = now + self._archive_backoff_s * item.load_failures
+    self:_record_error("archive_get", state.account_id, spec.name, reason)
+    return false, reason
+  end
+  local id = item.id
+  if id == nil then
+    local called, resolved, resolve_err = pcall(port.resolve_id, spec.name)
+    if not called then return fail(error_text(resolved)) end
+    if resolved == nil and resolve_err ~= nil and not is_archive_not_configured(resolve_err) then
+      return fail(error_text(resolve_err))
+    end
+    if resolved == nil then
+      item.configured, item.loaded, item.delta, item.dirty = false, false, 0, false
+      item.load_failures, item.next_load_at = 0, 0.0
+      self:_mark_archive_committed(state, board, state.next_seq)
+      return true, "archive_not_configured"
+    end
+    id = type(resolved) == "number" and math.tointeger(resolved) or nil
+    if id == nil or id < 0 then return fail("invalid_archive_id") end
+    item.id = id
+  end
+  local guard = self:_archive_guard(state, state.epoch, is_current)
+  local called, ok, raw, read_err = pcall(port.read, state.player, id, guard)
+  if not state.active or state.epoch ~= state.last_operation_epoch then return false, "stale_task" end
+  if not guard() then return false, "stale_task" end
+  local value = called and ok and parse_archive_count(raw) or nil
+  if value ~= nil then
+    item.base, item.loaded, item.load_failures, item.next_load_at = value, true, 0, 0.0
+    return true, nil
+  end
+  local reason = called and (ok and "invalid_archive_value" or error_text(read_err)) or error_text(ok)
+  return fail(reason)
+end
+
+function Persistence:_write_archive_item(state, board, item, now, is_current)
+  if item.configured == false then
+    self:_mark_archive_committed(state, board, state.next_seq)
+    return true, nil
+  end
+  if not item.loaded then return false, "archive_not_loaded" end
+  if not item.dirty or item.delta <= 0 then
+    self:_mark_archive_committed(state, board, state.next_seq)
+    return true, nil
+  end
+  local port = self._archive
+  if not port or type(port.write) ~= "function" then return false, "archive_service_unavailable" end
+  local sent_delta = item.delta
+  local value = assert(math.tointeger(math.min(MAX_SCORE, item.base + sent_delta)))
+  local max_seq = state.next_seq
+  local guard = self:_archive_guard(state, state.epoch, is_current)
+  local called, ok, write_err = pcall(port.write, state.player, item.id, value, guard)
+  if not state.active or state.epoch ~= state.last_operation_epoch or not guard() then return false, "stale_task" end
+  if called and ok then
+    item.base = value
+    item.delta = math.max(0, item.delta - sent_delta)
+    item.dirty = item.delta > 0
+    item.write_failures, item.next_write_at = 0, 0.0
+    self:_mark_archive_committed(state, board, max_seq)
+    return true, nil
+  end
+  local reason = called and error_text(write_err) or error_text(ok)
+  item.write_failures = item.write_failures + 1
+  item.next_write_at = now + self._archive_backoff_s * item.write_failures
+  self:_record_error("archive_set", state.account_id, BOARD_ARCHIVES[board].name, reason)
+  return false, reason
+end
+
+function Persistence:_persist_local_entry(entry, is_current)
+  if entry.local_committed then return true, nil end
+  local board, aid, delta, delta_id = entry.board, entry.account_id, entry.delta, entry.delta_id
   local field = BOARD_FIELDS[board]
-  entry.initial_owner, entry.in_flight_owner = nil, is_current
   ---@type { total: number, duplicate: boolean, conflict?: boolean }?
   local outcome = nil
   local ok, updated, err, _, src = self:update_account(aid, function(rec)
     outcome = nil
     local pd, po = rec.processed_leaderboard_deltas, rec.processed_leaderboard_delta_order
     local ex = pd[delta_id]
-    if ex ~= nil or entry.source_committed then
-      local bad = ex ~= nil and (type(ex) ~= "table" or ex.board ~= board or ex.delta ~= delta)
+    if ex ~= nil then
+      local bad = type(ex) ~= "table" or ex.board ~= board or ex.delta ~= delta
       outcome = { total = rec[field], duplicate = not bad, conflict = bad or nil }
       return nil
     end
-    local nv = rec[field] + delta < MAX_SCORE and rec[field] + delta or MAX_SCORE
+    local nv = assert(math.tointeger(math.min(MAX_SCORE, rec[field] + delta)))
     rec[field], pd[delta_id], po[#po + 1] = nv, { board = board, delta = delta, value = nv }, delta_id
     outcome = { total = nv, duplicate = false }
     return rec
-  end, is_current)
-  if src == "committed" or (outcome and outcome.duplicate) then entry.source_committed = true end
-  if not self:_is_current(is_current) then
-    return fail(nil, "stale_task", init_owner ~= nil and not entry.source_committed and src ~= "uncertain")
+  end, function() return self:_archive_live(entry.state, is_current) end)
+  if src == "committed" or (outcome and outcome.duplicate) then entry.local_committed = true end
+  if outcome then entry.local_total = math.max(outcome.total, updated and updated[field] or outcome.total) end
+  if not ok or not updated or not outcome or (not outcome.conflict and not entry.local_committed) then
+    return false, err or "leaderboard_source_unconfirmed"
   end
-  if not ok or not updated or not outcome or (not outcome.conflict and not entry.source_committed) then
-    return fail(nil, err or "leaderboard_source_unconfirmed")
-  end
-  local total = math.max(outcome.total, updated[field])
-  if outcome.conflict then return fail(total, "delta_id_conflict", true) end
-  local sync_ok, sync_err = self:sync_leaderboard_value(board, aid, total, is_current)
-  if not sync_ok then return fail(total, sync_err) end
-  local m_ok, meta, m_err = self:_atomic_update(true, nil, META_KEY, function(cur)
-    local b = cur.boards[board]
-    if b.processed_delta_ids[delta_id] then return nil end
-    b.data_version = math.min(b.data_version + 1, MAX_SCORE)
-    b.processed_delta_ids[delta_id], b.processed_delta_order[#b.processed_delta_order + 1] = true, delta_id
-    clamp_tracked(b.processed_delta_ids, b.processed_delta_order, self._max_processed_requests)
-    return cur
-  end, is_current)
-  if not m_ok then return fail(total, m_err) end
-  self._leaderboard_meta, pending[key] = meta, nil
-  return true, total, nil
+  if outcome.conflict then entry.local_committed = false; return false, "delta_id_conflict" end
+  self:_retire_pending_entry(entry)
+  return true, nil
 end
 
--- 账号 DataStore 为真源累加计数；OrderedDataStore 只允许原子抬升，避免跨房迟到写回降低投影。
+function Persistence:_flush_archive_state(state, is_current, now, force, load_all)
+  if not state.active or not self:_archive_live(state, is_current) then return false, "stale_task" end
+  now = is_finite_number(now) and now or archive_now(self)
+  local port = self._archive
+  if not port then return false, "archive_service_unavailable" end
+  state.epoch = state.epoch + 1
+  state.last_operation_epoch = state.epoch
+  local epoch = state.epoch
+  local all_ok, last_err = true, nil
+  local function stale()
+    return not state.active or state.epoch ~= epoch or not self:_archive_live(state, is_current)
+  end
+  for _, board in ipairs(LEADERBOARD_BOARDS) do
+    local item = state.items[board]
+    if item.configured ~= false then
+      local need_load = (item.dirty or load_all or item.load_failures > 0) and not item.loaded
+        and (force or item.load_failures <= self._archive_max_failures) and (force or now + 1e-9 >= item.next_load_at)
+      if need_load then
+        local ok, err = self:_load_archive_item(state, board, item, now, is_current)
+        if stale() then return false, "stale_task" end
+        if not ok then all_ok, last_err = false, err end
+      end
+      if item.configured ~= false and item.dirty then
+        local can_write = item.loaded
+          and (force or (item.write_failures <= self._archive_max_failures and now + 1e-9 >= item.next_write_at))
+        if can_write then
+          local ok, err = self:_write_archive_item(state, board, item, now, is_current)
+          if stale() then return false, "stale_task" end
+          if not ok then all_ok, last_err = false, err end
+        elseif item.loaded then
+          all_ok, last_err = false, last_err or "archive_write_backoff"
+        elseif not need_load then
+          all_ok, last_err = false, last_err or "archive_load_backoff"
+        end
+      end
+    else
+      self:_mark_archive_committed(state, board, state.next_seq)
+    end
+  end
+  if stale() then return false, "stale_task" end
+  local keys = {}
+  for key, entry in pairs(self._pending_leaderboard_deltas) do
+    if entry.state == state and not entry.done and not entry.local_committed then keys[#keys + 1] = key end
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local entry = self._pending_leaderboard_deltas[key]
+    if entry and entry.state == state and entry.archive_committed then
+      local ok, err = self:_persist_local_entry(entry, is_current)
+      if stale() then return false, "stale_task" end
+      if not ok then all_ok, last_err = false, err end
+    end
+  end
+  return all_ok, last_err
+end
+
+---@return boolean, integer?, string?
 function Persistence:record_leaderboard_delta(board, aid, delta, delta_id, is_current)
-  local entry, err = self:_stage_leaderboard_delta(board, aid, delta, delta_id, is_current)
+  local state = self:get_archive_state(aid)
+  local entry, err = self:_stage_leaderboard_delta(board, aid, delta, delta_id, is_current, state)
   if entry == nil then return false, nil, err end
-  return self:_write_pending_delta(entry, is_current)
+  local item = state.items[board]
+  local ok, flush_err = self:_flush_archive_state(state, is_current, archive_now(self), false, false)
+  if not ok then
+    return false, archive_total(item), flush_err
+  end
+  return true, archive_total(item), nil
 end
 
 function Persistence:retry_pending_leaderboards(account_guard)
   local changed, keys = {}, {}
-  for k in pairs(self._pending_leaderboard_deltas) do keys[#keys + 1] = k end
+  for k in pairs(self._archive_states) do keys[#keys + 1] = k end
   table.sort(keys)
-  for _, k in ipairs(keys) do
-    local e = self._pending_leaderboard_deltas[k]
-    if e and not e.queued then
-      local ok, _, err = self:_write_pending_delta(e, account_guard and account_guard(e.account_id) or nil)
-      if not ok and err ~= "account_loading" then return false, err, changed end
-      if ok then changed[#changed + 1] = e.board end
+  local all_ok, last_err = true, nil
+  for _, aid in ipairs(keys) do
+    local state = self._archive_states[aid]
+    if state and state.active then
+      local guard = account_guard and account_guard(aid) or nil
+      if not account_guard or guard then
+        local before = {}
+        for _, board in ipairs(LEADERBOARD_BOARDS) do before[board] = archive_total(state.items[board]) end
+        local ok, err = self:_flush_archive_state(state, guard, archive_now(self), true, true)
+        if not ok then
+          if err ~= "account_loading" and err ~= "stale_task" then all_ok, last_err = false, err end
+        else
+          for _, board in ipairs(LEADERBOARD_BOARDS) do
+            if before[board] ~= archive_total(state.items[board]) then changed[#changed + 1] = board end
+          end
+        end
+      end
     end
   end
-  return true, nil, changed
+  return all_ok, last_err, changed
 end
 
 function Persistence:leaderboard_self(board, aid, index)
-  local record = self._records[aid]
-  if not record or self:get_status(aid) ~= STATUS.LOADED then return nil end
-  local value = record[BOARD_FIELDS[board]]
-  if value == nil then return nil end
+  local state = self:get_archive_state(aid)
+  local item = state and state.items[board] or nil
+  if not item or item.configured == false or not item.loaded then return nil end
+  local value = archive_total(item)
   local entry = index.by_account[aid]
+  if entry == nil and state.player ~= nil then
+    local uid = player_user_id(state.player)
+    if uid ~= nil then
+      entry = index.by_account[uid]
+      if entry == nil then
+        local token = Kernel.AccountToken.encode(uid)
+        if token ~= nil then entry = index.by_account[token] end
+      end
+    end
+  end
   if entry ~= nil and entry.value == value and entry.rank ~= nil then
     return { ranked = true, rank = entry.rank, value = value }
   end
-  -- 扫描未覆盖本人或榜单与档案暂不同步：保留权威档案累计值，绝不猜测名次。
-  if entry ~= nil and entry.value ~= value then
-    return { ranked = false, value = value, rank_unavailable = true }
-  end
-  if not index.complete then
-    return { ranked = entry ~= nil, value = value, rank_unavailable = true }
-  end
-  return { ranked = false, value = value }
-end
-
-function Persistence:read_leaderboard(board, limit, is_current, include_personal, targets)
-  if BOARD_FIELDS[board] == nil then return false, nil, "unknown_leaderboard" end
-  local max_e = LIMITS.MAX_LEADERBOARD_ENTRIES
-  limit = limit == nil and max_e or limit
-  if not exact_int(limit, 1) then return false, nil, "invalid_leaderboard_limit" end
-  limit = limit < max_e and limit or max_e
-  local target_set = nil
-  local target_total = 0
-  if include_personal and type(targets) == "table" then
-    target_set, target_total = {}, 0
-    for aid in pairs(targets) do
-      target_set[aid], target_total = true, target_total + 1
-    end
-  end
-  local store, acct_store = self._stores[board], self._account_store
-  if not store or not store.list_async then
-    return self:_fail_once("ordered_get_sorted", nil, board, "ordered_store_read_unavailable")
-  end
-  local meta = self._leaderboard_meta or assert(normalize_meta(nil))
-  if acct_store and acct_store.get_async then
-    local ok, raw, err = self:_with_retry("get_leaderboard_meta", nil, META_KEY,
-      function() return acct_store.get_async(META_KEY) end, is_current)
-    if not ok then return false, nil, err end
-    local parsed, norm_err = normalize_meta(raw)
-    if parsed == nil then return self:_fail_once("normalize_leaderboard_meta", nil, META_KEY, norm_err) end
-    self._leaderboard_meta, meta = parsed, parsed
-  end
-  local entries = {}
-  local early_stop = false
-  local read_ok, complete, read_err = self:_with_retry("ordered_get_sorted", nil, board, function()
-    entries, early_stop = {}, false
-    local boundary
-    local pending = target_total
-    local hit = target_set and {} or nil
-    local min_target = target_set and (pending == 0 and math.huge or nil) or nil
-    return store.list_async(ORDERED_PAGE_SIZE, ORDERED_MAX_PAGES, function(aid, value)
-      if math.type(value) ~= "integer" then return false end
-      local below_boundary = boundary ~= nil and value < boundary
-      if not include_personal and below_boundary then return true end
-      if target_set ~= nil and boundary ~= nil and pending == 0 and below_boundary and value < min_target then
-        early_stop = true
-        return true
-      end
-      if valid_aid(aid) and value >= 0 and value <= MAX_SCORE then
-        entries[#entries + 1] = { account_id = aid, value = value }
-        if #entries == limit then boundary = value end
-        if target_set ~= nil and hit ~= nil and hit[aid] == nil and target_set[aid] then
-          hit[aid], pending = true, pending - 1
-          if min_target == nil or value < min_target then min_target = value end
-        end
-      end
-      return false
-    end, is_current)
-  end, is_current)
-  if not read_ok then return false, nil, read_err end
-  local tail_value = entries[#entries] and entries[#entries].value
-  if not complete and (not entries[limit] or tail_value == entries[limit].value) then
-    return self:_fail_once("ordered_get_sorted", nil, board, "ordered_page_limit_exceeded")
-  end
-  -- 真实 OrderedDataStore 不保证同分稳定顺序，必须在应用层按数值降序、账号 ID 升序重排。
-  table.sort(entries, function(l, r)
-    return l.value > r.value or (l.value == r.value and l.account_id < r.account_id)
-  end)
-  local index = { by_account = {}, complete = complete and include_personal and not early_stop }
-  for rank, entry in ipairs(entries) do
-    if complete or entry.value ~= tail_value then entry.rank = rank end
-    if include_personal then index.by_account[entry.account_id] = entry end
-  end
-  for idx = #entries, limit + 1, -1 do entries[idx] = nil end
-  return true, { board = board, data_version = meta.boards[board].data_version, entries = entries }, nil, index
+  -- 内嵌榜有同步延迟且只返回前列：保留本房最新累计值，但不凭未命中猜测名次。
+  return { ranked = false, value = value, rank_unavailable = true }
 end
 
 ---@param builder SpokeEffectBuilder
@@ -663,8 +821,6 @@ function Persistence:bind_account_gate(builder, aid, is_current, arena, ports)
             req.ok, req.err = sync_ctx()
             ports.resume_leaderboards(aid)
             if req.ok and #req.waiting > 0 then defer_spawn(ports, function() return run_all(req.waiting) end) end
-          elseif load_err ~= "stale_task" then
-            self:discard_waiting_leaderboard_deltas(aid)
           end
         end)
       end
@@ -707,11 +863,18 @@ function Persistence:bind_account_gate(builder, aid, is_current, arena, ports)
   }
 end
 
--- 挂载会话级榜单串行写入器：保持数据面结束前不派发、单飞串行与派发失败回退契约。
+-- 挂载会话级自定义存档写入器：数据面结束前只累计，脱离结算帧后异步写绝对值并有限退避重试。
 ---@param builder SpokeEffectBuilder
 function Persistence:mount_leaderboard_worker(builder, options)
   local pulse, ports, is_active = Spoke.Trigger.new("LeaderboardWork"), options.ports, options.is_session_active
-  local busy, queue = false, {}
+  local busy, queue, state_work = false, {}, {}
+  local function current_time()
+    if type(options.now) == "function" then
+      local ok, value = pcall(options.now)
+      if ok and is_finite_number(value) then return value end
+    end
+    return archive_now(self)
+  end
   local function push(work)
     queue[#queue + 1] = work
     pulse:invoke()
@@ -720,13 +883,7 @@ function Persistence:mount_leaderboard_worker(builder, options)
     if busy or not is_active() or #queue == 0 then return end
     local work = table.remove(queue, 1)
     busy = true
-    local function complete(ok, err, release)
-      for _, e in ipairs(release and work.deltas or {}) do
-        if e.queued then
-          e.queued = false
-          self:_record_error("leaderboard_spawn", e.account_id, e.delta_id, err)
-        end
-      end
+    local function complete(ok, err)
       work.ok, work.err = ok, err
       if is_active() then
         busy = false
@@ -734,97 +891,169 @@ function Persistence:mount_leaderboard_worker(builder, options)
       end
     end
     defer_spawn(ports, function()
-      local called, wrote, write_err, boards = pcall(work.run)
-      if not called then wrote, write_err = false, "host_task_failed" end
-      complete(wrote, write_err, not called)
-      if is_active() then
-        if boards and #boards > 0 then options.on_boards_changed(boards) end
-        if work.after then work.after() end
+      local called, ok, err = pcall(work.run)
+      if not called then ok, err = false, "host_task_failed" end
+      complete(ok, err)
+      if is_active() and work.after then work.after() end
+      return ok, err
+    end, function(err)
+      if work.ok == nil then
+        complete(false, err)
+        if work.on_spawn_failed then work.on_spawn_failed(err) end
       end
-      return wrote, write_err
-    end, function(err) if work.ok == nil then complete(false, err, true) end end)
+    end)
   end
   builder:call(Spoke.Reaction.new("LeaderboardWrites", dispatch, { pulse }))
-  builder:on_cleanup(function() queue = {} end)
-  local function enqueue_deltas(deltas, after)
-    push({ deltas = deltas, after = after, run = function()
-      local changed, boards = {}, {}
-      for _, e in ipairs(deltas) do
-        if not is_active() then break end
-        if self:_write_pending_delta(e) then changed[e.board] = true end
+  builder:on_cleanup(function() queue, state_work = {}, {} end)
+  local function enqueue_state(state, force, load_all)
+    if not state.active then return end
+    local active = state_work[state]
+    if active then
+      active.force = active.force or force
+      active.load_all = active.load_all or load_all
+      return
+    end
+    local work = { force = force, load_all = load_all }
+    ---@cast work SnakeArchiveWork
+    work.run = function()
+      if state_work[state] == work then state_work[state] = nil end
+      if not state.active or not is_active() then return true, nil end
+      return self:_flush_archive_state(state, options.is_session_active, current_time(), work.force, work.load_all)
+    end
+    work.on_spawn_failed = function(err)
+      if state_work[state] == work then state_work[state] = nil end
+      self:_record_error("leaderboard_spawn", state.account_id, state.account_id, err)
+    end
+    state_work[state] = work
+    push(work)
+  end
+  local function state_due(state, now)
+    if not state.active or not self:_archive_live(state, options.is_session_active) then return false end
+    for _, board in ipairs(LEADERBOARD_BOARDS) do
+      local item = state.items[board]
+      if item.configured ~= false then
+        if not item.loaded then
+          if (item.dirty or item.load_failures > 0)
+            and item.load_failures <= self._archive_max_failures and now + 1e-9 >= item.next_load_at
+          then
+            return true
+          end
+        elseif item.dirty and item.write_failures <= self._archive_max_failures and now + 1e-9 >= item.next_write_at then
+          return true
+        end
       end
-      for _, b in ipairs(LEADERBOARD_BOARDS) do if is_active() and changed[b] then boards[#boards + 1] = b end end
-      return true, nil, boards
-    end })
+    end
+    return false
+  end
+  local function schedule_due()
+    local now = current_time()
+    local any_due = false
+    for _, state in pairs(self._archive_states) do
+      if state_due(state, now) then any_due = true; break end
+    end
+    if not any_due then return end
+    local ids = {}
+    for aid in pairs(self._archive_states) do ids[#ids + 1] = aid end
+    table.sort(ids)
+    for _, aid in ipairs(ids) do
+      local state = self._archive_states[aid]
+      if state and state_due(state, now) then enqueue_state(state, false) end
+    end
   end
   return {
     retry_pending = function()
-      local work = { run = function() return self:retry_pending_leaderboards(options.account_guard) end }
+      local work = { run = function()
+        local ok, err = self:retry_pending_leaderboards(options.account_guard)
+        return ok, err
+      end }
       push(work)
       ports.flush()
       return work.ok ~= false, work.err
     end,
     resume_after_load = function(aid)
-      local waiting = {}
-      for _, e in pairs(self._pending_leaderboard_deltas) do
-        if e.account_id == aid and e.initial_owner and not e.queued then e.queued, waiting[#waiting + 1] = true, e end
+      local ep = options.player_epoch(aid)
+      if not ep or not ep.is_current() then return end
+      local state = self:get_archive_state(aid)
+      if not state or state.player ~= ep.player then
+        state = self:open_archive_session(aid, ep.player, ep.is_current)
       end
-      if #waiting == 0 then return end
-      table.sort(waiting, function(l, r) return l.delta_id < r.delta_id end)
-      enqueue_deltas(waiting)
+      enqueue_state(state, true, true)
     end,
     observe = function(events)
-      ---@type SnakePendingLeaderboardDelta[]?, SnakePlayerEpoch[]?
-      local deltas, spawns = nil, nil
-      local ordinals, matched = nil, false
+      local touched, spawns, ordinals = {}, nil, nil
       for _, ev in ipairs(events) do
         local is_d = ev.event_type == Protocol.EVENT_TYPES.LEADERBOARD_DELTA
         local is_s = ev.event_type == Protocol.EVENT_TYPES.SPAWN and ev.kind == Protocol.ENTITY_KINDS.PLAYER
         local aid = ev.account_id
         local ep = (is_d or is_s) and options.player_epoch(aid) or nil
         if ep and ep.is_current() then
-          matched = true
-          local s = is_d and self:get_status(aid) or nil
-          if s == STATUS.LOADED or s == STATUS.LOADING then
-            deltas, ordinals = deltas or {}, ordinals or {}
-            local p = string.format("ld:%s:%s:%s:%s:", options.run_nonce, ev.board, tostring(ev.tick), aid)
-            ordinals[p] = (ordinals[p] or 0) + 1
-            local e, _, new = self:_stage_leaderboard_delta(
-              ev.board, aid, ev.delta, p .. ordinals[p], options.is_session_active
-            )
-            if e and new then e.queued, deltas[#deltas + 1] = true, e end
-          elseif not is_d and type(aid) == "string" then
+          if is_s then
             spawns = spawns or {}
             spawns[#spawns + 1] = ep
+          elseif is_d and type(aid) == "string" then
+            local state = self:get_archive_state(aid)
+            if not state or state.player ~= ep.player then
+              state = self:open_archive_session(aid, ep.player, ep.is_current)
+            end
+            local p = string.format("ld:%s:%s:%s:%s:", options.run_nonce, ev.board, tostring(ev.tick), aid)
+            ordinals = ordinals or {}
+            ordinals[p] = (ordinals[p] or 0) + 1
+            local entry, _, new = self:_stage_leaderboard_delta(
+              ev.board, aid, ev.delta, p .. ordinals[p], options.is_session_active, state
+            )
+            if entry and new then touched[state] = true end
           end
         end
       end
-      if not matched then return end
-      enqueue_deltas(deltas or {}, spawns and function()
-        local on_spawn = options.on_player_spawn
-        if on_spawn and is_active() then for _, ep in ipairs(spawns) do if ep.is_current() then on_spawn(ep) end end end
-      end or nil)
+      local states = {}
+      for state in pairs(touched) do states[#states + 1] = state end
+      table.sort(states, function(l, r) return l.account_id < r.account_id end)
+      for _, state in ipairs(states) do enqueue_state(state, false) end
+      if spawns then
+        push({ run = function() return true, nil end, after = function()
+          local on_spawn = options.on_player_spawn
+          if on_spawn and is_active() then
+            for _, ep in ipairs(spawns) do if ep.is_current() then on_spawn(ep) end end
+          end
+        end })
+      end
+    end,
+    advance = function() schedule_due() end,
+    player_left = function(aid)
+      local state = self._archive_states[aid]
+      if not state then return true, nil end
+      local ok, err = true, nil
+      if state.active then
+        ok, err = self:_flush_archive_state(state, nil, current_time(), true, false)
+      end
+      state.active, state.epoch = false, state.epoch + 1
+      self:_retire_state_entries(state)
+      if self._archive_states[aid] == state then self._archive_states[aid] = nil end
+      return ok, err
     end,
     flush_pending = function()
-      local keys = {}
-      for k in pairs(self._pending_leaderboard_deltas) do keys[#keys + 1] = k end
-      table.sort(keys)
-      local failed = nil
-      for _, k in ipairs(keys) do
-        local e = self._pending_leaderboard_deltas[k]
-        if e ~= nil then
-          local ok, _, err = self:_write_pending_delta(e, options.is_session_active)
-          if not ok and err ~= "stale_task" then failed = err end
+      local ids = {}
+      for aid in pairs(self._archive_states) do ids[#ids + 1] = aid end
+      table.sort(ids)
+      local all_ok, failed = true, nil
+      for _, aid in ipairs(ids) do
+        local state = self._archive_states[aid]
+        if state and state.active then
+          local ok, err = self:_flush_archive_state(state, nil, current_time(), true, false)
+          state.active, state.epoch = false, state.epoch + 1
+          self:_retire_state_entries(state)
+          if not ok and err ~= "stale_task" then all_ok, failed = false, err end
         end
       end
-      return failed == nil, failed
+      self._archive_states = {}
+      return all_ok, failed
     end,
   }
 end
 
 function Persistence:dispose()
-  self._account_store, self._stores, self._leaderboard_meta, self._auto_delta_seq = nil, {}, nil, 0
-  self._pending_leaderboard_deltas, self._loads, self._statuses = {}, {}, {}
+  self._account_store, self._archive, self._auto_delta_seq = nil, nil, 0
+  self._archive_states, self._pending_leaderboard_deltas, self._loads, self._statuses = {}, {}, {}, {}
   self._records, self._record_orders = {}, {}
 end
 

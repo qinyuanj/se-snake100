@@ -47,10 +47,12 @@ function World.new(initial, random_int)
   fake:install()
   local account, store = initial.account_id, fake:account_store()
   store.data[account] = helpers.make_account_record(0, 0, nil, initial.revives)
+  local archive, archive_id = fake.archive_service, helpers.ARCHIVE_ID.revives
+  archive.data[archive_id] = { [account] = initial.revives }
   local self = setmetatable({
     host = host, fake = fake, store = store, account = account, helpers = helpers, faults = {}, updates = {}, history = {},
     goods = env.require("tests.support.server_gate_harness").GoodsCatalog,
-    board = fake:ordered_store("snake_revives"),
+    archive = archive, archive_id = archive_id,
     gm_channel = env.require("common.arena_rules.api").DevConfig.GM_CHANNEL,
     gm_seq = 1,
     protocol = env.require("common.arena_messages.api").Protocol,
@@ -132,7 +134,7 @@ function World:dispatch(event, observation)
     local ok, status = self.host.retry_pending_purchase(self.account)
     self.retry = tostring(ok) .. ":" .. tostring(status)
   elseif event.op == "fail_projection" then
-    self.board.update_failures = event.attempts
+    self.archive.set_failures[self.archive_id] = event.attempts
   elseif event.op == "retry_board" then
     self.board_retry = self.host.retry_pending_leaderboards()
   elseif event.op == "kill" then
@@ -154,21 +156,33 @@ function World:dispatch(event, observation)
 end
 
 local function persistence(world, record, field)
+  local function archive_writes()
+    local total, ok = 0, 0
+    for _, call in ipairs(world.archive.calls) do
+      if call.op == "set" and call.id == world.archive_id and call.uid == world.account then
+        total = total + 1
+        if call.ok then ok = ok + 1 end
+      end
+    end
+    return total, ok
+  end
   if field == "write_history" then return table.concat(world.history, ",") end
   if field == "orders" then return table.concat(record.processed_request_order or {}, ",") end
   if field == "retry" then return world.retry end
   if field == "lifetime" then return record.lifetime_revive_count end
   if field == "deltas" then return #(record.processed_leaderboard_delta_order or {}) end
   if field == "board_retry" then return world.board_retry end
-  if field == "ranked" then return world.board.data[world.account] ~= nil end
-  if field == "score" then return world.board.data[world.account] end
-  if field == "projection_writes" then
-    return world.helpers.count_store_calls(world.board, "UpdateAsync", world.account)
+  local writes, published = archive_writes()
+  if field == "ranked" then return published > 0 end
+  if field == "score" then return world.helpers.rank_score(world.fake, "revives", world.account) end
+  if field == "projection_writes" then return writes end
+  if field == "board_version" then return published end
+  if field == "delta_published" then
+    local first = world.first_delta
+    local deltas = record.processed_leaderboard_deltas or {}
+    return first ~= nil and deltas[first] ~= nil
+      and world.helpers.rank_score(world.fake, "revives", world.account) == record.lifetime_revive_count
   end
-  local meta = world.store.data.__snake_leaderboard_meta__
-  local board = meta and meta.boards[world.protocol.LEADERBOARD_BOARDS.REVIVES]
-  if field == "board_version" then return board and board.data_version end
-  if field == "delta_published" then return board and board.processed_delta_ids[world.first_delta] end
 end
 
 local function revive_state(world, field)

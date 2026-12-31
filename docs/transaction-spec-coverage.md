@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | [ACCOUNT-RETRY](../specs/agnesse/ReviveShop/AccountRetry.md)；`account-before` / `account-unknown` | 写前失败未落档，写后超时已记原单但未回执；重复付款不能代替补写，重连后补写只确认原单、不重升级，再补时已无待决。 | [`host_purchase_timeout_test.lua:224`](../tests/integration/host_purchase_timeout_test.lua#L224) 仅补写和幂等断言重叠；保留两种付费复活余额、载入同步、减时卡和对局事件。不是整条删除候选。 |
 | [CALLBACK-RACE](../specs/agnesse/ReviveShop/CallbackRace.md)；`callback-first` / `disconnect-first` | 10ms 同刻只交换原玩家付款与移除顺序；在线先付款才有回执，重连不会补发离线回执给新玩家；重放只落一档、升一级。 | [`purchase_interleaving_test.lua:219`](../tests/integration/purchase_interleaving_test.lua#L219) 及 [`host_purchase_receipt_test.lua:371`](../tests/integration/host_purchase_receipt_test.lua#L371) 仅原玩家归属、迟到幂等重叠；保留预检、发件箱清理、发送失败及零余额。 |
-| [LEADERBOARD-RETRY](../specs/agnesse/ReviveShop/LeaderboardRetry.md)；`leaderboard-retry` | 付款重放与档案写后超时仍只加一个复活增量；投影四次失败后离线补写成功，用原增量 ID 发布；重连再补不增加源值、投影次数或版本。 | [`host_persistence_queue_test.lua:399`](../tests/integration/host_persistence_queue_test.lua#L399) 已移除单账号失败→补写的重复源值和补写后投影断言；仍检查失败时零投影，保留广播载荷、跨账号键排序、首错停下、错误重试次数和读写让出。 |
+| [LEADERBOARD-RETRY](../specs/agnesse/ReviveShop/LeaderboardRetry.md)；`leaderboard-retry` | 付款重放与档案写后超时仍只加一个复活增量；自定义存档四次绝对值写入失败期间本地档案保持原值且不记已处理增量；离场或离线强制补写成功后才归档并落一次原增量 ID；重连再补不增加自定义存档写入、本地累计、已处理增量或成功归档版本。 | [`host_persistence_queue_test.lua`](../tests/integration/host_persistence_queue_test.lua) 的自定义存档失败退避、多账号互不阻塞、历史基线累计和归档成功后才落账用例覆盖当前机制。旧 `OrderedDataStore` 单账号补写→投影断言已随迁移删除；仍检查失败时零归档，保留广播载荷、跨账号键排序、首错停下、错误重试次数和读写让出。 |
 
 ## 付费复活
 
@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | 已付款订单不再参与超时判定 | `PURCHASE-PAID-QUEUE-C-CONFLICT`：`C:false:conflict` → `B:false:purchase_timeout` | 本项是 #196 规格变异 |
 | 已落账请求复用原回执 | `ACCOUNT-RETRY-ONCE`：等级 `1` → `2` | `account-unknown` / `expect:account-once:SIZE` |
-| 榜单源增量与已处理 ID 去重 | `LEADERBOARD-SOURCE-ONCE`：累计 `7` → `8` | `leaderboard-retry` / `expect:source-once:lifetime` |
+| 榜单本地累计入账公式 | `LEADERBOARD-SOURCE-ONCE`：本地累计 `7` → `8` | `leaderboard-retry` / `expect:source-once:lifetime` |
 | 两种付费复活共享互斥槽 | `PAID-REVIVE-SINGLE-PANEL`：面板 `1` → `2` | `paid-revive-exclusive` / `expect:one-panel:panels` |
 | 付款只能作用于原蛇体 | `STALE-REVIVE-KEEP-REJECTED`：旧保级订单从 `false:invalid_state` 变成成功 | `paid-revive-old-generation` / `expect:generation-rejected:revive_result`；`paid-revive-old-session` / `expect:session-rejected:revive_result` |
 
@@ -47,7 +47,9 @@
 
 旧版本四个过滤用例各先通过 1 项，再在独立副本破坏守卫。排队旧回执数 1→2、互斥旧开窗数 4→5、迟到复核记录 1→0，分别对应上表冲突、共享槽和旧蛇体变异；新增落档顺序从宿主档案读取，不用回执顺序推算。6 页下限升至 89，固定回归仍为 10 条 / 70 断言。
 
-原榜单用例**未**拦截仅绕过 `ex` 的 `UNKNOWN` 变异，因它没有写后超时，不能以此声称同错。另独立把 `if ex ~= nil or entry.source_committed then` 改为 `if false then`，再单独把 `set_leaderboard_value` 的 `total` 实参改为 `total + 1`。旧源值和补写后投影分别从 1 变 2，新页 `lifetime` 和 `score` 分别从 7 变 8；`leaderboard-retry` 分别以 `expect:source-once:lifetime`、`expect:published:score` 退出 1，实测 8。两项只作切换证明，不扩大常规专项。
+原 `OrderedDataStore` 榜单用例**未**拦截仅绕过 `ex` 的 `UNKNOWN` 变异，因它没有写后超时，不能以此声称同错。另独立把 `if ex ~= nil or entry.source_committed then` 改为 `if false then`，再单独把 `set_leaderboard_value` 的 `total` 实参改为 `total + 1`。旧源值和补写后投影分别从 1 变 2，新页 `lifetime` 和 `score` 分别从 7 变 8；`leaderboard-retry` 分别以 `expect:source-once:lifetime`、`expect:published:score` 退出 1，实测 8。两项只作 #203 旧榜实现切换证明，不扩大常规专项，也不代表当前 Archive + Embed Rank 实现。
+
+迁移到自定义存档与平台内嵌榜后，原 `if ex ~= nil or entry.source_committed then` 锚点已不存在。当前定向变异改为把本地累计入账公式 `local nv = assert(math.tointeger(math.min(MAX_SCORE, rec[field] + delta)))` 中的 `delta` 改成 `delta + 1`；`LEADERBOARD-SOURCE-ONCE` 与 `leaderboard-retry` 的 `expect:source-once:lifetime` 均以本地累计 `7` → `8` 捕获。旧榜写入次数、源增量或成功归档版本的断言不能套用到新机制。
 
 ## #201 历史基线
 

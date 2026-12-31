@@ -1,4 +1,4 @@
--- 离线 SE 服务替身：模拟 DataStore、OrderedDataStore、Commodity、Task 与 Players。
+-- 离线 SE 服务替身：模拟 DataStore、OrderedDataStore、Archive、Rank、Commodity、Task 与 Players。
 local FakeServices = {}
 
 local function class()
@@ -16,6 +16,7 @@ end
 
 local Connection, Signal, DataStore = class(), class(), class()
 local DataStoreSvc, CommoditySvc, TaskSvc, PlayersSvc = class(), class(), class(), class()
+local ArchiveSvc, RankSvc = class(), class()
 
 function Connection:Disconnect() self.Connected, self._fn = false, nil end
 
@@ -165,20 +166,154 @@ end
 
 function CommoditySvc:complete_purchase(id, n, p) self.GoodsPurchaseCompleted:Fire(id, n or 1, p) end
 
--- 离线 Task 替身同步立即执行，并记录当前调用是否处于 Task:Spawn 协程上下文内。
-function TaskSvc.new() return setmetatable({ depth = 0, spawn_calls = 0 }, TaskSvc) end
+function ArchiveSvc.new()
+  local names = {}
+  for _, entry in ipairs({
+    { "全服击杀数", 1001 }, { "全服复活数", 1002 },
+  }) do names[entry[1]] = entry[2] end
+  return setmetatable({
+    names = names, data = {}, calls = {}, get_failures = {}, set_failures = {},
+    on_get = nil, on_set = nil,
+  }, ArchiveSvc)
+end
+
+local function archive_player_uid(player)
+  if player == nil then return "" end
+  local ok, value = pcall(function() return player.UserId end)
+  if ok and value ~= nil then return tostring(value) end
+  return tostring(player)
+end
+
+function ArchiveSvc:GetCustomArchiveIdByName(name)
+  self.calls[#self.calls + 1] = { op = "id", name = name }
+  if self.on_resolve ~= nil then self.on_resolve(name) end
+  return self.names[name]
+end
+
+function ArchiveSvc:GetCustomArchive(player, id)
+  local uid = archive_player_uid(player)
+  self.calls[#self.calls + 1] = { op = "get", uid = uid, id = id }
+  if self.on_get ~= nil then self.on_get(player, id) end
+  local left = self.get_failures[id] or self.get_failures["*"] or 0
+  if left > 0 then
+    if self.get_failures[id] ~= nil then self.get_failures[id] = left - 1 else self.get_failures["*"] = left - 1 end
+    error("simulated_archive_get_error", 0)
+  end
+  return deep_copy(self.data[id] and self.data[id][uid] or nil)
+end
+
+function ArchiveSvc:SetCustomArchive(player, id, value)
+  local uid = archive_player_uid(player)
+  local call = { op = "set", uid = uid, id = id, value = value, ok = false }
+  self.calls[#self.calls + 1] = call
+  if self.on_set ~= nil then self.on_set(player, id, value) end
+  local left = self.set_failures[id] or self.set_failures["*"] or 0
+  if left > 0 then
+    if self.set_failures[id] ~= nil then self.set_failures[id] = left - 1 else self.set_failures["*"] = left - 1 end
+    error("simulated_archive_set_error", 0)
+  end
+  self.data[id] = self.data[id] or {}
+  self.data[id][uid] = value
+  call.ok = true
+end
+
+function ArchiveSvc:value(id, uid) return self.data[id] and self.data[id][tostring(uid)] end
+
+function RankSvc.new()
+  return setmetatable({
+    lists = {}, calls = {}, on_query = nil, failure = nil, archive_service = nil, task_service = nil, max_rows = 50,
+  }, RankSvc)
+end
+
+function RankSvc:set_rows(rank_type, key, rows)
+  self.lists[tostring(rank_type) .. "\0" .. tostring(key)] = deep_copy(rows)
+end
+
+function RankSvc:bind(archive_service, task_service)
+  self.archive_service, self.task_service = archive_service, task_service
+end
+
+function RankSvc:_archive_rows(key)
+  if self.archive_service == nil then return nil end
+  local id = math.tointeger(tonumber(key))
+  if id == nil or tostring(id) ~= tostring(key) then return nil end
+  local rows = {}
+  for uid, score in pairs(self.archive_service.data[id] or {}) do
+    if math.type(score) == "integer" and score >= 0 then
+      rows[#rows + 1] = { rank_key = tostring(uid), score = score }
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.rank_key < b.rank_key
+  end)
+  for i = 1, #rows do rows[i].ranking = i end
+  return rows
+end
+
+function RankSvc:GetEmbedRankListAsync(rank_type, key, reverse)
+  local task_depth = self.task_service and self.task_service:in_task() and 1 or 0
+  self.calls[#self.calls + 1] = {
+    rank_type = rank_type, key = key, reverse = reverse, task_depth = task_depth,
+  }
+  if self.on_query ~= nil then self.on_query(rank_type, key, reverse) end
+  if self.failure ~= nil then error(self.failure, 0) end
+  if self.task_service ~= nil and task_depth <= 0 then error("RankService_requires_coroutine", 0) end
+  local lookup = tostring(rank_type) .. "\0" .. tostring(key)
+  local rows = self.lists[lookup]
+  if rows == nil and rank_type == "archive" then rows = self:_archive_rows(key) end
+  rows = deep_copy(rows or {})
+  local limit = self.max_rows
+  for i = limit + 1, #rows do rows[i] = nil end
+  return rows
+end
+
+-- 离线 Task 替身同步执行到调用返回，并记录当前协程是否处于 Task:Spawn 上下文内。
+function TaskSvc.new()
+  return setmetatable({
+    depth = 0, spawn_calls = 0, _inside = setmetatable({}, { __mode = "k" }),
+  }, TaskSvc)
+end
+
+function TaskSvc:in_task() return self._inside[coroutine.running()] == true end
 
 function TaskSvc:Spawn(fn)
   assert(type(fn) == "function", "Task:Spawn 需要函数")
   self.spawn_calls, self.depth = self.spawn_calls + 1, self.depth + 1
+  local task = coroutine.running()
+  local previous = self._inside[task]
+  self._inside[task] = true
   local ok, err = pcall(fn)
+  self._inside[task] = previous
   self.depth = self.depth - 1
   if not ok then error(err, 2) end
   return true
 end
 
 function PlayersSvc.new()
-  return setmetatable({ PlayerAdded = Signal.new(), PlayerRemoving = Signal.new(), _players = {} }, PlayersSvc)
+  return setmetatable({
+    PlayerAdded = Signal.new(), PlayerRemoving = Signal.new(), _players = {},
+    names = {}, name_failures = 0, on_name_lookup = nil, name_calls = {},
+  }, PlayersSvc)
+end
+
+function PlayersSvc:GetPlayerByUserId(user_id)
+  for i = 1, #self._players do
+    local p = self._players[i]
+    if tostring(p.UserId) == tostring(user_id) then return p end
+  end
+  return nil
+end
+
+function PlayersSvc:GetNameFromUserIdAsync(user_id)
+  local key = tostring(user_id)
+  self.name_calls[#self.name_calls + 1] = key
+  if self.on_name_lookup ~= nil then self.on_name_lookup(key) end
+  if self.name_failures > 0 then
+    self.name_failures = self.name_failures - 1
+    error("simulated_name_lookup_error", 0)
+  end
+  return self.names[key]
 end
 
 function PlayersSvc:GetPlayers()
@@ -213,5 +348,6 @@ function FakeServices.new_enums() return { CurrencyType = { GALLERY = 0, GOLD = 
 FakeServices.Signal, FakeServices.DataStore = Signal, DataStore
 FakeServices.DataStoreService, FakeServices.CommodityService = DataStoreSvc, CommoditySvc
 FakeServices.TaskService, FakeServices.PlayersService = TaskSvc, PlayersSvc
+FakeServices.ArchiveService, FakeServices.RankService = ArchiveSvc, RankSvc
 
 return FakeServices

@@ -22,7 +22,7 @@ lua tools/dst.lua replay dst-trace.json
 ## 场景格式
 
 见[完整示例](examples/dst_failure.json)。`seed` 是无符号 32 位整数。
-`initial.account_id` 用 1–64 个英数字或 `_.@-`，`initial.revives` 是初始累计复活次数。
+`initial.account_id` 用 1–64 个英数字或 `_.@-`，`initial.revives` 是初始累计复活次数，同时作为该账号“全服复活数”自定义存档的初始基线。
 其余档案从零开始。每个场景一个账号；挂载后通过真实客户端入场、选色，再由离线 GM 夹具进入复活等待，
 以此为虚拟时钟零点。重连只重新入场选色，不偷偷推进时钟或再次击杀玩家。
 
@@ -34,10 +34,10 @@ lua tools/dst.lua replay dst-trace.json
 |---|---|
 | `buy` | `product`；通过真实客户端生成购买或复活指令，可指定 `request_id`，否则用客户端生成的 ID。`drop: true` 丢弃上行包，或者 `delay_ms` 延后原玩家、原请求的投递。 |
 | `pay` | `product`；向商品服务发送付款回调，`delay_ms` 延迟回调并保留发起时的玩家对象；重复事件即重复回调。 |
-| `store` | 为该账号下一次 `UpdateAsync` 排队一次 `outcome`：`OK`、写前失败 `BEFORE` 或写后超时 `UNKNOWN`。可用 `pause_ms` 在写前让出。重试、榜单投影等账号写入也消耗队列。 |
+| `store` | 为该账号下一次 `UpdateAsync` 排队一次 `outcome`：`OK`、写前失败 `BEFORE` 或写后超时 `UNKNOWN`。可用 `pause_ms` 在写前让出。重试、本地档案落账等账号写入也消耗队列。 |
 | `disconnect` / `reconnect` | 通过玩家移除和添加信号切换会话，同账号继续使用原档案。 |
 | `retry_purchase` / `retry_board` | 通过 `Host` 补写该账号待决购买或待决榜单增量。 |
-| `fail_projection` | 让复活榜的下 `attempts` 次 `UpdateAsync` 在落账前失败。 |
+| `fail_projection` | 让复活榜对应的自定义存档“全服复活数”接下来的 `attempts` 次 `SetCustomArchive` 失败；失败后按 1 秒、2 秒、3 秒退避自动补写，超过自动重试上限后由离场或 `retry_board` 强制补写。 |
 | `kill` / `mark_entity` | 前者走开发 GM 通道，在下一次虚拟心跳处理阵亡；后者保存当前公开快照的蛇体 ID，供后续比较。 |
 | `observe` | 推进到指定时刻，只记录状态。 |
 | `expect` | 唯一的 `id`、`field` 和 `value`；比较该步可观察值，首次不符即停止。 |
@@ -50,8 +50,7 @@ lua tools/dst.lua replay dst-trace.json
 新域的 `expect` 还可读取：
 
 - 档案：`write_history`（逐次 `结果:变大等级`）、`orders`（已落档的请求顺序）、`retry`（补写返回值）。
-- 榜单：`lifetime`（档案累计复活次数）、`deltas`（去重后的源增量条数）、`ranked`、`score`、
-  `projection_writes`、`board_retry`、`board_version`、`delta_published`（投影版本中确有第一个源增量的原 ID）。
+- 榜单：`lifetime`（本地档案累计复活次数）、`deltas`（去重后的本地已处理源增量条数）、`ranked`（自定义存档已有一次成功归档）、`score`（自定义存档当前累计绝对值）、`projection_writes`（`SetCustomArchive` 尝试次数，含失败）、`board_retry`、`board_version`（自定义存档成功归档次数）、`delta_published`（本地已处理首个源增量且其累计值与自定义存档一致）。
 - 复活：`waiting`、`same_entity`（与标记的蛇体对比）、`session_revives`、`review`（对应账号复核的原订单、模式和原因）、
   `revive_receipts`、`revive_result`（最近复活回执的订单、模式、结果及可选原因）。
 

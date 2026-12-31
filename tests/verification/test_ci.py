@@ -21,7 +21,7 @@ class Gate(unittest.TestCase):
     def test_migrated_assertions_cannot_shrink_even_with_all_cases_present(self):
         from tools.verification_gate import check_results
         document = plan("server/gate/purchase.lua")
-        for item, cases, minimum in (("agnesse", 6, 89), ("fixed", 10, 70)):
+        for item, cases, minimum in (("agnesse", 6, 90), ("fixed", 10, 70)):
             path = Path("specs", "agnesse" if item == "agnesse" else "dst", "manifest.json")
             manifest = json.loads(path.read_bytes())
             entries = manifest["pages"] if item == "agnesse" else manifest

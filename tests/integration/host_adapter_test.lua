@@ -206,7 +206,7 @@ describe("server.gate Host 宿主适配", function()
   end)
 
   it("一次宿主回调补多拍时每拍当拍交付事件与定向回执，且空拍不发事件", function()
-    fake:ordered_store("snake_kills").data["acc-history"] = 6
+    fake.archive_service.data[1001] = { ["acc-history"] = 6 }
     ok_t(Host.mount())
     local p1, p2 = fake:add_player(fake:make_player("acc-1")), fake:add_player(fake:make_player("acc-2"))
     run_cmds({ { "en", p1, 1, "batch-enter-p1" }, { "en", p2, 1, "batch-enter-p2" }, { "ad", STEP_S } })
@@ -259,8 +259,8 @@ describe("server.gate Host 宿主适配", function()
     local by_p = HH.player_leaderboards(fake)
     local kills, revives = Protocol.LEADERBOARD_BOARDS.KILLS, Protocol.LEADERBOARD_BOARDS.REVIVES
     same({ 4, by_p[p2] }, { #fake:outbound(CH.LEADERBOARD), by_p[p1] })
-    fields(by_p[p1][kills], { data_version = 0, entries = { { rank = 1, account_id = "acc-history", value = 6 } } })
-    fields(by_p[p1][revives], { data_version = 0, entries = {} })
+    fields(by_p[p1][kills], { data_version = 1, entries = { { rank = 1, account_id = "acc-history", value = 6 } } })
+    fields(by_p[p1][revives], { data_version = 1, entries = {} })
     all_seqs[#all_seqs + 1], all_seqs[#all_seqs + 2] = by_p[p1][kills].seq, by_p[p1][revives].seq
     table.sort(all_seqs)
     for i, seq in ipairs(all_seqs) do eq(i, seq) end
