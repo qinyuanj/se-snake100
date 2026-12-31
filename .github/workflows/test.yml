@@ -21,12 +21,55 @@ concurrency:
 env:
   PYTHONUTF8: '1'
   PYTHONDONTWRITEBYTECODE: '1'
+  AGNESSE_JAVA_VERSION: '21.0.13+1.2'
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number }}
   VERIFY_EVENT: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci-full') && 'pull_request' || github.event_name == 'push' && 'push' || 'schedule' }}
 
 jobs:
+  prepare-agnesse:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci-full')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/agnesse
+      - id: runtime
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/se-agnesse
+          key: agnesse-runtime-v1-${{ runner.os }}-${{ runner.arch }}-temurin-${{ env.AGNESSE_JAVA_VERSION }}-${{ hashFiles('tools/agnesse/install.py') }}
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12.10'
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.AGNESSE_JAVA_VERSION }}
+      - name: 从校验过的锁版源码构建 AgNesse 和 Slim
+        if: steps.runtime.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          SE_AGNESSE_CACHE: ${{ runner.temp }}/se-agnesse
+        run: python tools/agnesse/run.py install
+      - if: steps.runtime.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/se-agnesse
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agnesse-runtime
+          path: ${{ runner.temp }}/se-agnesse
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
   plan:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -77,7 +120,7 @@ jobs:
     steps: *verify
 
   agnesse:
-    needs: plan
+    needs: [plan, prepare-agnesse]
     if: needs.plan.outputs.run_agnesse == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
@@ -96,7 +139,7 @@ jobs:
     steps: *verify
 
   special:
-    needs: plan
+    needs: [plan, prepare-agnesse]
     if: needs.plan.outputs.run_special == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
@@ -106,13 +149,8 @@ jobs:
     steps: *verify
 
   deep:
-    needs: [plan, rules, agnesse, fixed, special]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.full == 'true' && needs.plan.outputs.run_deep == 'true' &&
-      needs.rules.result == (needs.plan.outputs.run_unit == 'true' && 'success' || 'skipped') &&
-      needs.agnesse.result == (needs.plan.outputs.run_agnesse == 'true' && 'success' || 'skipped') &&
-      needs.fixed.result == (needs.plan.outputs.run_fixed == 'true' && 'success' || 'skipped') &&
-      needs.special.result == (needs.plan.outputs.run_special == 'true' && 'success' || 'skipped')
+    needs: [plan, prepare-agnesse]
+    if: needs.plan.outputs.run_deep == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     env:

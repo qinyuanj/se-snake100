@@ -89,7 +89,7 @@
 
 普通 PR 在 `plan` 检查静态与架构契约、EmmyLua、订单释放玩家引用和规格断言下限。计划列出受影响的检查，只有实际执行的检查才有通过证据。
 
-主线推送和按需、夜间运行采用[分阶段离线验证](verification-plan.md#ci-车道和失败复现)。`plan` 通过后并行执行适用的 `rules`、`agnesse`、`fixed`、`special`，随后执行 `deep`。取消、超时、零用例或桥接中断均不能作为成功证据。
+主线推送和按需、夜间运行采用[分阶段离线验证](verification-plan.md#ci-车道和失败复现)。`plan` 与 `prepare-agnesse` 同时启动。`plan` 通过后即可运行 `rules`、`fixed`。计划和运行包都就绪后，`agnesse`、`special`、`deep` 按计划并行执行。各车道独立提交证据，取消、超时、零用例或桥接中断均不能作为成功证据。
 
 工作流已撤下 `gate`，不核验 L4 [实机回执](device-smoke.md)。离线验证通过不能替代人工实机签核。
 

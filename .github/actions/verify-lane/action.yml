@@ -42,7 +42,13 @@ runs:
       uses: actions/setup-java@v6
       with:
         distribution: temurin
-        java-version: '21.0.13+1.2'
+        java-version: ${{ env.AGNESSE_JAVA_VERSION }}
+    - if: inputs.java == 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: agnesse-runtime
+        path: ${{ runner.temp }}/se-agnesse
+        digest-mismatch: error
     - if: inputs.lane != 'static'
       uses: actions/download-artifact@v8
       with:
@@ -52,7 +58,6 @@ runs:
       shell: pwsh
       env:
         SE_AGNESSE_CACHE: ${{ runner.temp }}/se-agnesse
-        WITH_JAVA: ${{ inputs.java }}
         LANE: ${{ inputs.lane }}
       run: |
         $ErrorActionPreference = 'Stop'
@@ -62,9 +67,6 @@ runs:
         $plan = "$env:RUNNER_TEMP/plan/plan.json"
         if ($env:LANE -eq 'static') { $plan = "$out/plan.json" }
         try {
-          if ($env:WITH_JAVA -eq 'true') {
-            python tools/agnesse/run.py install
-          }
           if ($env:VERIFY_EVENT -eq 'pull_request') {
             git diff --name-only --no-renames -z "--output=$out/changes.nul" "$env:BASE_SHA...$env:HEAD_SHA"
           } else {

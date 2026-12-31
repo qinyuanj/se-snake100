@@ -502,7 +502,6 @@ local UI_INPLACE_REFLOW_FILES = {
   "client/arena_panels/color_panel.lua",
   "client/arena_panels/gm_panel.lua",
   "client/arena_panels/hud_panel.lua",
-  "client/arena_panels/hud_settings.lua",
   "client/arena_panels/leaderboard_panel.lua",
   "client/arena_panels/revive_panel.lua",
   "client/arena_panels/revive_shop.lua",
@@ -1223,6 +1222,13 @@ describe("repo mechanical contracts", function()
       return n
     end
 
+    local function job_block(name)
+      local header = "\n  " .. name .. ":\n"
+      local start_pos = assert(wf:find(header, 1, true), "CI 工作流缺少作业 " .. name)
+      local next_pos = wf:find("\n  [%w_%-]+:\n", start_pos + #header)
+      return wf:sub(start_pos, next_pos or #wf)
+    end
+
     for _, raw in ipairs({ wf, act, lane_action }) do
       assert.is_true(raw:sub(1, 3) ~= UTF8_BOM, "CI 配置文件不得含 UTF-8 BOM")
       assert.is_nil(raw:find("\r", 1, true), "CI 配置文件必须使用 LF 换行")
@@ -1249,31 +1255,73 @@ describe("repo mechanical contracts", function()
       "full: ${{ env.VERIFY_EVENT != 'pull_request' }}",
       "lua tools/fast_runner.lua --run=full --compact tests/integration/purchase_interleaving_test.lua",
       "python -m unittest tests.verification.test_ci.Gate.test_migrated_assertions_cannot_shrink_even_with_all_cases_present",
-      "needs.plan.outputs.full == 'true' && needs.plan.outputs.run_deep == 'true'",
+      "AGNESSE_JAVA_VERSION: '21.0.13+1.2'",
+      "java: ${{ env.WITH_JAVA }}",
     }) do
       assert.is_not_nil(wf:find(token, 1, true), token)
     end
     assert.are.equal(5, count_sub(wf, "needs.plan.outputs.full == 'true'"))
-    assert.are.equal(6, count_sub(wf, "runs-on:"), "六条验证车道")
+    assert.are.equal(7, count_sub(wf, "runs-on:"), "六条验证车道与一个 AgNesse 预构建作业")
+    assert.are.equal(1, count_sub(wf, "steps: &verify"))
     assert.are.equal(5, count_sub(wf, "steps: *verify"))
     assert.are.equal(1, count_sub(wf, "uses: ./.github/actions/verify-lane"))
     assert.is_nil(wf:find("\n  gate:\n", 1, true), "不再保留 gate 汇聚作业")
     assert.is_not_nil(wf:find("  schedule:\n    - cron:", 1, true))
-    assert.is_not_nil(wf:find("needs: [plan, rules, agnesse, fixed, special]", 1, true))
-    for _, lane in ipairs({ "rules", "agnesse", "fixed", "special" }) do
-      local flag = lane == "rules" and "unit" or lane
-      assert.is_not_nil(wf:find("  " .. lane .. ":\n    needs: plan\n    if: needs.plan.outputs.run_" .. flag .. " == 'true'", 1, true))
-      assert.is_not_nil(wf:find("needs." .. lane .. ".result", 1, true))
+
+    local prepare = job_block("prepare-agnesse")
+    assert.is_nil(prepare:find("\n    needs:", 1, true), "运行包与计划应并行准备")
+    assert.is_not_nil(prepare:find(
+      "  prepare-agnesse:\n    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci-full')",
+      1,
+      true
+    ))
+    assert.are.equal(2, count_sub(wf, "actions/cache/"), "只允许恢复和保存 AgNesse 依赖缓存")
+    for _, operation in ipairs({ "restore", "save" }) do
+      local cache = "uses: actions/cache/" .. operation .. "@v5\n        with:\n          path: ${{ runner.temp }}/se-agnesse\n"
+      assert.is_not_nil(prepare:find(cache, 1, true), "仅缓存 AgNesse 运行依赖")
+    end
+    local key = "key: agnesse-runtime-v1-${{ runner.os }}-${{ runner.arch }}-temurin-"
+      .. "${{ env.AGNESSE_JAVA_VERSION }}-${{ hashFiles('tools/agnesse/install.py') }}"
+    assert.is_not_nil(prepare:find(key, 1, true))
+    local save = "github.event_name == 'push' && github.ref == 'refs/heads/main'\n        uses: actions/cache/save@v5"
+    assert.is_not_nil(prepare:find(save, 1, true), "只有主干推送可写入共享依赖缓存")
+    assert.are.equal(1, count_sub(prepare, "python tools/agnesse/run.py install"))
+    assert.are.equal(1, count_sub(wf, "python tools/agnesse/run.py install"), "仅 prepare-agnesse 可安装 AgNesse")
+    assert.is_not_nil(prepare:find("uses: actions/upload-artifact@v7\n        with:\n          name: agnesse-runtime\n", 1, true))
+
+    local lanes = {
+      { name = "rules", flag = "unit" },
+      { name = "agnesse", flag = "agnesse", java = "'true'" },
+      { name = "fixed", flag = "fixed" },
+      { name = "special", flag = "special", java = "${{ needs.plan.outputs.run_mutation }}" },
+      { name = "deep", flag = "deep", java = "${{ needs.plan.outputs.run_transport }}" },
+    }
+    for _, lane in ipairs(lanes) do
+      local block = job_block(lane.name)
+      local needs = lane.java and "[plan, prepare-agnesse]" or "plan"
+      local header = "  " .. lane.name .. ":\n    needs: " .. needs
+        .. "\n    if: needs.plan.outputs.run_" .. lane.flag .. " == 'true' && needs.plan.outputs.full == 'true'\n"
+      assert.is_not_nil(block:find(header, 1, true), lane.name .. " 的依赖或运行条件不符合并行契约")
+      local env = "      LANE: " .. lane.flag .. "\n"
+      if lane.java then env = env .. "      WITH_JAVA: " .. lane.java .. "\n" end
+      assert.is_not_nil(block:find("    env:\n" .. env .. "    steps: *verify", 1, true), lane.name .. " 必须复用 verify 步骤与 Java 开关")
     end
     assert.is_nil(wf:find("test-full", 1, true))
     assert.is_nil(wf:lower():find("tlc", 1, true))
     assert.are.equal(count_sub(wf, "actions/checkout@v7"), count_sub(wf, "persist-credentials: false"))
     assert.are.equal(1, count_sub(lane_action, "uses: ./.github/actions/setup-ci-toolchain"))
     assert.is_not_nil(wf:find("python-version: '3.12.10'", 1, true))
-    for _, token in ipairs({ "java-version: '21.0.13+1.2'", "SE_AGNESSE_CACHE", "tools/agnesse/run.py install",
+    for _, token in ipairs({ "actions/setup-java@v6", "java-version: ${{ env.AGNESSE_JAVA_VERSION }}", "SE_AGNESSE_CACHE",
       "git diff --name-only --no-renames -z", "--files-nul", "--github-output", "python -m tools.verify_ci lane", "actions/upload-artifact@", "if: always()", "if-no-files-found: error" }) do
       assert.is_not_nil(lane_action:find(token, 1, true), token)
     end
+    assert.is_not_nil(lane_action:find(
+      "uses: actions/download-artifact@v8\n      with:\n        name: agnesse-runtime\n        path: ${{ runner.temp }}/se-agnesse\n        digest-mismatch: error",
+      1,
+      true
+    ))
+    assert.is_nil(lane_action:find("tools/agnesse/run.py install", 1, true), "验证车道不得重复安装 AgNesse")
+    assert.is_nil(lane_action:find("actions/cache/", 1, true), "验证车道不得缓存验证结果")
     local sha = "38565382384631F419BCC2C55CB97A43D0780F6658D1EFC7EEDAD3039BBCC792"
     assert.is_nil(wf:find(sha, 1, true), "test.yml 不得重复粘贴工具链 SHA-256")
     assert.is_nil(wf:find("gh release download", 1, true), "下载工具链逻辑必须收敛到复合 Action")
