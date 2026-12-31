@@ -42,7 +42,7 @@ Stage 0 用 `run --item static`（含 EmmyLua）；Stage 1 分别用 `unit`、`a
 
 ## CI 车道和失败复现
 
-[test.yml](../.github/workflows/test.yml) 运行下表六条离线车道。`rules` 对应证据车道 `unit`。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
+[test.yml](../.github/workflows/test.yml) 按事件选择下表车道。普通 PR 常跑 `plan`，另验订单释放离场玩家引用、规格与种子断言下限。交易变异和其余车道留给全量运行。改动购买或持久化逻辑时，添加 `ci-full` 可在合并前验证变异。计划文件仍列出所有受影响项，未调度的项没有通过证据。`rules` 对应证据车道 `unit`。禁止 `paths-ignore`、吞掉进程失败或把 `skipped` 当作成功。
 
 | 阶段 | 工作流作业与证据 |
 |---|---|
@@ -50,7 +50,7 @@ Stage 0 用 `run --item static`（含 EmmyLua）；Stage 1 分别用 `unit`、`a
 | 1 | `rules`、`agnesse`、`fixed`、`special` 并行，各自重新取改动和计划，与 Stage 0 比对。交易守卫或夜间才执行 `mutate`，基线先绿，隔离副本中的每个破坏必须命中预期规格或 DST 断言。TLA+ 准入表为空，不安装、不启动 TLC，也不宣称已证明真实系统；新增模型须先说明有限状态、参与者、步数、公平性假设及未覆盖的真实行为，并补执行器和证据契约。 |
 | 2 | `deep` 仅在 Stage 1 必跑作业成功且其余按计划跳过后运行。按计划跑 [支付交错探索](../specs/exploration/payment-race.json)、满房性能、相关整房集成及工具传输。性能文件只执行一次。传输包括 Python 工具套件、真实 CLI 子进程和 JVM/Slim/Lua 能力探针（含空套件、空断言、断桥）。 |
 
-`main` 推送和主线手动触发用 `push`，全量离线冷跑。定时入口同一工作流每天 18:23 UTC 在默认主线运行 `schedule`，独立 run、不取消或依赖 PR；预算从 64 扩到 1024，强制巡检变异。CI 一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
+`main` 推送用 `push` 冷跑。PR 加 `ci-full` 标签、Actions 手动选择 `test` 的分支、每天 18:23 UTC 的定时任务都用 `schedule` 的完整离线范围，预算从 64 扩到 1024，强制巡检变异。夜间失败只报告，不阻塞发布。CI 一律不用成功缓存。工具链沿用校验过摘要的 Windows 发布包，Python `3.12.10`；需要 AgNesse 时使用 Temurin `21.0.13.1+2`（setup-java 精确版本写法 `21.0.13+1.2`），在每个 runner 的 `RUNNER_TEMP/se-agnesse` 安装锁版依赖，不依赖开发机目录。
 
 每条车道用 `actions/upload-artifact` 在失败时也上传 `verify-<车道>`（静态用 `verify-plan`）。展开查看 `runner.log`、适用的 `failure.log`、探针日志和 `result.json`；成功结果含 `sha`、`lane`、`plan_digest`、`passed`，缺失不得补造。若探索找到反例，下载 `verify-deep/counterexample.json`，在同一提交执行 `lua tools/dst.lua replay <轨迹>` 和 `lua tools/dst.lua shrink <轨迹> <新文件>`，按 [DST 说明](dst.md)复核最小失败标识再评审入库，不自动改 PR。
 

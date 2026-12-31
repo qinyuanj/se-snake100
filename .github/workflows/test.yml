@@ -2,6 +2,7 @@ name: test
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
@@ -23,7 +24,7 @@ env:
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number }}
-  VERIFY_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'push' || github.event_name }}
+  VERIFY_EVENT: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci-full') && 'pull_request' || github.event_name == 'push' && 'push' || 'schedule' }}
 
 jobs:
   plan:
@@ -32,6 +33,7 @@ jobs:
     env:
       LANE: static
     outputs:
+      full: ${{ env.VERIFY_EVENT != 'pull_request' }}
       run_unit: ${{ steps.verify.outputs.run_unit }}
       run_agnesse: ${{ steps.verify.outputs.run_agnesse }}
       run_fixed: ${{ steps.verify.outputs.run_fixed }}
@@ -44,8 +46,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - &python
-        uses: actions/setup-python@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12.10'
       - id: verify
@@ -54,10 +55,21 @@ jobs:
           token: ${{ github.token }}
           lane: ${{ env.LANE }}
           java: ${{ env.WITH_JAVA }}
+      - name: 检查订单引用释放和规格断言下限
+        if: env.LANE == 'static' && env.VERIFY_EVENT == 'pull_request'
+        shell: pwsh
+        run: |
+          '普通 PR 仅执行静态检查和下列两项回归。计划中的其他项需单独验证，ci-full 可运行完整离线套件。' >> $env:GITHUB_STEP_SUMMARY
+          $PSNativeCommandUseErrorActionPreference = $true
+          lua tools/fast_runner.lua --run=full --compact tests/integration/purchase_interleaving_test.lua | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0 -or -not ($output -match '^[1-9][0-9]* successes / 0 failures / 0 errors / 0 pending')) {
+            throw '定向回归未全部通过或未执行用例'
+          }
+          python -m unittest tests.verification.test_ci.Gate.test_migrated_assertions_cannot_shrink_even_with_all_cases_present
 
   rules:
     needs: plan
-    if: needs.plan.outputs.run_unit == 'true'
+    if: needs.plan.outputs.run_unit == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -66,7 +78,7 @@ jobs:
 
   agnesse:
     needs: plan
-    if: needs.plan.outputs.run_agnesse == 'true'
+    if: needs.plan.outputs.run_agnesse == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -76,7 +88,7 @@ jobs:
 
   fixed:
     needs: plan
-    if: needs.plan.outputs.run_fixed == 'true'
+    if: needs.plan.outputs.run_fixed == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -85,7 +97,7 @@ jobs:
 
   special:
     needs: plan
-    if: needs.plan.outputs.run_special == 'true'
+    if: needs.plan.outputs.run_special == 'true' && needs.plan.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -96,7 +108,7 @@ jobs:
   deep:
     needs: [plan, rules, agnesse, fixed, special]
     if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_deep == 'true' &&
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.full == 'true' && needs.plan.outputs.run_deep == 'true' &&
       needs.rules.result == (needs.plan.outputs.run_unit == 'true' && 'success' || 'skipped') &&
       needs.agnesse.result == (needs.plan.outputs.run_agnesse == 'true' && 'success' || 'skipped') &&
       needs.fixed.result == (needs.plan.outputs.run_fixed == 'true' && 'success' || 'skipped') &&
