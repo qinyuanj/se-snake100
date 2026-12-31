@@ -153,7 +153,6 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
       { account_id = "acc-1", paradise_coins = coin_p, color_index = 1 },
       { account_id = "acc-2", gold_beans = keep_p, color_index = 2 },
     }, { gm = true })
-    local revives = fake:ordered_store("snake_revives")
     HH.wait_until_revive_waiting(fake, p2)
     HH.complete_paid_revive(fake, p2[1], MD.PARADISE_COIN, 3, "p3-revive-1")
     HH.complete_paid_revive(fake, p2[2], MD.KEEP_REVIVE, 3, "p3-revive-2")
@@ -167,11 +166,11 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     tasks.resume()
     fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 1 })
     fields(store.data["acc-2"], { gold_beans = keep_p, lifetime_revive_count = 1 })
-    eq(1, revives.data["acc-1"])
-    eq(1, revives.data["acc-2"])
+    eq(1, HH.rank_score(fake, "revives", "acc-1"))
+    eq(1, HH.rank_score(fake, "revives", "acc-2"))
     ok_t(Host.retry_pending_leaderboards())
-    eq(1, revives.data["acc-1"])
-    eq(1, revives.data["acc-2"])
+    eq(1, HH.rank_score(fake, "revives", "acc-1"))
+    eq(1, HH.rank_score(fake, "revives", "acc-2"))
     fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 1 })
     eq(keep_p, store.data["acc-2"].gold_beans)
   end)

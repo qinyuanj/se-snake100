@@ -19,7 +19,7 @@
     "ReviveShop.LeaderboardRetry": {
       "domain": "persistence",
       "tag": "leaderboard-retry",
-      "min_assertions": 13
+      "min_assertions": 14
     },
     "ReviveShop.AccountRetry": {
       "domain": "persistence",

@@ -42,8 +42,8 @@ SCENARIOS = (
     Scenario(
         "LEADERBOARD-SOURCE-ONCE", "ReviveShop.LeaderboardRetry", "leaderboard-source",
         ("check", "read;", "lifetime", "7"), "8", PERSISTENCE,
-        "if ex ~= nil or entry.source_committed then",
-        "if entry.source_committed then",
+        "local nv = assert(math.tointeger(math.min(MAX_SCORE, rec[field] + delta)))",
+        "local nv = assert(math.tointeger(math.min(MAX_SCORE, rec[field] + delta + 1)))",
         (FixedFailure("leaderboard-retry", "source-once", "lifetime", 8),),
     ),
     Scenario(

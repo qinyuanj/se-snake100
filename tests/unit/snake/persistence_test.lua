@@ -1,3 +1,4 @@
+local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local Core = require("server.arena.api")
 local Host = require("server.gate.api").Host
@@ -8,6 +9,7 @@ local ServerApp = require("tests.support.server_gate_harness")
 
 local KILLS, REVIVES = Protocol.LEADERBOARD_BOARDS.KILLS, Protocol.LEADERBOARD_BOARDS.REVIVES
 local SCHEMA_V, raw_id = ServerApp.Persistence.SCHEMA_VERSION, ServerApp.GoodsCatalog.get_raw_id
+local KILL_ID, REVIVE_ID = 1001, 1002
 local eq, same, fields, ok_t = assert.are.equal, assert.are.same, H.assert_fields, assert.is_true
 
 local function bind(fn, target)
@@ -18,49 +20,52 @@ local function bind(fn, target)
   end
 end
 
-local function visit_sorted(store, page_size, max_pages, visit)
-  local pages = store:GetSortedAsync(false, page_size)
-  for n = 1, max_pages do
-    local page = pages:GetCurrentPage()
-    for i = 1, #page do
-      if visit(page[i].Key, page[i].Value) then return true end
-    end
-    if pages.IsFinished then return true end
-    if n < max_pages then assert(pages:AdvanceToNextPageAsync()) end
-  end
-  return false
+local function archive_port(archive, clock)
+  return {
+    resolve_id = function(name) return archive:GetCustomArchiveIdByName(name) end,
+    now = function() return clock.now end,
+    read = function(player, id, guard)
+      if guard and not guard() then return false, nil, "stale_task" end
+      local called, value = pcall(archive.GetCustomArchive, archive, player, id)
+      if guard and not guard() then return false, nil, "stale_task" end
+      if not called then return false, nil, tostring(value) end
+      return true, value, nil
+    end,
+    write = function(player, id, value, guard)
+      if guard and not guard() then return false, "stale_task" end
+      local called, err = pcall(archive.SetCustomArchive, archive, player, id, value)
+      if not called then return false, tostring(err) end
+      return true, nil
+    end,
+  }
 end
 
 local function new_env(max_retries, preload)
   local ds = FakeServices.DataStoreService.new()
   local acc = ds:GetDataStore("snake_accounts", "global")
-  local kills = ds:GetOrderedDataStore("snake_kills", "global")
-  local revives = ds:GetOrderedDataStore("snake_revives", "global")
+  local archive, clock = FakeServices.ArchiveService.new(), { now = 0 }
   local ports = {
     account_store = { get_async = bind(acc.GetAsync, acc), update_async = bind(acc.UpdateAsync, acc) },
-    kills_store = { update_async = bind(kills.UpdateAsync, kills), list_async = bind(visit_sorted, kills) },
-    revives_store = { update_async = bind(revives.UpdateAsync, revives), list_async = bind(visit_sorted, revives) },
-    max_retries = max_retries,
+    archive = archive_port(archive, clock),
+    max_retries = max_retries, archive_backoff_s = 2, archive_max_failures = 2,
   }
   local p = ServerApp.Persistence.new(ports)
   if preload ~= nil then ok_t(p:load_account(preload)) end
-  return p, acc, kills, revives, ports
+  return p, acc, archive, ports, clock
 end
 
-local function assert_board(p, board, ver, entries, limit)
-  local ok, snap, err = p:read_leaderboard(board, limit)
-  ok_t(ok, tostring(err))
-  fields(snap, { board = board, data_version = ver })
-  if entries ~= nil then same(entries, snap.entries) end
-  return snap
+local function open(p, aid, uid)
+  local player = { UserId = uid or aid }
+  local state = assert(p:open_archive_session(aid, player))
+  return state, player
 end
 
-local function run_deltas(p, list)
-  for _, d in ipairs(list) do
-    local ok, tot = p:record_leaderboard_delta(d[1], d[2], d[3], d[4])
-    ok_t(ok)
-    if d[5] ~= nil then eq(d[5], tot) end
+local function set_calls(archive, id)
+  local count = 0
+  for _, call in ipairs(archive.calls) do
+    if call.op == "set" and (id == nil or call.id == id) then count = count + 1 end
   end
+  return count
 end
 
 local function assert_load_fail(p, acc, key, exp_err, exp_gold)
@@ -76,11 +81,6 @@ local function assert_upd_blocked(p, key)
     return cur
   end)
   same({ false, "account_not_loaded" }, { ok, err })
-end
-
-local function chk_k(p, acc, kills, v, ver, entries)
-  same({ v, v }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
-  assert_board(p, KILLS, ver, entries)
 end
 
 describe("server.gate Persistence 持久化端口与重试", function()
@@ -182,156 +182,112 @@ describe("server.gate Persistence 持久化端口与重试", function()
     fields(acc2.data["acc-race"], { gold_beans = 555, schema_version = SCHEMA_V + 5 })
   end)
 
-  it("榜单增量真源、投影失败、冲突拒绝、排序版本、脏键过滤与四场景幂等", function()
-    local p, acc, kills, revives = new_env(1, "acc-1")
-    run_deltas(p, { { KILLS, "acc-1", 2, nil, 2 } })
-    same({ 2, 2 }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
-    revives.update_failures = 2
-    local r_ok, r_tot, r_err = p:record_leaderboard_delta(REVIVES, "acc-1", 1)
-    local project_errs = 0
-    for _, e in ipairs(p:get_errors()) do
-      if e.op == "ordered_update_async" then project_errs = project_errs + 1 end
-    end
-    assert.is_nil(revives.data["acc-1"])
-    same({ false, 1, "string", 2, 1 }, {
-      r_ok, r_tot, type(r_err), project_errs, acc.data["acc-1"].lifetime_revive_count,
+  it("自定义存档按名解析并累计绝对值，同增量幂等与冲突拒绝，本地档案同步记账", function()
+    local p, acc, archive = new_env(1, "acc-1")
+    open(p, "acc-1")
+    local ok, total = p:record_leaderboard_delta(KILLS, "acc-1", 2, "ld:kill:1")
+    same({ true, 2, 2, 2 }, { ok, total, archive:value(KILL_ID, "acc-1"), acc.data["acc-1"].lifetime_kill_count })
+    local dup_ok, dup_total = p:record_leaderboard_delta(KILLS, "acc-1", 2, "ld:kill:1")
+    same({ true, 2, 2 }, { dup_ok, dup_total, archive:value(KILL_ID, "acc-1") })
+    local bad_ok, bad_total, bad_err = p:record_leaderboard_delta(KILLS, "acc-1", 3, "ld:kill:1")
+    same({ false, nil, "delta_id_conflict" }, { bad_ok, bad_total, bad_err })
+    local inv_ok, _, inv_err = p:record_leaderboard_delta(KILLS, "", 1, "ld:invalid")
+    same({ false, "invalid_account_id" }, { inv_ok, inv_err })
+    local rev_ok, rev_total = p:record_leaderboard_delta(REVIVES, "acc-1", 1, "ld:revive:1", nil)
+    same({ true, 1, 1, 1 }, {
+      rev_ok, rev_total, archive:value(REVIVE_ID, "acc-1"), acc.data["acc-1"].lifetime_revive_count,
     })
-    local sync_ok = p:sync_leaderboard_value(REVIVES, "acc-1", 1)
-    same({ true, 1 }, { sync_ok, revives.data["acc-1"] })
-
-    local pc, ac, kc = new_env(1, "acc-1")
-    run_deltas(pc, { { KILLS, "acc-1", 1, "ld:conflict:1", 1 } })
-    local ok2, t2, err2 = pc:record_leaderboard_delta(KILLS, "acc-1", 2, "ld:conflict:1")
-    local ok3, _, err3 = pc:record_leaderboard_delta(KILLS, "", 1, "ld:invalid")
-    local idle = pc:retry_pending_leaderboards()
-    same({ false, 1, "delta_id_conflict", false, "invalid_account_id", true }, { ok2, t2, err2, ok3, err3, idle })
-    chk_k(pc, ac, kc, 1, 1)
-
-    local ps, _, ks, _, ports = new_env(1, "acc-1")
-    ks.reverse_ties, ks.max_page_size = true, 2
-    ok_t(ps:load_account("acc-2"))
-    run_deltas(ps, {
-      { KILLS, "acc-1", 1, "ld:kills:500:1" }, { KILLS, "acc-1", 1, "ld:kills:500:1" },
-      { KILLS, "acc-2", 2, "ld:kills:501:1" },
-    })
-    ks.data["acc-z"], ks.data["acc-b"], ks.data["acc-a"], ks.data["acc-top"] = 5, 5, 5, 9
-    assert_board(ps, KILLS, 2, {
-      { rank = 1, account_id = "acc-top", value = 9 }, { rank = 2, account_id = "acc-a", value = 5 },
-      { rank = 3, account_id = "acc-b", value = 5 }, { rank = 4, account_id = "acc-z", value = 5 },
-    }, 4)
-    local snap = assert_board(ServerApp.Persistence.new(ports), KILLS, 2, nil, 10)
-    eq(6, #snap.entries)
-    fields(snap.entries[5], { account_id = "acc-2", value = 2 })
-    fields(snap.entries[6], { account_id = "acc-1", value = 1 })
-
-    local pd, _, kd = new_env(1)
-    kd.data["aV4hRPE8g+TBOOTX"], kd.data["has space"], kd.data["bad/slash"] = 99, 88, 77
-    kd.data["_b64_YVY0aFJQRThnK1RCT09UWA"], kd.data["acc-clean"] = 10, 5
-    local dsnap = assert_board(pd, KILLS, 0, {
-      { rank = 1, account_id = "_b64_YVY0aFJQRThnK1RCT09UWA", value = 10 },
-      { rank = 2, account_id = "acc-clean", value = 5 },
-    }, 10)
-    local lb_m = assert(Protocol.new_message(Protocol.MESSAGE_TYPES.LEADERBOARD, 1, dsnap))
-    assert.is_string(assert(Protocol.encode(lb_m)))
-
-    local tp, ta, tk = new_env(1, "acc-1")
-    ta.update_failures_after_write = 1
-    run_deltas(tp, { { KILLS, "acc-1", 1, "ld:write-timeout:1", 1 }, { KILLS, "acc-1", 1, "ld:write-timeout:1", 1 } })
-    ok_t(#tp:get_errors() >= 1)
-    chk_k(tp, ta, tk, 1, 1)
-
-    local ip, ia, ik = new_env(1, "acc-1")
-    local did, one = "ld:run1:kills:10:acc-1:1", { { rank = 1, account_id = "acc-1", value = 1 } }
-    ik.update_failures = 10
-    local f_ok, f_tot, f_err = ip:record_leaderboard_delta(KILLS, "acc-1", 1, did)
-    assert.is_nil(ik.data["acc-1"])
-    same({ false, 1, "string", 1 }, { f_ok, f_tot, type(f_err), ia.data["acc-1"].lifetime_kill_count })
-    assert_board(ip, KILLS, 0, {})
-    ik.update_failures = 0
-    ia.on_call = function(op, key)
-      if op == "UpdateAsync" and key ~= "acc-1" then ia.update_failures = 1 end
-    end
-    local p_ok, p_err = ip:retry_pending_leaderboards()
-    same({ false, "string" }, { p_ok, type(p_err) })
-    chk_k(ip, ia, ik, 1, 0, one)
-    ia.on_call = nil
-    ok_t(ip:retry_pending_leaderboards())
-    assert_board(ip, KILLS, 1, one)
-    ok_t(ip:retry_pending_leaderboards())
-    run_deltas(ip, { { KILLS, "acc-1", 1, did, 1 } })
-    chk_k(ip, ia, ik, 1, 1)
-
-    local vp, va, vk = new_env(1, "acc-1")
-    local u_calls = 0
-    va.on_call = function(op)
-      if op == "UpdateAsync" then
-        u_calls = u_calls + 1
-        if u_calls == 2 then va.update_failures_after_write = 1 end
-      end
-    end
-    run_deltas(vp, { { KILLS, "acc-1", 1, "ld:meta:1", 1 } })
-    va.on_call = nil
-    ok_t(u_calls >= 2 and #vp:get_errors() >= 1)
-    chk_k(vp, va, vk, 1, 1)
-
-    local mp, ma, mk, mr = new_env(1, "acc-1")
-    local id1, id2 = "ld:run1:kills:42:acc-1:1", "ld:run1:kills:42:acc-1:2"
-    run_deltas(mp, {
-      { KILLS, "acc-1", 1, id1, 1 }, { KILLS, "acc-1", 1, id2, 2 },
-      { KILLS, "acc-1", 1, id1, 2 }, { KILLS, "acc-1", 1, id2, 2 },
-      { REVIVES, "acc-1", 1, "ld:run1:revives:42:acc-1:1" }, { REVIVES, "acc-1", 1, "ld:run1:revives:42:acc-1:2" },
-    })
-    chk_k(mp, ma, mk, 2, 2)
-    same({ 2, 2 }, { ma.data["acc-1"].lifetime_revive_count, mr.data["acc-1"] })
-    assert_board(mp, REVIVES, 2, { { rank = 1, account_id = "acc-1", value = 2 } })
+    ok_t(set_calls(archive, KILL_ID) == 1 and set_calls(archive, REVIVE_ID) == 1)
   end)
 
-  it("榜单投影只抬升，跨房迟到写回与低值不覆盖较新分数", function()
-    local ds = FakeServices.DataStoreService.new()
-    local acc = ds:GetDataStore("snake_accounts", "global")
-    local kills = ds:GetOrderedDataStore("snake_kills", "global")
-    local function make_ports(update)
-      return {
-        account_store = { get_async = bind(acc.GetAsync, acc), update_async = bind(acc.UpdateAsync, acc) },
-        kills_store = { update_async = update, list_async = bind(visit_sorted, kills) },
-      }
-    end
-    local yielded = false
-    local old_update = function(store, key, transform)
-      if not yielded then
-        yielded = true
-        coroutine.yield("old-room-projection")
-      end
-      return store:UpdateAsync(key, transform)
-    end
-    local old_room = ServerApp.Persistence.new(make_ports(bind(old_update, kills)))
-    local new_room = ServerApp.Persistence.new(make_ports(bind(kills.UpdateAsync, kills)))
-    ok_t(old_room:load_account("acc-1"))
-    ok_t(new_room:load_account("acc-1"))
-    local late = coroutine.create(function()
-      local ok, total = old_room:record_leaderboard_delta(KILLS, "acc-1", 2, "old-room-delta")
-      same({ true, 2 }, { ok, total })
-    end)
-    assert.is_true(coroutine.resume(late))
-    assert.are.equal("suspended", coroutine.status(late))
-    same({ 2, nil }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
-    ok_t(new_room:record_leaderboard_delta(KILLS, "acc-1", 1, "new-room-delta"))
-    same({ 3, 3 }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"] })
-    local version = kills.versions["acc-1"]
-    assert.is_true(coroutine.resume(late))
-    assert.are.equal("dead", coroutine.status(late))
-    ok_t(old_room:sync_leaderboard_value(KILLS, "acc-1", 1))
-    same({ 3, 3, version }, { acc.data["acc-1"].lifetime_kill_count, kills.data["acc-1"], kills.versions["acc-1"] })
-    assert_board(old_room, KILLS, 2, {
-      { rank = 1, account_id = "acc-1", value = 3 },
-    })
+  it("非 table 引擎玩家对象经只读 UserId 属性匹配内嵌榜本人名次，与账号 token 独立", function()
+    local uid = "engine+user/id="
+    local aid = assert(Kernel.AccountToken.encode(uid))
+    local p, acc, archive = new_env(1, aid)
+    local player = coroutine.create(function() end)
+    debug.setmetatable(player, { __index = { UserId = uid } })
+    assert(p:open_archive_session(aid, player))
+    local ok, total = p:record_leaderboard_delta(KILLS, aid, 2, "ld:engine:1")
+    same({ true, 2, 2, 2 }, { ok, total, archive:value(KILL_ID, uid), acc.data[aid].lifetime_kill_count })
+    local raw_index = { by_account = { [uid] = { rank = 4, value = 2 } } }
+    same({ ranked = true, rank = 4, value = 2 }, p:leaderboard_self(KILLS, aid, raw_index))
+    local token_index = { by_account = { [aid] = { rank = 4, value = 2 } } }
+    same({ ranked = true, rank = 4, value = 2 }, p:leaderboard_self(KILLS, aid, token_index))
+  end)
 
-    kills.data["corrupt"] = 2.5
-    ok_t(new_room:load_account("corrupt"))
-    local sync_ok, sync_err = new_room:sync_leaderboard_value(KILLS, "corrupt", 5)
-    assert.is_false(sync_ok)
-    assert.is_truthy(sync_err:find("invalid_leaderboard_value", 1, true))
-    eq(2.5, kills.data["corrupt"])
+  it("写入失败保留待写增量并按退避补写；本地记账失败不回滚已写自定义存档", function()
+    local p, acc, archive, _, clock = new_env(1, "acc-1")
+    open(p, "acc-1")
+    archive.set_failures[REVIVE_ID] = 1
+    local ok, total, err = p:record_leaderboard_delta(REVIVES, "acc-1", 1, "ld:retry:1")
+    same({ false, 1, "simulated_archive_set_error" }, { ok, total, err })
+    assert.is_nil(archive:value(REVIVE_ID, "acc-1"))
+    assert.is_nil(acc.data["acc-1"])
+    eq(1, p:get_account_context("acc-1").lifetime_revive_count)
+    clock.now = 1
+    ok_t(p:retry_pending_leaderboards())
+    same({ 1, 1 }, { archive:value(REVIVE_ID, "acc-1"), acc.data["acc-1"].lifetime_revive_count })
+    ok_t(p:retry_pending_leaderboards())
+    eq(2, set_calls(archive, REVIVE_ID))
+
+    local p2, acc2, archive2 = new_env(1, "acc-2")
+    open(p2, "acc-2")
+    acc2.update_failures = 10
+    local l_ok, l_total = p2:record_leaderboard_delta(KILLS, "acc-2", 1, "ld:local:1")
+    same({ false, 1, 1 }, { l_ok, l_total, archive2:value(KILL_ID, "acc-2") })
+    assert.is_nil(acc2.data["acc-2"])
+    acc2.update_failures = 0
+    local projected = set_calls(archive2, KILL_ID)
+    ok_t(p2:retry_pending_leaderboards())
+    same({ 1, 1 }, { archive2:value(KILL_ID, "acc-2"), acc2.data["acc-2"].lifetime_kill_count })
+    eq(projected, set_calls(archive2, KILL_ID))
+  end)
+
+  it("未配置项按项跳过不阻塞已配置项；非法历史读数保护旧值并在补读后合并增量", function()
+    local p, acc, archive = new_env(1, "acc-skip")
+    archive.names["全服复活数"] = nil
+    open(p, "acc-skip")
+    local rev_ok, rev_total = p:record_leaderboard_delta(REVIVES, "acc-skip", 2, "ld:skip:rev")
+    same({ true, 0, 2, 0 }, { rev_ok, rev_total, acc.data["acc-skip"].lifetime_revive_count, set_calls(archive) })
+    local kill_ok, kill_total = p:record_leaderboard_delta(KILLS, "acc-skip", 1, "ld:skip:kill")
+    same({ true, 1, 1 }, { kill_ok, kill_total, archive:value(KILL_ID, "acc-skip") })
+
+    local p2, acc2, archive2 = new_env(1, "acc-protect")
+    archive2.data[KILL_ID] = { ["acc-protect"] = "corrupt" }
+    open(p2, "acc-protect")
+    local bad_ok, bad_total, bad_err = p2:record_leaderboard_delta(KILLS, "acc-protect", 1, "ld:protect:1")
+    same({ false, 1, "invalid_archive_value", "corrupt", 0 }, {
+      bad_ok, bad_total, bad_err, archive2:value(KILL_ID, "acc-protect"), set_calls(archive2, KILL_ID),
+    })
+    archive2.data[KILL_ID]["acc-protect"] = 7
+    ok_t(p2:retry_pending_leaderboards())
+    same({ 8, 1 }, { archive2:value(KILL_ID, "acc-protect"), acc2.data["acc-protect"].lifetime_kill_count })
+  end)
+
+  it("旧会话让位于同账号新会话后，挂起的旧写回不得覆盖新会话累计值", function()
+    local p, acc, archive, ports = new_env(1, "acc-old")
+    local state, old_player = open(p, "acc-old")
+    local original_write = ports.archive.write
+    ports.archive.write = function(player, id, value, guard)
+      if player == old_player and value == 3 then coroutine.yield("old-write") end
+      if guard and not guard() then return false, "stale_task" end
+      return original_write(player, id, value, guard)
+    end
+    ok_t(p:record_leaderboard_delta(KILLS, "acc-old", 1, "ld:old:base"))
+    local late = coroutine.create(function()
+      return p:record_leaderboard_delta(KILLS, "acc-old", 2, "ld:old:late")
+    end)
+    local resumed, result = coroutine.resume(late)
+    ok_t(resumed and result == "old-write")
+    assert.are.equal("suspended", coroutine.status(late))
+    ok_t(state.active)
+    open(p, "acc-old", "acc-old")
+    local new_ok, new_total = p:record_leaderboard_delta(KILLS, "acc-old", 1, "ld:new:1")
+    same({ true, 2, 2 }, { new_ok, new_total, archive:value(KILL_ID, "acc-old") })
+    local resumed2 = coroutine.resume(late)
+    assert.is_true(resumed2)
+    assert.are.equal("dead", coroutine.status(late))
+    same({ 2, 2 }, { archive:value(KILL_ID, "acc-old"), acc.data["acc-old"].lifetime_kill_count })
   end)
 
   it("经 Host 门面读取旧档并保持 v3 复活商城条目顺序与购买落盘", function()

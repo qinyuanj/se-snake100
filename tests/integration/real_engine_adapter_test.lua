@@ -784,15 +784,16 @@ describe("真实引擎宿主接入与入口启动", function()
     local latest = latest_snap()
     ok_t(latest.type == MSG.SNAPSHOT and assert(HH.find_snake_by_account(latest, "acc-1")).heading_rad ~= h0)
 
-    local rev_s, min_depth, calls = fake:ordered_store("snake_revives"), math.huge, 0
+    local min_depth, calls = math.huge, 0
     local function obs() calls, min_depth = calls + 1, math.min(min_depth, fake.task_service.depth) end
-    store.on_call, rev_s.on_call = obs, obs
+    store.on_call = obs
+    fake.archive_service.on_get, fake.archive_service.on_set = obs, obs
     fake:remove_player(orig_lp)
     remount(nil, HH.make_account_record(0, Config.REVIVE.PARADISE_COIN_REVIVE_PRICE, nil, 0, 0), true)
     fake:add_player(orig_lp)
     go({ "e", 4 }, { "r" }, { "cmd", H.choose_revive_message(3, "revive-1", Protocol.REVIVE_MODES.PARADISE_COIN), DT })
     ok_t(calls > 0 and fake.task_service.spawn_calls > 0 and min_depth >= 1)
-    store.on_call, rev_s.on_call = nil, nil
+    store.on_call, fake.archive_service.on_get, fake.archive_service.on_set = nil, nil, nil
 
     fake:remove_player(orig_lp)
     remount(nil, HH.make_account_record(20, 100, nil, 0, 0), true)
@@ -2679,6 +2680,13 @@ describe("真实引擎宿主接入与入口启动", function()
 
   it("平台入口按需读取投币榜且保留平台顺序，贡献未映射不冒用付费榜", function()
     local queries = {}
+    local function platform_queries()
+      local out = {}
+      for _, kind in ipairs(queries) do
+        if kind ~= "archive" then out[#out + 1] = kind end
+      end
+      return out
+    end
     fake.services.RankService = {
       GetEmbedRankListAsync = function(_, kind)
         queries[#queries + 1] = kind
@@ -2689,25 +2697,27 @@ describe("真实引擎宿主接入与入口启动", function()
       end,
     }
     boot(AUTO, { host = true })
+    queries = {}
     local count = #engine.nodes
     click("btn_toggle_leaderboard")
     click("leaderboard_platform_contribution")
     expect_ui({ "leaderboard_empty", "平台贡献榜暂未开放", "leaderboard_self", false })
-    same({}, queries)
+    same({}, platform_queries())
     click("leaderboard_platform_coins")
-    same({ "coin" }, queries)
+    same({ "coin" }, platform_queries())
     expect_ui({ "leaderboard_podium_1_player", "zeta", "leaderboard_podium_2_player", "alpha",
       "leaderboard_podium_2_value", "13", "leaderboard_self", false })
     click("leaderboard_tab_revives")
     click("leaderboard_platform_coins")
-    eq(1, #queries)
+    eq(1, #platform_queries())
     eq(count, #engine.nodes)
   end)
 
   it("选色未出生也能主动查两榜，完整榜领奖台与本人复用出生缓存", function()
     fake:account_store().data["acc-1"] = HH.make_account_record(0, 0, nil, 3, 17)
-    local kills, revives = fake:ordered_store("snake_kills"), fake:ordered_store("snake_revives")
-    kills.data["acc-1"], revives.data["acc-1"], revives.data.other = 17, 3, 6
+    HH.set_rank_score(fake, "kills", "acc-1", 17)
+    HH.set_rank_score(fake, "revives", "acc-1", 3)
+    HH.set_rank_score(fake, "revives", "other", 6)
     boot(AUTO, { host = true })
     click("btn_toggle_leaderboard")
     expect_ui({ "leaderboard_modal_mask", true, "leaderboard_podium_1_value", "17",
@@ -2720,7 +2730,15 @@ describe("真实引擎宿主接入与入口启动", function()
     click("color_3_button", false, "snap")
     click("btn_toggle_leaderboard")
     expect_ui({ "leaderboard_row_1_value", "6", "leaderboard_modal_mask", false })
-    same({ 1, 1 }, { HH.count_store_calls(kills, "GetSortedAsync"), HH.count_store_calls(revives, "GetSortedAsync") })
+    local queries = { kills = 0, revives = 0 }
+    for _, call in ipairs(fake.rank_service.calls) do
+      if call.rank_type == "archive" then
+        for board, id in pairs(HH.ARCHIVE_ID) do
+          if call.key == tostring(id) then queries[board] = queries[board] + 1 end
+        end
+      end
+    end
+    same({ kills = 1, revives = 1 }, queries)
   end)
 
   it("战斗开榜期间近场空格预缓冲保持 150 ms，完整榜仍阻断操控", function()

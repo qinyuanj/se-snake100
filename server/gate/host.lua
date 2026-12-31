@@ -9,18 +9,28 @@ local GoodsCatalog = require("server.gate.goods_catalog")
 
 -- 数据存储集合名须满足 SE DataStoreErrorCode：<= 50 字符，仅字母/数字/下划线。
 local DEFAULT_STORE_SCOPE, PURCHASE_PANEL_SHOW_TIME_S, MAX_HEARTBEAT_DRAIN_ROUNDS = "global", 10, 8
-local FIXED_STEP_S, ACCUMULATOR_EPSILON_S, FULL_LEADERBOARD = 1 / Kernel.Config.TICK_RATE, 1e-9, 0
+local FIXED_STEP_S, ACCUMULATOR_EPSILON_S = 1 / Kernel.Config.TICK_RATE, 1e-9
 local LEADERBOARD_BOARDS = { Protocol.LEADERBOARD_BOARDS.KILLS, Protocol.LEADERBOARD_BOARDS.REVIVES }
+local LEADERBOARD_SPECS = {
+  [Protocol.LEADERBOARD_BOARDS.KILLS] = { archive = Kernel.Config.GLOBAL_ARCHIVE_NAMES.KILL },
+  [Protocol.LEADERBOARD_BOARDS.REVIVES] = { archive = Kernel.Config.GLOBAL_ARCHIVE_NAMES.REVIVE },
+}
+local RANK_TOKEN_PAT = "^[A-Za-z0-9_%.:@%-]+$"
 local GM_HEADER_KEYS = { version = true, channel = true, type = true, seq = true, request_id = true }
 local SERVICE_SPECS = {
   { "RunService", "run_service_unavailable", "Heartbeat" },
   { "Players", "players_unavailable", "PlayerAdded PlayerRemoving GetPlayers()" },
   { "Task", "task_service_unavailable", "Spawn()" },
-  { "DataStoreService", "data_store_unavailable", "GetDataStore GetOrderedDataStore" },
+  { "DataStoreService", "data_store_unavailable", "GetDataStore" },
   { "CommodityService", "commodity_service_unavailable", "GoodsPurchaseCompleted GetGoodsInfo ShowGoodsPurchasePanel" },
 }
 local CURRENCY_MAP = { { "GOLD", Protocol.CURRENCIES.GOLD_BEANS }, { "GALLERY", Protocol.CURRENCIES.PARADISE_COINS } }
-local Host = { LEADERBOARD = { CACHE_TTL_S = 2, REFRESH_COOLDOWN_S = 0.5 } }
+local Host = { LEADERBOARD = {
+  CACHE_TTL_S = Kernel.Config.GLOBAL_LEADERBOARD.REFRESH_INTERVAL_S,
+  REFRESH_COOLDOWN_S = 0.5,
+  REFRESH_INTERVAL_S = Kernel.Config.GLOBAL_LEADERBOARD.REFRESH_INTERVAL_S,
+  TOP_LIMIT = Kernel.Config.GLOBAL_LEADERBOARD.TOP_LIMIT,
+} }
 
 local SERVER_TO_CLIENT_CHANNELS = {}
 for _, ch in pairs(Protocol.CHANNELS) do
@@ -31,6 +41,12 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@class SnakeJoinIntent
 ---@field account_id string
 ---@field player table
+
+---@class SnakeEmbedRankRow
+---@field account_id string
+---@field rank_key string
+---@field value integer
+---@field rank integer
 
 ---@class SnakePlayerEpoch
 ---@field session SnakeHostSession
@@ -74,6 +90,9 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field task_service table
 ---@field transaction_ports table
 ---@field leaderboard_worker table
+---@field players_service table
+---@field display_name_cache table<string, string|false>
+---@field resolve_archive_id? fun(name: string): integer?, string?
 ---@field ports { request_tick: fun(self: table) }
 ---@field player_dock SpokeDock
 ---@field tree? SpokeTreeInstance
@@ -277,18 +296,56 @@ local function sanitize_display_name(value)
   return res ~= "" and res or nil
 end
 
-local function leaderboard_payload(s, cache)
-  local snap = cache.snapshot
-  for idx, e in ipairs(snap.entries) do
-    local ep = s.players[e.account_id]
-    local raw = ep and ep.ready and member(ep.player, "Name") or nil
-    if raw and not owns_player(s, ep) then raw = nil end
-    if raw ~= cache.raw_names[idx] then
-      cache.raw_names[idx] = raw
-      local name = sanitize_display_name(raw)
-      if name ~= cache.names[idx] then cache.names[idx], cache.message = name, nil end
+local function find_online_by_rank_key(s, key)
+  for _, aid in ipairs(s.player_order) do
+    local ep = s.players[aid]
+    if ep and owns_player(s, ep) then
+      local raw = member(ep.player, "UserId")
+      if aid == key or (raw ~= nil and tostring(raw) == key) then return ep end
     end
   end
+  return nil
+end
+
+local function find_server_display_name(s, key, allow_query)
+  if type(key) ~= "string" or key == "" then return nil end
+  local ep = find_online_by_rank_key(s, key)
+  if ep ~= nil and ep.ready and member(ep.player, "Name") ~= nil then
+    local live = sanitize_display_name(member(ep.player, "Name"))
+    if live ~= nil and live ~= key then
+      s.display_name_cache[key] = live
+      return live
+    end
+    s.display_name_cache[key] = false
+    return nil
+  end
+  local cached = s.display_name_cache[key]
+  if cached ~= nil then return cached or nil end
+  if not allow_query then return nil end
+  local service = s.players_service
+  if service == nil or type(member(service, "GetNameFromUserIdAsync")) ~= "function" then
+    s.display_name_cache[key] = false
+    return nil
+  end
+  local ok, value = pcall(call_method, service, "GetNameFromUserIdAsync", key)
+  local name = ok and sanitize_display_name(value) or nil
+  if name ~= nil and name ~= key then
+    s.display_name_cache[key] = name
+    return name
+  end
+  s.display_name_cache[key] = false
+  return nil
+end
+
+local function leaderboard_payload(s, cache)
+  local snap = cache.snapshot
+  local changed = false
+  local rank_keys = cache.rank_keys or {}
+  for idx, e in ipairs(snap.entries) do
+    local name = find_server_display_name(s, rank_keys[idx] or e.account_id, false)
+    if name ~= cache.names[idx] then cache.names[idx], changed = name, true end
+  end
+  if changed then cache.message = nil end
   if cache.message then return cache.message end
   local entries = {}
   for idx, e in ipairs(snap.entries) do
@@ -312,66 +369,113 @@ local function send_leaderboard(s, cache, msg, ep)
   return send_msg(s, projected, ep.player, false)
 end
 
-local function enqueue_board_refresh(s, board, limit, in_task)
-  local st, forced = s.leaderboards[board], limit ~= nil
-  if st.in_flight then
-    if forced then st.forced_limits[#st.forced_limits + 1] = limit end
-    return true, nil, nil
-  end
-  if not forced then
-    if s.leaderboard_time_s < st.refresh_after_s or (not st.dirty and not next(st.waiting)) then return true end
-    limit = FULL_LEADERBOARD
-  end
-  local broadcast = forced or st.dirty
-  st.in_flight = true
-  ---@return boolean, table?, string?
-  local function attempt(lim, push_all)
-    local function needed() return active_session == s and (push_all or next(st.waiting) ~= nil) end
-    local public_limit = lim ~= FULL_LEADERBOARD and lim or nil
-    local recipients = push_all and s.players or st.waiting
-    local ok, snap, err, index = s.persistence:read_leaderboard(board, public_limit, needed,
-      lim == FULL_LEADERBOARD or next(s.players) ~= nil, recipients)
-    if active_session ~= s then return false, nil, "not_mounted" end
-    if not ok or not snap then return false, nil, err end
-    if snap.data_version < st.last_version then return false, nil, "stale_leaderboard_version" end
-    local cache = {
-      snapshot = snap, index = index, raw_names = {}, names = {},
-      expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S,
-    }
-    local msg, enc_err = leaderboard_payload(s, cache)
-    if not msg then return false, nil, enc_err end
-    if not needed() then return false, nil, "leaderboard_stale" end
-    st.last_version, st.cache = snap.data_version, lim == FULL_LEADERBOARD and cache or nil
-    if lim == FULL_LEADERBOARD then st.waiting = {} end
-    local failure
-    for _, ep in pairs(recipients) do
-      if ep.is_current() then
-        local sent, send_err = send_leaderboard(s, cache, msg, ep)
-        if not sent and ep.is_current() then failure = send_err end
+---@return SnakeEmbedRankRow[]
+local function read_embed_board(s, board, limit)
+  local spec = LEADERBOARD_SPECS[board]
+  if spec == nil or s.resolve_archive_id == nil then return {} end
+  local archive_id = s.resolve_archive_id(spec.archive)
+  if archive_id == nil then return {} end
+  local found, service = safe_call(game, "GetService", "RankService")
+  if not found or type(service) ~= "table" then return {} end
+  local ok, rows = safe_call(service, "GetEmbedRankListAsync", Kernel.Config.EMBED_RANK_ARCHIVE_TYPE, tostring(archive_id), true)
+  if not ok or type(rows) ~= "table" then return {} end
+  local max_n, out = math.min(limit, Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES), {}
+  for i = 1, #rows do
+    if #out >= max_n then break end
+    local item = rows[i]
+    if type(item) == "table" and item.rank_key ~= nil then
+      local key = tostring(item.rank_key)
+      local account_id = key ~= "" and key:find("[%s%c]") == nil and Kernel.AccountToken.encode(key) or nil
+      local score_num = tonumber(item.score)
+      local ranking_num = tonumber(item.ranking)
+      local score = score_num ~= nil and math.tointeger(score_num) or nil
+      local rank = ranking_num ~= nil and math.tointeger(ranking_num) or nil
+      if account_id ~= nil and account_id:match(RANK_TOKEN_PAT) ~= nil
+        and score ~= nil and score >= 0 and score <= Protocol.LIMITS.MAX_SCORE
+      then
+        if rank == nil or rank < 1 or rank > Protocol.LIMITS.MAX_RANK then rank = #out + 1 end
+        out[#out + 1] = { account_id = account_id, rank_key = key, value = score, rank = rank }
       end
     end
-    if failure then return false, nil, failure end
-    return true, msg, nil
   end
-  local function run_all()
-    local cd = Host.LEADERBOARD.REFRESH_COOLDOWN_S
-    local function step(lim, push_all)
-      local consumed = push_all and lim == FULL_LEADERBOARD and st.dirty
-      if consumed then st.dirty = false end
-      local called, ok, msg, err = pcall(attempt, lim, push_all)
-      if not called then ok, msg, err = false, nil, "host_task_failed" end
-      if not ok and err ~= "ordered_page_limit_exceeded" then st.dirty = st.dirty or consumed end
-      if err == "ordered_page_limit_exceeded" then st.waiting = {} end
-      if consumed or (not ok and not push_all) then st.refresh_after_s = s.leaderboard_time_s + cd end
-      return ok, msg, err
+  return out
+end
+
+local function build_board_cache(s, board, limit)
+  local rows = read_embed_board(s, board, limit)
+  if active_session ~= s then return nil, nil, "not_mounted" end
+  local st = s.leaderboards[board]
+  st.version = st.version < Protocol.LIMITS.MAX_SCORE and st.version + 1 or st.version
+  local entries, by_account, rank_keys = {}, {}, {}
+  for i = 1, #rows do
+    local row = rows[i]
+    entries[i] = { rank = row.rank, account_id = row.account_id, value = row.value }
+    by_account[row.account_id] = entries[i]
+    rank_keys[i] = row.rank_key
+  end
+  local cache = {
+    snapshot = { board = board, data_version = st.version, entries = entries },
+    index = { by_account = by_account },
+    names = {}, rank_keys = rank_keys, message = nil, expires_s = s.leaderboard_time_s + Host.LEADERBOARD.CACHE_TTL_S,
+  }
+  for i = 1, #rows do find_server_display_name(s, rows[i].rank_key, true) end
+  local msg, err = leaderboard_payload(s, cache)
+  if not msg then return nil, nil, err end
+  st.cache = cache
+  return msg, cache, nil
+end
+
+local function deliver_board(s, st, msg, cache, broadcast)
+  local failure = nil
+  local targets = {}
+  if broadcast then
+    for _, aid in ipairs(s.player_order) do
+      local ep = s.players[aid]
+      if ep and ep.is_current() then targets[#targets + 1] = ep end
     end
-    local ok, msg, err = step(limit, broadcast)
-    while active_session == s and #st.forced_limits > 0 do step(table.remove(st.forced_limits, 1), true) end
-    st.forced_limits, st.in_flight = {}, false
-    return ok, msg, err
+    st.waiting = {}
+  else
+    for _, ep in pairs(st.waiting) do if ep.is_current() then targets[#targets + 1] = ep end end
+    st.waiting = {}
   end
-  if in_task then return run_all() end
-  local ok, msg, err = spawn_task(s, run_all)
+  for _, ep in ipairs(targets) do
+    local sent, err = send_leaderboard(s, cache, msg, ep)
+    if not sent and ep.is_current() then
+      st.waiting[ep.account_id] = ep
+      failure = err
+    end
+  end
+  return failure == nil, failure
+end
+
+local function run_board_refreshes(s, board, first)
+  local st = s.leaderboards[board]
+  local request, last_ok, last_msg, last_err = first, true, nil, nil
+  while active_session == s and request ~= nil do
+    local called, msg, cache, err = pcall(build_board_cache, s, board, request.limit)
+    if not called then msg, cache, err = nil, nil, "host_task_failed" end
+    if active_session ~= s then return false, nil, "not_mounted" end
+    if msg and cache then
+      local delivered, delivery_err = deliver_board(s, st, msg, cache, request.broadcast)
+      last_ok, last_msg, last_err = delivered, msg, delivery_err
+    else
+      last_ok, last_msg, last_err = false, nil, err or "leaderboard_refresh_failed"
+    end
+    request = table.remove(st.pending_requests, 1)
+  end
+  if active_session == s then st.in_flight = false end
+  return last_ok, last_msg, last_err
+end
+
+local function request_board_refresh(s, board, limit, broadcast)
+  local st = s.leaderboards[board]
+  local request = { limit = limit, broadcast = broadcast }
+  if st.in_flight then
+    st.pending_requests[#st.pending_requests + 1] = request
+    return true, nil, nil
+  end
+  st.in_flight = true
+  local ok, msg, err = spawn_task(s, function() return run_board_refreshes(s, board, request) end)
   if not ok then st.in_flight = false end
   return ok, msg, err
 end
@@ -381,12 +485,25 @@ local function send_player_boards(s, ep)
     if not ep.is_current() then return end
     local state = s.leaderboards[board]
     local cache = state.cache
-    local msg = cache and s.leaderboard_time_s < cache.expires_s and leaderboard_payload(s, cache) or nil
-    if not ep.is_current() then return end
-    if not msg or not send_leaderboard(s, cache, msg, ep) then
-      if not ep.is_current() then return end
+    local sent = false
+    if cache ~= nil then
+      local msg = leaderboard_payload(s, cache)
+      if msg then sent = send_leaderboard(s, cache, msg, ep) end
+    end
+    if not sent and ep.is_current() then
       state.waiting[ep.account_id] = ep
-      enqueue_board_refresh(s, board, nil, true)
+      if not state.in_flight then request_board_refresh(s, board, Host.LEADERBOARD.TOP_LIMIT, false) end
+    end
+  end
+end
+
+local function advance_leaderboards(s)
+  for _, board in ipairs(LEADERBOARD_BOARDS) do
+    if active_session ~= s then break end
+    local st = s.leaderboards[board]
+    if s.leaderboard_time_s + 1e-9 >= st.next_refresh_s then
+      st.next_refresh_s = s.leaderboard_time_s + Host.LEADERBOARD.REFRESH_INTERVAL_S
+      request_board_refresh(s, board, Host.LEADERBOARD.TOP_LIMIT, true)
     end
   end
 end
@@ -427,35 +544,6 @@ local function send_coin_board(s, ep)
   for _, target in pairs(waiting) do deliver(target) end
 end
 
-local function build_ordered_port(store)
-  local function visit_all(page_size, max_pages, visit, is_current)
-    local pages = store:GetSortedAsync(false, page_size)
-    if not pages then error("ordered_pages_unavailable") end
-    for n = 1, max_pages do
-      if is_current and not is_current() then return false end
-      local page = pages:GetCurrentPage()
-      if is_current and not is_current() then return false end
-      if type(page) ~= "table" then error("ordered_page_invalid") end
-      for _, item in ipairs(page) do if type(item) == "table" and visit(item.Key, item.Value) then return true end end
-      local done = pages.IsFinished
-      if is_current and not is_current() then return false end
-      if done then return true end
-      if n < max_pages and not pages:AdvanceToNextPageAsync() then error("ordered_page_advance_failed") end
-    end
-    return false
-  end
-  return {
-    update_async = function(key, transform)
-      return safe_call(store, "UpdateAsync", key, function(current) return transform(current) end)
-    end,
-    list_async = function(ps, mp, visit, is_cur)
-      local ok, res = pcall(visit_all, ps, mp, visit, is_cur)
-      if ok then return true, res, nil end
-      return false, nil, tostring(res)
-    end,
-  }
-end
-
 local function revoke_join(s, player, aid)
   s.offline_players[player] = true
   for id, intent in pairs(aid and { [aid] = s.pending_joins[aid] } or s.pending_joins) do
@@ -466,11 +554,11 @@ end
 local function revoke_player(s, ep, offline)
   local aid = ep.account_id
   if s.players[aid] ~= ep then return end
+  if s.leaderboard_worker then s.leaderboard_worker.player_left(aid) end
   s.players[aid], s.player_objects[ep.player] = nil, nil
   if offline then revoke_join(s, ep.player, aid) end
   s.purchase:cancel_pending(aid)
   s.persistence:cancel_load(aid)
-  s.persistence:discard_waiting_leaderboard_deltas(aid)
   for _, state in pairs(s.leaderboards) do state.waiting[aid] = nil end
   for i = #s.player_order, 1, -1 do
     if s.player_order[i] == aid then
@@ -739,10 +827,6 @@ local function advance_frame(s, dt)
       step_once(s)
     end
   end
-  for _, b in ipairs(LEADERBOARD_BOARDS) do
-    if active_session ~= s then break end
-    enqueue_board_refresh(s, b, nil, false)
-  end
 end
 
 local function connect_session_signals(s, builder, services, command, gm)
@@ -836,6 +920,10 @@ local function connect_session_signals(s, builder, services, command, gm)
         if not ok then report_control_error(err) end
       end
       s.in_frame = false
+      if active_session == s then
+        advance_leaderboards(s)
+        if s.leaderboard_worker then s.leaderboard_worker.advance(dt) end
+      end
       flush_control(s)
     end)
 end
@@ -864,15 +952,13 @@ local function init_session(s, builder)
     services[spec[1]] = svc
   end
   s.task_service = services.Task
+  s.players_service = services.Players
   s.gm_enabled = is_studio_run(services.RunService)
   local command = member(new_remote_event(s, builder, Protocol.CHANNELS.COMMAND), "OnServerEvent")
   require_mount(s, member(command, "Connect") ~= nil, "remote_event_unavailable")
-  for i, name in ipairs({ "snake_accounts", "snake_kills", "snake_revives" }) do
-    local method = i == 1 and "GetDataStore" or "GetOrderedDataStore"
-    local ok, store = pcall(call_method, services.DataStoreService, method, name, DEFAULT_STORE_SCOPE)
-    require_mount(s, ok and store ~= nil, "data_store_unavailable")
-    stores[i] = store
-  end
+  local ok_store, account_store = pcall(call_method, services.DataStoreService, "GetDataStore", "snake_accounts", DEFAULT_STORE_SCOPE)
+  require_mount(s, ok_store and account_store ~= nil, "data_store_unavailable")
+  stores[1] = account_store
   s.simulation, s.snapshot_encoder = Core.Simulation.new({ gm_enabled = s.gm_enabled }), Protocol.SnapshotEncoder.new()
   builder:on_cleanup(function() s.simulation, s.accumulator_s, s.snapshot_encoder = nil, 0, nil end)
   local function alive() return session_alive(s) end
@@ -885,13 +971,57 @@ local function init_session(s, builder)
     if not assigned then return false, nil, tostring(assign_err) end
     return safe_call(stores[1], "GetAsync", key, options)
   end
+  ---@type table<string, integer>
+  local archive_id_cache = {}
+  ---@type table<string, string>
+  local archive_id_errors = {}
+  s.resolve_archive_id = function(name)
+    local cached = archive_id_cache[name]
+    if cached ~= nil then return cached end
+    local cached_err = archive_id_errors[name]
+    if cached_err ~= nil then return nil, cached_err end
+    local found, service = safe_call(game, "GetService", "ArchiveService")
+    if not found or service == nil then return nil, "ArchiveService unavailable" end
+    local ok, value = pcall(call_method, service, "GetCustomArchiveIdByName", name)
+    if not ok then return nil, tostring(value) end
+    local id = type(value) == "number" and math.tointeger(value) or nil
+    if id == nil or id < 0 then
+      local reason = "archive_not_configured:" .. name
+      archive_id_errors[name] = reason
+      return nil, reason
+    end
+    archive_id_cache[name] = id
+    return id
+  end
+  local archive_port = {
+    resolve_id = s.resolve_archive_id,
+    now = function() return s.leaderboard_time_s end,
+    read = function(player, id, guard)
+      if guard and not guard() then return false, nil, "stale_task" end
+      local found, service = safe_call(game, "GetService", "ArchiveService")
+      if not found or type(service) ~= "table" then return false, nil, "ArchiveService unavailable" end
+      local called, value = pcall(call_method, service, "GetCustomArchive", player, id)
+      if guard and not guard() then return false, nil, "stale_task" end
+      if not called then return false, nil, tostring(value) end
+      return true, value, nil
+    end,
+    write = function(player, id, value, guard)
+      if guard and not guard() then return false, "stale_task" end
+      local found, service = safe_call(game, "GetService", "ArchiveService")
+      if not found or type(service) ~= "table" then return false, "ArchiveService unavailable" end
+      local called, write_err = pcall(call_method, service, "SetCustomArchive", player, id, value)
+      if guard and not guard() then return false, "stale_task" end
+      if not called then return false, tostring(write_err) end
+      return true, nil
+    end,
+  }
   s.persistence = builder:use(Persistence.new({
     is_session_alive = alive,
     account_store = {
       get_async = read_account,
       update_async = function(k, fn) return safe_call(stores[1], "UpdateAsync", k, fn) end,
     },
-    kills_store = build_ordered_port(stores[2]), revives_store = build_ordered_port(stores[3]),
+    archive = archive_port,
   }))
   local function sim() return s.simulation end
   ---@type SnakePurchaseArena
@@ -955,7 +1085,8 @@ local function init_session(s, builder)
   s.simulation:set_unavailable_products(s.purchase:check_catalog())
   for _, b in ipairs(LEADERBOARD_BOARDS) do
     s.leaderboards[b] = {
-      dirty = false, in_flight = false, refresh_after_s = 0, last_version = 0, waiting = {}, forced_limits = {},
+      cache = nil, in_flight = false, next_refresh_s = Host.LEADERBOARD.REFRESH_INTERVAL_S,
+      pending_requests = {}, version = 0, waiting = {},
     }
   end
   s.leaderboard_worker = s.persistence:mount_leaderboard_worker(builder, {
@@ -966,12 +1097,8 @@ local function init_session(s, builder)
       local ep, gen = s.players[aid], s.account_generations[aid]
       return ep and ep.is_current or function() return s.account_generations[aid] == gen end
     end,
-    on_boards_changed = function(boards)
-      if active_session ~= s then return end
-      for _, b in ipairs(boards) do s.leaderboards[b].dirty = true end
-      for _, b in ipairs(boards) do enqueue_board_refresh(s, b, nil, true) end
-    end,
     on_player_spawn = function(ep) send_player_boards(s, ep) end,
+    now = function() return s.leaderboard_time_s end,
   })
   for _, ch in ipairs(SERVER_TO_CLIENT_CHANNELS) do
     local remote = new_remote_event(s, builder, ch)
@@ -1036,7 +1163,7 @@ function Host.mount(random_int)
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
     snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},
     leaderboards = {}, coin_board = { waiting = {} }, outbound = {}, control_queue = {}, deferred_tasks = {},
-    account_generations = {}, pending_joins = {}, initial_joins = {},
+    account_generations = {}, pending_joins = {}, initial_joins = {}, display_name_cache = {},
   }
   ---@cast s SnakeHostSession
   root.session, mounting_session = s, s
@@ -1115,7 +1242,8 @@ function Host.refresh_leaderboard(board, limit)
     return false, nil, "invalid_leaderboard_limit"
   end
   local max_e = Protocol.LIMITS.MAX_LEADERBOARD_ENTRIES
-  local ok, message, err = enqueue_board_refresh(s, board, (limit == nil or limit >= max_e) and FULL_LEADERBOARD or limit, false)
+  local wanted = limit == nil and Host.LEADERBOARD.TOP_LIMIT or math.min(limit, max_e)
+  local ok, message, err = request_board_refresh(s, board, wanted, true)
   if not ok or not message then return ok, message, err end
   local public, invalid = Protocol.validate_message(message)
   return public ~= nil, public, invalid

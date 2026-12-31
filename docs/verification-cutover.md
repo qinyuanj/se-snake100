@@ -43,6 +43,8 @@
 
 删除与收敛只发生在已有同错证据的重复断言上。旧的四个过滤用例在隔离副本中先各通过 1 项，再应用同一业务破坏并要求原断言失败；随后以新规格和固定回归复核：
 
+本节榜单对账记录 #203 当时 `OrderedDataStore` 双写实现的历史证据；后续已迁移为自定义存档写入与平台内嵌榜读取，当前榜单守卫与变异锚点见 [覆盖对照](transaction-spec-coverage.md) 与 `tools/agnesse/scenarios.py`，历史实测不作为当前实现证据。
+
 | 收敛对象 | 旧用例在同一破坏下的实测 | 新业务规格拦截 | DST 固定回归拦截 |
 |---|---|---|---|
 | 榜单源值重加与补写后投影重写 | 旧断言分别在源值、投影处由 `1` 变 `2` | 双写守卫 `if false then` 使 `LEADERBOARD-SOURCE-ONCE` 的累计值由 `7` 变 `8`；单改投影发布值使页面失败 | `leaderboard-retry` 分别以 `expect:source-once:lifetime`、`expect:published:score` 退出 1，实测均为 `8` |

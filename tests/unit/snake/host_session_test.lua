@@ -309,23 +309,34 @@ describe("server.gate Host 会话与玩家归属", function()
   end)
 
   it("重入心跳时间计入榜单失败后的刷新冷却", function()
-    local store, failing = fake:ordered_store("snake_kills"), true
-    store.on_call = function(op)
-      if op == "GetSortedAsync" and failing then error("transient board fault") end
+    fake.rank_service.failure = "transient board fault"
+    local last_depth
+    local function board_queries()
+      local count = 0
+      for _, call in ipairs(fake.rank_service.calls) do
+        if call.rank_type == "archive" and call.key == tostring(Helpers.ARCHIVE_ID[KILLS]) then
+          count, last_depth = count + 1, call.task_depth
+        end
+      end
+      return count
     end
     local player = online(nil, true)
     es(fake, player, 1, 3)
     adv(fake, 1)
-    local failed = Helpers.count_store_calls(store, "GetSortedAsync")
-    failing = false
-    fake:advance_time(Host.LEADERBOARD.REFRESH_COOLDOWN_S - 0.15)
-    assert.is_true(failed > 0 and Helpers.count_store_calls(store, "GetSortedAsync") == failed)
+    local failed = board_queries()
+    assert.are.equal(1, failed)
+    fake.rank_service.failure = nil
+    Helpers.set_embed_rows(fake, KILLS, { { rank_key = "ranked", score = 10, ranking = 1 } })
+    fake:advance_time(Host.LEADERBOARD.REFRESH_INTERVAL_S - 0.25)
+    assert.are.equal(failed, board_queries())
     reenter_hb()
     adv(fake, 1)
     local boards = Helpers.collect_channel(fake, Protocol.CHANNELS.LEADERBOARD, function(msg, entry)
       return msg.board == KILLS and entry.player == player
     end)
-    assert.are.same({ failed + 1, 1 }, { Helpers.count_store_calls(store, "GetSortedAsync"), #boards })
+    assert.are.same({ failed + 1, 1, 2, {}, { { rank = 1, account_id = "ranked", value = 10 } } }, {
+      board_queries(), last_depth, #boards, boards[1].entries, boards[2].entries,
+    })
   end)
 
   it("顶号移到发送序列尾且旧对象的离场、GM 和档案入口不能抢回归属", function()
@@ -444,16 +455,22 @@ describe("server.gate Host 会话与玩家归属", function()
   end)
 
   it("读榜途中重挂后旧任务不继续翻页或广播，千次零脏心跳分配不超半 KB", function()
-    local store, result = fake:ordered_store("snake_kills"), nil
-    store.data["ranked"] = 10
+    local rows, result = { { rank_key = "ranked", score = 10, ranking = 1 } }, nil
+    Helpers.set_embed_rows(fake, KILLS, rows)
     assert.is_true(Host.mount())
-    yield_store(store, "GetSortedAsync", function() result = table.pack(Host.refresh_leaderboard(KILLS)) end,
-      function()
-        assert.is_true(Host.dispose())
-        assert.is_true(Host.mount())
-      end)
+    local co = coroutine.create(function() result = table.pack(Host.refresh_leaderboard(KILLS)) end)
+    fake.rank_service.on_query = function()
+      fake.rank_service.on_query = nil
+      coroutine.yield("rank-query")
+    end
+    assert.is_true(coroutine.resume(co))
+    assert.are.equal("suspended", coroutine.status(co))
+    assert.is_true(Host.dispose())
+    assert.is_true(Host.mount())
+    assert.is_true(coroutine.resume(co))
+    assert.are.equal("dead", coroutine.status(co))
     assert.are.same({ { false, nil, "not_mounted", n = 3 }, 1, 0 },
-      { result, #store.calls, #fake:outbound(Protocol.CHANNELS.LEADERBOARD) })
+      { result, #fake.rank_service.calls, #fake:outbound(Protocol.CHANNELS.LEADERBOARD) })
     local recipient = fake:add_player(fake:make_player("viewer"))
     local ok, msg = Host.refresh_leaderboard(KILLS)
     assert.are.same({ true, 1 }, { ok, #fake:outbound(Protocol.CHANNELS.LEADERBOARD) })

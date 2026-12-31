@@ -38,6 +38,8 @@ function Host.new(opts)
   local close_callbacks = {}
   local task_svc, players_svc = FakeServices.TaskService.new(), FakeServices.PlayersService.new()
   local ds_svc, comm_svc = FakeServices.DataStoreService.new(), FakeServices.CommodityService.new()
+  local archive_svc, rank_svc = FakeServices.ArchiveService.new(), FakeServices.RankService.new()
+  rank_svc:bind(archive_svc, task_svc)
   local run_svc = { Heartbeat = hb, FrameUpdate = fu }
   if type(opts) == "table" and opts.goods_catalog ~= nil then
     register_catalog_goods(comm_svc, enums.CurrencyType, opts.goods_catalog)
@@ -45,10 +47,12 @@ function Host.new(opts)
   local self = setmetatable({
     heartbeat = hb, frame_update = fu, run_service = run_svc, enums = enums, task_service = task_svc,
     players_service = players_svc, data_store_service = ds_svc, commodity_service = comm_svc,
+    archive_service = archive_svc, rank_service = rank_svc,
     is_studio = type(opts) == "table" and opts.is_studio == true or false,
     services = {
       RunService = run_svc, DataStoreService = ds_svc,
       CommodityService = comm_svc, Task = task_svc, Players = players_svc,
+      ArchiveService = archive_svc, RankService = rank_svc,
     },
     remote_events = {}, sent = {}, _installed = false, _engine_types = setmetatable({}, { __mode = "k" }),
   }, Host)
