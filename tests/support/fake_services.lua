@@ -192,7 +192,7 @@ end
 
 function ArchiveSvc:GetCustomArchive(player, id)
   local uid = archive_player_uid(player)
-  self.calls[#self.calls + 1] = { op = "get", player = player, uid = uid, id = id }
+  self.calls[#self.calls + 1] = { op = "get", uid = uid, id = id }
   if self.on_get ~= nil then self.on_get(player, id) end
   local left = self.get_failures[id] or self.get_failures["*"] or 0
   if left > 0 then
@@ -204,7 +204,7 @@ end
 
 function ArchiveSvc:SetCustomArchive(player, id, value)
   local uid = archive_player_uid(player)
-  local call = { op = "set", player = player, uid = uid, id = id, value = value, ok = false }
+  local call = { op = "set", uid = uid, id = id, value = value, ok = false }
   self.calls[#self.calls + 1] = call
   if self.on_set ~= nil then self.on_set(player, id, value) end
   local left = self.set_failures[id] or self.set_failures["*"] or 0
