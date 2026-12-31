@@ -47,6 +47,7 @@ files["tests"] = {
 
 files["server/gate/host.lua"] = {
   read_globals = {
+    "DataStoreGetOptions",
     "Enums",
     "RemoteEvent",
     "game",

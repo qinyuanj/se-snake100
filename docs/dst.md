@@ -37,7 +37,7 @@ lua tools/dst.lua replay dst-trace.json
 | `store` | 为该账号下一次 `UpdateAsync` 排队一次 `outcome`：`OK`、写前失败 `BEFORE` 或写后超时 `UNKNOWN`。可用 `pause_ms` 在写前让出。重试、榜单投影等账号写入也消耗队列。 |
 | `disconnect` / `reconnect` | 通过玩家移除和添加信号切换会话，同账号继续使用原档案。 |
 | `retry_purchase` / `retry_board` | 通过 `Host` 补写该账号待决购买或待决榜单增量。 |
-| `fail_projection` | 让复活榜的下 `attempts` 次 `SetAsync` 在落账前失败。 |
+| `fail_projection` | 让复活榜的下 `attempts` 次 `UpdateAsync` 在落账前失败。 |
 | `kill` / `mark_entity` | 前者走开发 GM 通道，在下一次虚拟心跳处理阵亡；后者保存当前公开快照的蛇体 ID，供后续比较。 |
 | `observe` | 推进到指定时刻，只记录状态。 |
 | `expect` | 唯一的 `id`、`field` 和 `value`；比较该步可观察值，首次不符即停止。 |

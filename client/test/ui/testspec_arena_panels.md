@@ -7,8 +7,8 @@
 ### 运行前
 
 1. 用 `EGGY_WORKSPACE` 指向真实绑定宿主，指定目标 `--editor-instance`。确认 SE 编辑空闲、地图 ID 与会话归属；逐文件比较三端源码、宿主和 `editor-cli --json code diff --workspace <宿主>`。仅本轮变更可按 `code push --dry-run --show-diff --json` 审阅后同步；复查无跳过、无意外删除、差异为空。其他人在用或出现外来改动立即停写。
-2. `lua tools/cli.lua smoke --tier quick --expect-mode prod` 验证双端构建、关键 UI 节点、快照推进与生产 GM 隔离；开发版用 `--expect-mode dev`。`quick` 不自动停，运行者仅停止自己启动的会话并等编辑器空闲。
-3. 开发版运行 `lua tools/cli.lua smoke --tier matrix --expect-mode dev --viewports 4x3,1280x720,1200x540,960x540,800x480,450x800`。默认五场景，可用 `--scenes` 选择子集；`gm`、`revive` 只在开发版运行。每个场景独立重启，记录会话、设计根尺寸、相机与截图尺寸，不能把小窗截图尺寸当成 EUI 字体单位。若 `Free` 实际尺寸与请求不符，保留失败记录，在编辑器可用区域内选同比例尺寸另跑。结束恢复原画幅和本轮临时代码。
+2. `lua tools/cli.lua smoke --tier quick` 验证双端 `RunService:IsStudio() == true`、关键 UI 节点、快照推进与 `COMMAND` 主通道伪造 `gm_command` 拒收（非 Studio 零 GM 节点与关闭态由离线单测/假宿主覆盖）。`quick` 不自动停，运行者仅停止自己启动的会话并等编辑器空闲。
+3. Studio 中运行 `lua tools/cli.lua smoke --tier matrix --viewports 4x3,1280x720,1200x540,960x540,800x480,450x800`。默认五场景，可用 `--scenes` 选择子集。每个场景独立重启，记录会话、设计根尺寸、相机与截图尺寸，不能把小窗截图尺寸当成 EUI 字体单位。若 `Free` 实际尺寸与请求不符，保留失败记录，在编辑器可用区域内选同比例尺寸另跑。结束恢复原画幅和本轮临时代码。
 
 ## 选色与入场（`color`）
 
@@ -18,13 +18,13 @@
 ## 常驻信息与施放（`hud`）
 
 - `hud_card_bg` 主读积分、节数，速度、体型、吸收档位共一行。`hud_status_bg` 仅在有增减益时出现；用 `Bootstrap.create_hud` 和手动快照覆盖六徽章两行满载，检查 `status_<id>_badge` 内名称、时间与边界，跨尺寸重排不得增删节点。以 `GetDescendants` 的 `UnitId` 差集隔离手动实例。
-- 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。开发版通过 GM 发放伪装地雷，检查 `skill_cast_disc`、挂在原生 `EUIClippingNode` 裁切层 `skill_cast_icon_clip` 下的圆形 `skill_cast_icon`，以及圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
+- 空手时 `skill_cast_button` 隐藏且关闭触控，原生 `JumpButton` 始终禁用。Studio 试玩下通过 GM 发放伪装地雷，检查 `skill_cast_disc`、挂在原生 `EUIClippingNode` 裁切层 `skill_cast_icon_clip` 下的圆形 `skill_cast_icon`，以及圆外 `skill_cast_badge` 下的 `skill_cast_caption`。四字名签不与热区相交，读取实际标签字体与字号，用 `TextService:GetTextSize` 不换行测宽；零测量不是通过。
 - 通过 `btn_settings` 切换 `pref_caption`，纯图标不移动热区；切换 `pref_hand`、`pref_size`、`pref_density`、`pref_x_plus` 后左侧大键配右侧 `right_joystick`，原生摇杆关闭。恢复标准手位与独立名签再截图。默认会话内生效，不推断持久化。
 - 视觉核对地面拾取物、头顶 `SceneGui` 下 `skill_scene_<序号>_icon` 和技能键的原色主图、角标颜色及轮廓。攻击红橙、陷阱紫、防御金、强化青绿。已布设地雷伪装成 `Food5`，不应带图标。十种技能逐一核对与单次抽样分开记录。
 
 ## 榜单（`leaderboard`）
 
-- 战斗点 `btn_toggle_leaderboard`，`leaderboard_modal_bg` 展开而 `leaderboard_modal_mask` 不出现，原开关让位给 `leaderboard_close`。仅 `leaderboard_tab_kills`、`leaderboard_tab_revives` 可见。摇杆不关闭，开发版在开榜时分发施放点击，等权威持有清空。此处不等同物理点击。
+- 战斗点 `btn_toggle_leaderboard`，`leaderboard_modal_bg` 展开而 `leaderboard_modal_mask` 不出现，原开关让位给 `leaderboard_close`。仅 `leaderboard_tab_kills`、`leaderboard_tab_revives` 可见。摇杆不关闭，Studio 试玩在开榜时分发施放点击，等权威持有清空。此处不等同物理点击。
 - 用 `Bootstrap.create_leaderboard_panel` 注入两榜各十条合法消息。完整榜检查遮罩、前三领奖台、`leaderboard_platform_contribution` 未开放提示和 `leaderboard_platform_coins` 入口；平台回执不可用时不伪造数据。
 - 切换战斗形态，检查十行顺序、行高与列值。`leaderboard_list` 裁切 `leaderboard_content`；装不下时 `ScrollToPercent` 并读取实际百分比，装得下时核对末行。比较切榜和滚动前后的固定 `leaderboard_self`，`_rank` 为“我的名次 17”，`_value` 取本人累计值。关闭手动实例，重开真实战斗榜截图，避免叠绘。
 
@@ -37,10 +37,10 @@
 
 ## 开发期 GM（`gm`）
 
-`gm_toggle` 打开 `gm_drawer`，`gm_tab_attr/body/skill/immortal/quick` 对应 `gm_page_*` 互斥显示。测五个标签，检查无敌 10 秒、属性加档、发金钟罩和改分后的回执、蛇体和 HUD 联动。生产构建不得有 `gm_` 节点或开发通道。
+`gm_toggle` 打开 `gm_drawer`，`gm_tab_attr/body/skill/immortal/quick` 对应 `gm_page_*` 互斥显示。测五个标签，检查无敌 10 秒、属性加档、发金钟罩和改分后的回执、蛇体和 HUD 联动。非 Studio 环境不得有 `gm_` 节点或开发通道（由离线单测/假宿主验证）。
 
 ## 证据与人工前台
 
 - 每轮仅一个最终视觉检查点。检查 `evidence/playtest-<时间戳>/report.json`、`[TEST:GEOM]` 和 PNG，核对可读性、对齐、重叠、原生控件与视野、图标、留白和状态。要求日志零错误零告警，截图后 `Bootstrap.dispose()`，EUI 根除引擎画布外不得有残留，最后停止本轮。发布记录分别列明真实渲染、夹具、物理输入和未验项。保留证据待审阅，清理只能指定本轮 `--clean-evidence`。
-- **仅人工前台**：确认开发构建、目标实例和桌面焦点后，由验收人执行 `lua tools/cli.lua smoke --tier pointer --editor-instance <实例>`。工具通过 `SendInput` 点击选色、拖拽、开榜、正交拖拽、两次发放伪装地雷并分别点击与按空格，确认权威消耗后关榜、阵亡、免费复活和换点重拖。`skipped` 不算通过。
+- **仅人工前台**：确认目标实例和桌面焦点后，由验收人执行 `lua tools/cli.lua smoke --tier pointer --editor-instance <实例>`。工具通过 `SendInput` 点击选色、拖拽、开榜、正交拖拽、两次发放伪装地雷并分别点击与按空格，确认权威消耗后关榜、阵亡、免费复活和换点重拖。`skipped` 不算通过。
 - 另由人工在按住 WASD 或摇杆时滚动、切榜、点技能热区边缘、同帧混按空格、按 `Escape`，复核左右手、下沉/取消、等待确认、成功扩散和拒绝恢复。确认全屏弹窗阻断操控。`OnClicked:Fire`、程序化滚动和离线输入替身均不能替代这一步。

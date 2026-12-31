@@ -26,6 +26,7 @@ local function stage_area(skill, spawns, opts)
   return H.stage_skill_cast(Core.Simulation.new, {
     spawns = spawns, skill = skill, caster_account = "acc-caster",
     pickups = opts.pickups, cast = opts.cast, cast_tick = opts.cast_tick,
+    sim_options = { gm_enabled = true },
   })
 end
 

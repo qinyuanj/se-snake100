@@ -5,7 +5,7 @@ local Protocol = require("common.arena_messages.api").Protocol
 local FakeRng = require("tests.support.fake_rng")
 local H = require("tests.support.arena_test_helpers")
 
-local Config, DevConfig, EV, dist = Kernel.Config, Kernel.DevConfig, Protocol.EVENT_TYPES, H.distance_between
+local Config, EV, dist = Kernel.Config, Protocol.EVENT_TYPES, H.distance_between
 local FIXED_SEED, MINE_TICK_TARGET = 20261220, 116
 local MINE_Q_X0 = -40 + (MINE_TICK_TARGET - 1) * H.BASE_STEP_M + 0.25 + Config.SKILLS.DisguiseMine.PLACE_BEHIND_M
 
@@ -65,7 +65,7 @@ end
 
 local function run_turret_compaction_case()
   local rng = FakeRng.scripted({ float_default = 0.5, int_default = 1, clamp_int = true })
-  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = true }), rng)
+  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = true, gm_enabled = true }), rng)
   local tk = Protocol.PLACED_KINDS.AUTO_TURRET
   drv:spawn("solo", 1, 1)
   drv:push_spawn(-80, -80, 0)
@@ -158,7 +158,7 @@ end
 
 local function run_mine_same_tick_case(with_mine)
   local rng = FakeRng.scripted({ float_default = 0.5, int_default = 1, clamp_int = true })
-  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = false }), rng)
+  local drv = H.new_driver(Core.Simulation.new({ seed = FIXED_SEED, rng = rng, npc_enabled = false, gm_enabled = true }), rng)
   for _, sp in ipairs({ { -40, 0 }, { -38, -12 }, { MINE_Q_X0, 0 } }) do drv:push_spawn(sp[1], sp[2], 0) end
   assert.is_true(drv.sim:set_account_context("acc-m", { permanent_levels = { SNAKE_BODY = 5 } }))
   for _, acc in ipairs({ "acc-m", "acc-c", "acc-q" }) do drv:spawn(acc, 1, 1) end
@@ -209,17 +209,6 @@ local function run_mine_same_tick_case(with_mine)
 end
 
 describe("R6阶段边界与生命周期行为", function()
-  local original_flag
-
-  before_each(function()
-    original_flag = DevConfig.GM_ENABLED
-    DevConfig.GM_ENABLED = true
-  end)
-
-  after_each(function()
-    DevConfig.GM_ENABLED = original_flag
-  end)
-
   it("AutoTurret 击杀待退场属主后其炮台留场且后续已就绪炮台不漏开火", function()
     local r = run_turret_compaction_case()
     assert.is_true(r.t1_id ~= nil and r.t2_id ~= nil and r.i_pv ~= nil and r.i_t2 ~= nil and r.i_pv < r.i_t2)

@@ -57,7 +57,7 @@ local function stage_turret(opts)
     if opts.caster ~= nil and opts.pickup_x_m == nil then px, py = H.position_at_tick(caster, nat_tick + 1) end
     pickups[nat_idx] = { roll = ROLLS.AUTO_TURRET, x_m = px, y_m = py }
   end
-  local sim = Core.Simulation.new({ rng = H.build_rng(spawns, pickups) })
+  local sim = Core.Simulation.new({ rng = H.build_rng(spawns, pickups), gm_enabled = true })
   for acc, ctx in pairs(opts.account_contexts or {}) do assert.is_true(sim:set_account_context(acc, ctx)) end
   H.spawn_all(sim, spawns, opts.permanent_levels)
   if opts.cast == false then return sim, cast_tick, nat_tick end

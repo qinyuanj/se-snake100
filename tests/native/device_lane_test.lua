@@ -27,7 +27,7 @@ describe("实机版本闸门", function()
     assert(seam.write_file(ctx.ws .. "/data/CustomAsset.lua", "return {}"))
     initial = { map_id = "arena", is_se_mode = true, cli_build = { version = "0.24.1", sdk_version = "10.0.404" },
       in_game_runtime = false, editor_state = "idle", play_session = "last" }
-    opts = { expect_mode = "prod", tier = "quick" }
+    opts = { tier = "quick" }
   end)
 
   after_each(function() assert(seam.remove(ctx.root)) end)

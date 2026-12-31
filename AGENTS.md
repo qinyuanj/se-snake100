@@ -23,7 +23,7 @@
 1. **日常**：用 `python tools/verify.py plan` 查看原因，`python tools/verify.py edit` 跑受影响 L0/L1，不启动 JVM。`python tools/verify.py precommit --staged` 另跑 EmmyLua、命中的 L2；暂存内容须与工作树一致。只有 L0/L1 执行器缓存、L2 规格回执可复用。
 2. **定向排查**：`lua tools/cli.lua test integration --compact` 跑宿主与整房；`test native` 包含慢传输，`test unit` 包含玩法和集成。支持 `--scope`、`--shard k/N`、`--jobs N`，均实跑，不替代统一计划。
 3. **大改或合并前**：串行运行 `lua tools/cli.lua test full --no-cache --compact` 与 `busted --run=full`，要求双方成功总数相同且非零，failure、error、pending 都为零。`python tools/agnesse/run.py run` 与 `lua tools/dst.lua fixed` 分别计数，不加入 Lua 总数。
-4. **合并**：四阶段 CI 只以 `gate` 为必需检查。`tools/ci_scope.lua` 提供静态闭包和路径分类，`tools/verification.lua` 决定必跑、合法跳过及原因。缺可信核验器、缺适用 L4 授权、证据不符、取消或超时均阻断；不得改用候选脚本自证。
+4. **合并**：CI 通过 `plan`、`rules`、`agnesse`、`fixed`、`special`、`deep` 六条车道验证，不再保留 `gate` 汇聚作业。`tools/ci_scope.lua` 提供静态闭包和路径分类，`tools/verification.lua` 决定必跑、合法跳过及原因。取消或超时均阻断；不得改用候选脚本自证。
 
 - **变异测试**通常在集成阶段按需运行。决定是否运行前，先明确要检验的用例和它应捕获的回归，权衡收益与成本。执行时选用最小的非等价变异，确认目标用例在原版通过，并在变异后因预期断言失败。
 

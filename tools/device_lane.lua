@@ -20,13 +20,8 @@ local function assets_match(ctx)
   end
 end
 
-local function plan_for(ctx, opts)
-  local plan = assert(deploy.plan(ctx, { dev = opts.expect_mode == "dev" }))
-  if not opts.expect_mode then
-    if not matched(plan) then plan = assert(deploy.plan(ctx, { dev = true })) end
-    opts.expect_mode = plan.dev and "dev" or "prod"
-  end
-  return plan
+local function plan_for(ctx)
+  return assert(deploy.plan(ctx))
 end
 
 local function changed_files(root)
@@ -142,7 +137,7 @@ local function apply(ctx, plan, initial)
     local function push(exe)
       assert(ctx.review(exe, ws, initial), "未批准推送或预演已变化，宿主已写入，请手动复核")
       if ctx.still_idle then ctx.still_idle(initial) end
-      assert(matched(plan_for(ctx, { expect_mode = plan.dev and "dev" or "prod" })), "预演期间宿主变化")
+      assert(matched(plan_for(ctx)), "预演期间宿主变化")
       diff(exe)
       pending = nil
       return cli.push(exe, ws)
@@ -157,12 +152,12 @@ end
 
 function M.verify(ctx, opts, initial)
   assert(initial.is_se_mode == true and initial.map_id and initial.cli_build, "无法确认 SE 地图及工具版本")
-  local plan = plan_for(ctx, opts)
+  local plan = plan_for(ctx)
   if opts.no_restart then lint(ctx, plan) end
   assets_match(ctx)
   if opts.apply and not matched(plan) then
     apply(ctx, plan, initial)
-    plan = plan_for(ctx, opts)
+    plan = plan_for(ctx)
   end
   assert(matched(plan), "仓库与宿主字节不一致，请先预览 deploy")
   local cli = ctx.cli
@@ -185,7 +180,7 @@ function M.verify(ctx, opts, initial)
 
   local function complete(directory, report, raw)
     local _, current = receipt.content(ctx.root, opts, environment)
-    assert(current == runtime and matched(plan_for(ctx, opts)), "试玩期间输入或部署已变化")
+    assert(current == runtime and matched(plan_for(ctx)), "试玩期间输入或部署已变化")
     assets_match(ctx)
     diff(assert(cli.locate()), ctx.ws)
     assert(not ctx.viewport or ctx.viewport() == environment.viewport, "试玩期间画幅已变化")

@@ -7,7 +7,7 @@ local FakeUiFactory = require("tests.support.fake_ui_factory")
 local HH = require("tests.support.host_test_helpers")
 local GoodsCatalog = require("tests.support.server_gate_harness").GoodsCatalog
 
-local Config, DevConfig = Kernel.Config, Kernel.DevConfig
+local Config = Kernel.Config
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
 local UP, MD, RS = Protocol.UPGRADES, Protocol.REVIVE_MODES, Protocol.REJECTION_REASONS
 local raw_id, STEP_S = GoodsCatalog.get_raw_id, 1 / Config.TICK_RATE
@@ -15,19 +15,17 @@ local PCI, SR = "post_charge_invalid", "send_receipt"
 local eq, same, fields, ok_t = assert.are.equal, assert.are.same, H.assert_fields, assert.is_true
 
 describe("server.gate Host 购买回执面板恢复与迟到入账幂等", function()
-  local fake, store, com, orig_gm
+  local fake, store, com
 
   local function cleanup()
     if fake == nil then return end
     Host.dispose()
-    DevConfig.GM_ENABLED = orig_gm
     fake:uninstall()
     fake = nil
   end
 
   local function reset()
     cleanup()
-    orig_gm = DevConfig.GM_ENABLED
     fake = HH.new_fake_host()
     fake:install()
     store, com = fake:account_store(), fake.commodity_service
@@ -120,7 +118,7 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     end
   end
 
-  it("持久化异步边界：写后超时已复活同步等级，付费复活写回前离场保持余额与榜单跳过", function()
+  it("持久化异步边界：写后超时已复活同步等级，付费复活离场仍补写累计与榜单", function()
     local price = Config.PERMANENT_UPGRADES.SNAKE_BODY.PRICE_GOLD_BEANS
     local bal, rid, coin_p = price * 2, "host-timeout-apply-fail-1", Config.REVIVE.PARADISE_COIN_REVIVE_PRICE
     local p = HH.mount_and_spawn(fake, {
@@ -167,13 +165,14 @@ describe("server.gate Host 购买回执面板恢复与迟到入账幂等", funct
     p2[2].LoseClient:Fire()
     eq(1, tasks.flush())
     tasks.resume()
-    fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 0 })
-    fields(store.data["acc-2"], { gold_beans = keep_p, lifetime_revive_count = 0 })
-    assert.is_nil(revives.data["acc-1"])
-    assert.is_nil(revives.data["acc-2"])
+    fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 1 })
+    fields(store.data["acc-2"], { gold_beans = keep_p, lifetime_revive_count = 1 })
+    eq(1, revives.data["acc-1"])
+    eq(1, revives.data["acc-2"])
     ok_t(Host.retry_pending_leaderboards())
-    assert.is_nil(revives.data["acc-1"])
-    fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 0 })
+    eq(1, revives.data["acc-1"])
+    eq(1, revives.data["acc-2"])
+    fields(store.data["acc-1"], { paradise_coins = coin_p, lifetime_revive_count = 1 })
     eq(keep_p, store.data["acc-2"].gold_beans)
   end)
 

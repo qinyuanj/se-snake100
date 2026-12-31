@@ -7,7 +7,6 @@ local ServerApp = require("server.gate.api")
 local ClientApp = require("client.gate.api")
 local FakeHost = require("tests.support.fake_host")
 local FakeWorld = require("tests.support.fake_world")
-local ArenaHelpers = require("tests.support.arena_test_helpers")
 
 local Config = Kernel.Config
 local CH, MT = Protocol.CHANNELS, Protocol.MESSAGE_TYPES
@@ -67,7 +66,7 @@ local function create_harness(opts)
   opts = opts or {}
   local one_way_s = (opts.one_way_ms or 0) / 1000
   local jitter_s = (opts.jitter_ms or 0) / 1000
-  local fake = FakeHost.new()
+  local fake = FakeHost.new({ is_studio = opts.is_studio == true })
   fake:install()
   local engine, restore_engine = FakeWorld.install_engine(fake, { x = 1280, y = 720 })
 
@@ -471,79 +470,77 @@ end
 
 -- 场景 C：复活首帧 Handover + 对象池复用 + 渲染重建开销（先玩一段时间再经 GM 触发确定性阵亡并复活）。
 local function measure_revive_and_pool(one_way_ms, jitter_ms)
-  return ArenaHelpers.with_gm_enabled(function()
-    local h = create_harness({ one_way_ms = one_way_ms, jitter_ms = jitter_ms })
-    h.step(0.15)
-    assert(ClientApp.Bootstrap.input():select_color(4))
-    -- 走过 3s 出生保护期，并在战场积累渲染对象。
-    h.step(3.25)
+  local h = create_harness({ one_way_ms = one_way_ms, jitter_ms = jitter_ms, is_studio = true })
+  h.step(0.15)
+  assert(ClientApp.Bootstrap.input():select_color(4))
+  -- 走过 3s 出生保护期，并在战场积累渲染对象。
+  h.step(3.25)
 
-    local sig = h.fake.local_player:GetCustomEventSignal(Config.EVENTS.GM)
-    sig:Fire({ action = "quick.kill" })
-    h.step(0.25)
-    local v0 = ClientApp.Bootstrap.view()
-    if v0 == nil or v0.local_player == nil or v0.local_player.revive == nil then
-      h.dispose()
-      return { skipped = true, reason = "kill_did_not_enter_revive_waiting" }
+  local sig = h.fake.local_player:GetCustomEventSignal(Config.EVENTS.GM)
+  sig:Fire({ action = "quick.kill" })
+  h.step(0.25)
+  local v0 = ClientApp.Bootstrap.view()
+  if v0 == nil or v0.local_player == nil or v0.local_player.revive == nil then
+    h.dispose()
+    return { skipped = true, reason = "kill_did_not_enter_revive_waiting" }
+  end
+
+  local uis = h.engine.user_input_service
+  local guard_deadline = h.now() + 10.0
+  while h.now() < guard_deadline do
+    local v = ClientApp.Bootstrap.view()
+    local rev = v and v.local_player and v.local_player.revive
+    if rev == nil or rev.remaining_ticks <= 3 then break end
+    h.step(0.05)
+  end
+  local t_revive_wait_end = h.now()
+  local creates_before = h.stats.create_unit_calls
+  local cpu_before = h.stats.create_unit_cpu_ms
+  local tel_before = ClientApp.Bootstrap.telemetry() or {}
+  local t_first_snap, t_first_move, revive_creates, revive_cpu_ms = nil, nil, 0, 0
+  local first_x, first_y = nil, nil
+  local early_dir = false
+
+  h.hooks.on_cmd_sent = function(msg)
+    if msg.type == MT.DIRECTION_INPUT and (msg.direction_x ~= 0 or msg.direction_y ~= 0) then
+      early_dir = true
     end
+  end
+  uis.JoystickStart:Fire()
+  uis.JoystickMove:Fire(0, 1, 1)
 
-    local uis = h.engine.user_input_service
-    local guard_deadline = h.now() + 10.0
-    while h.now() < guard_deadline do
-      local v = ClientApp.Bootstrap.view()
-      local rev = v and v.local_player and v.local_player.revive
-      if rev == nil or rev.remaining_ticks <= 3 then break end
-      h.step(0.05)
-    end
-    local t_revive_wait_end = h.now()
-    local creates_before = h.stats.create_unit_calls
-    local cpu_before = h.stats.create_unit_cpu_ms
-    local tel_before = ClientApp.Bootstrap.telemetry() or {}
-    local t_first_snap, t_first_move, revive_creates, revive_cpu_ms = nil, nil, 0, 0
-    local first_x, first_y = nil, nil
-    local early_dir = false
-
-    h.hooks.on_cmd_sent = function(msg)
-      if msg.type == MT.DIRECTION_INPUT and (msg.direction_x ~= 0 or msg.direction_y ~= 0) then
-        early_dir = true
-      end
-    end
-    uis.JoystickStart:Fire()
-    uis.JoystickMove:Fire(0, 1, 1)
-
-    local deadline = h.now() + 1.0
-    while h.now() < deadline and t_first_move == nil do
-      h.step(CLIENT_FRAME_S, function(now)
-        local s = find_local_snake(ClientApp.Bootstrap.view())
-        if s ~= nil then
-          if t_first_snap == nil then
-            t_first_snap = now
-            first_x, first_y = s.x_m, s.y_m
-            revive_creates = h.stats.create_unit_calls - creates_before
-            revive_cpu_ms = h.stats.create_unit_cpu_ms - cpu_before
-          else
-            local dx, dy = s.x_m - first_x, s.y_m - first_y
-            if dx * dx + dy * dy > 1e-4 then
-              t_first_move = now
-            end
+  local deadline = h.now() + 1.0
+  while h.now() < deadline and t_first_move == nil do
+    h.step(CLIENT_FRAME_S, function(now)
+      local s = find_local_snake(ClientApp.Bootstrap.view())
+      if s ~= nil then
+        if t_first_snap == nil then
+          t_first_snap = now
+          first_x, first_y = s.x_m, s.y_m
+          revive_creates = h.stats.create_unit_calls - creates_before
+          revive_cpu_ms = h.stats.create_unit_cpu_ms - cpu_before
+        else
+          local dx, dy = s.x_m - first_x, s.y_m - first_y
+          if dx * dx + dy * dy > 1e-4 then
+            t_first_move = now
           end
         end
-      end)
-    end
-    uis.JoystickEnd:Fire()
-    local tel_after = ClientApp.Bootstrap.telemetry() or {}
-    h.dispose()
-    return {
-      skipped = false,
-      revive_to_first_snap_ms = t_first_snap ~= nil and (t_first_snap - t_revive_wait_end) * 1000 or -1,
-      revive_dead_freeze_ms = (t_first_snap ~= nil and t_first_move ~= nil) and (t_first_move - t_first_snap) * 1000 or -1,
-      early_joystick_applied = early_dir,
-      revive_create_unit_count = revive_creates,
-      revive_create_unit_cpu_ms = revive_cpu_ms,
-      pool_hits_delta = (tel_after.pool_hits or 0) - (tel_before.pool_hits or 0),
-      pool_misses_delta = (tel_after.pool_misses or 0) - (tel_before.pool_misses or 0),
-    }
-  end)
+      end
+    end)
+  end
+  uis.JoystickEnd:Fire()
+  local tel_after = ClientApp.Bootstrap.telemetry() or {}
+  h.dispose()
+  return {
+    skipped = false,
+    revive_to_first_snap_ms = t_first_snap ~= nil and (t_first_snap - t_revive_wait_end) * 1000 or -1,
+    revive_dead_freeze_ms = (t_first_snap ~= nil and t_first_move ~= nil) and (t_first_move - t_first_snap) * 1000 or -1,
+    early_joystick_applied = early_dir,
+    revive_create_unit_count = revive_creates,
+    revive_create_unit_cpu_ms = revive_cpu_ms,
+    pool_hits_delta = (tel_after.pool_hits or 0) - (tel_before.pool_hits or 0),
+    pool_misses_delta = (tel_after.pool_misses or 0) - (tel_before.pool_misses or 0),
+  }
 end
 
 -- 场景 D：AOI 50m 边界摆动抖动压测（构造一条远端蛇在距本地蛇 49.5m <-> 50.5m 往返 10 次，测 CreateUnit 次数）。

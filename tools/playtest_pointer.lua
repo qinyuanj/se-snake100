@@ -499,8 +499,8 @@ function M.run(d, opts, host, ctx)
   local function run_steps()
     if start_err then return 1, start_err end
     if not logs(d, exe, sid, aw, rep) then return 1, "启动日志失败" end
-    if not host.check_build_mode(d, exe, { expect_mode = opts.expect_mode or "dev", tier = "pointer" }, pr) then
-      return 1, "开发构建失败"
+    if not host.check_studio_mode(d, exe, pr) then
+      return 1, "Studio 运行模式校验失败"
     end
     local s0 = poll_st()
     local cb, ent, click_err = s0 and s0.color_button

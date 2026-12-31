@@ -43,7 +43,7 @@ function World.new(initial, random_int)
   local env = isolated_environment()
   local helpers = env.require("tests.support.host_test_helpers")
   local host = env.require("server.gate.api").Host
-  local fake = helpers.new_fake_host()
+  local fake = helpers.new_fake_host({ is_studio = true })
   fake:install()
   local account, store = initial.account_id, fake:account_store()
   store.data[account] = helpers.make_account_record(0, 0, nil, initial.revives)
@@ -56,12 +56,10 @@ function World.new(initial, random_int)
     protocol = env.require("common.arena_messages.api").Protocol,
     input_type = env.require("client.gate.api").Input, random_int = random_int,
   }, World)
-  helpers.with_gm_enabled(function()
-    assert(host.mount(function(lower, upper)
-      self.nonce = random_int(lower, upper)
-      return self.nonce
-    end))
-  end)
+  assert(host.mount(function(lower, upper)
+    self.nonce = random_int(lower, upper)
+    return self.nonce
+  end))
   self:join()
   helpers.wait_until_revive_waiting(fake, self.player)
   attach_storage(self)
@@ -86,12 +84,7 @@ function World:advance(delta_ms)
   if delta_ms == 0 then return end
   local seconds = delta_ms / 1000
   self.input:advance(seconds)
-  if self.gm_pending then
-    self.gm_pending = nil
-    self.helpers.with_gm_enabled(function() self.fake:advance_time(seconds) end)
-  else
-    self.fake:advance_time(seconds)
-  end
+  self.fake:advance_time(seconds)
 end
 
 function World:buy(event, observation)
@@ -126,10 +119,7 @@ function World:kill()
   self.gm_seq = self.gm_seq + 1
   local message = assert(self.protocol.new_message(self.protocol.MESSAGE_TYPES.GM_COMMAND, self.gm_seq,
     { action = "quick.kill", request_id = "dst-kill-" .. self.gm_seq }))
-  self.helpers.with_gm_enabled(function()
-    self.fake:remote(self.gm_channel).OnServerEvent:Fire(self.player, assert(self.protocol.encode(message)))
-  end)
-  self.gm_pending = true
+  self.fake:remote(self.gm_channel).OnServerEvent:Fire(self.player, assert(self.protocol.encode(message)))
 end
 
 function World:dispatch(event, observation)
@@ -142,7 +132,7 @@ function World:dispatch(event, observation)
     local ok, status = self.host.retry_pending_purchase(self.account)
     self.retry = tostring(ok) .. ":" .. tostring(status)
   elseif event.op == "fail_projection" then
-    self.board.set_failures = event.attempts
+    self.board.update_failures = event.attempts
   elseif event.op == "retry_board" then
     self.board_retry = self.host.retry_pending_leaderboards()
   elseif event.op == "kill" then
@@ -173,7 +163,7 @@ local function persistence(world, record, field)
   if field == "ranked" then return world.board.data[world.account] ~= nil end
   if field == "score" then return world.board.data[world.account] end
   if field == "projection_writes" then
-    return world.helpers.count_store_calls(world.board, "SetAsync", world.account)
+    return world.helpers.count_store_calls(world.board, "UpdateAsync", world.account)
   end
   local meta = world.store.data.__snake_leaderboard_meta__
   local board = meta and meta.boards[world.protocol.LEADERBOARD_BOARDS.REVIVES]

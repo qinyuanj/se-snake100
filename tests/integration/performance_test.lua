@@ -957,6 +957,7 @@ describe("宿主快照广播定标行为", function()
   it("复活等待快照以死亡坐标裁剪并移除本地蛇", function()
     local sim = Core.Simulation.new({
       npc_enabled = false,
+      gm_enabled = true,
       rng = scripted_rng({
         -- 本地蛇沿东墙向南前进至 (99.5, -18.5) 时触发阵亡
         0, 88, 0,

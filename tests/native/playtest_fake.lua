@@ -43,12 +43,10 @@ local function default_goods()
 end
 M.default_goods = default_goods
 
-local function sandbox_require(state, platform, bootstrap)
+local function sandbox_require(bootstrap)
   return function(name)
     if name == "common.arena_rules.api" then
-      local enabled = state.client_gm
-      if platform == "server" then enabled = state.server_gm end
-      return { DevConfig = { GM_ENABLED = enabled, GM_CHANNEL = "snake_gm_dev" }, Config = Kernel.Config }
+      return { DevConfig = { GM_CHANNEL = "snake_gm_dev" }, Config = Kernel.Config }
     end
     if name == "common.arena_messages.api" then
       return { Protocol = Protocol }
@@ -75,8 +73,8 @@ end
 
 function M.make(state)
   state = state or {}
-  if state.server_gm == nil then state.server_gm = true end
-  if state.client_gm == nil then state.client_gm = state.server_gm end
+  if state.server_studio == nil then state.server_studio = true end
+  if state.client_studio == nil then state.client_studio = state.server_studio end
   local prod = {
     score = state.initial_score or 120,
     heading = state.initial_heading or 0.4,
@@ -346,8 +344,17 @@ function M.make(state)
     end
   end
 
-  local game = {
-    GetService = function(_, service_name)
+  local function make_game(platform)
+    local is_studio = state.client_studio
+    if platform == "server" then is_studio = state.server_studio end
+    local run_service = {
+      IsStudio = function()
+        return is_studio
+      end,
+    }
+    return {
+      GetService = function(_, service_name)
+        if service_name == "RunService" then return run_service end
       if service_name == "ReplicatedStorage" or service_name == "ReplicatedFirst" or service_name == "ServerStorage" then
         return gm_container
       end
@@ -369,6 +376,7 @@ function M.make(state)
       error("探针意外服务: " .. tostring(service_name))
     end,
   }
+  end
 
   local bootstrap = {}
   bootstrap.dispose = function()
@@ -447,7 +455,7 @@ function M.make(state)
       if state.send_gm_ok then return true end
       return false, state.send_gm_err or "gm_disabled"
     end
-    if state.client_gm ~= true then return false, "gm_disabled" end
+    if state.client_studio ~= true then return false, "gm_disabled" end
     if type(fields) == "table" and fields.action == "score.set" then
       prod_state.score = fields.value or prod_state.score
     elseif type(fields) == "table" and fields.action == "immortal.on" then
@@ -516,7 +524,7 @@ function M.make(state)
         end
         local decoded_ok, decoded = pcall(Protocol.decode_payload, payload)
         local message = (decoded_ok and type(decoded) == "table") and decoded or nil
-        local dev_registered = state.server_gm == true
+        local dev_registered = state.server_studio == true
         if state.dev_channel_registered ~= nil then dev_registered = state.dev_channel_registered end
         local mode = state.accept_forged_on or (state.accept_forged_gm == true and "both" or "none")
         local forced = mode == "both" or (mode == "main" and on_main) or (mode == "dev" and not on_main)
@@ -549,10 +557,11 @@ function M.make(state)
   }
 
   local function exec_sandbox(code_text, platform)
+    local platform_game = make_game(platform)
     local sandbox = {
-      require = sandbox_require(state, platform, bootstrap),
-      game = game, RemoteEvent = remote_event,
-      editor = { GetService = function(_, name) return game:GetService(name) end },
+      require = sandbox_require(bootstrap),
+      game = platform_game, RemoteEvent = remote_event,
+      editor = { GetService = function(_, name) return platform_game:GetService(name) end },
       Vector2 = { New = function(x, y) return { x = x, y = y } end },
       Enums = {
         GameViewRatio = { Ratio4X3 = "Ratio4X3", Free = "Free" },

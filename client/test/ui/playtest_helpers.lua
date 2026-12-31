@@ -4,7 +4,6 @@ local RunService = game:GetService("RunService")
 local Helpers = {}
 if RunService == nil or not RunService:IsStudio() then return Helpers end
 
-local Kernel = require("common.arena_rules.api")
 local Protocol = require("common.arena_messages.api").Protocol
 local UiKit = require("client.arena_panels.api")
 local Bootstrap = require("client.gate.api").Bootstrap
@@ -18,9 +17,9 @@ end
 
 function Helpers.parse_seconds(t) return type(t) == "string" and tonumber(t:match("(%d+%.?%d*)s")) or nil end
 
--- 开发构建下经公开门面为无操控试玩蛇续无敌，防止多步观察期间遇敌阵亡中断。
+-- Studio 试玩下经公开门面为无操控试玩蛇续无敌，防止多步观察期间遇敌阵亡中断。
 function Helpers.ensure_dev_immortal(sec)
-  return Kernel.DevConfig.GM_ENABLED == true
+  return RunService ~= nil and RunService:IsStudio() == true
     and Bootstrap.send_gm({ action = "immortal.on", value = sec or 120 }) or false
 end
 
@@ -232,7 +231,7 @@ function Helpers.enter_arena_steps(click_delay, wait_delay, opts, tail_steps)
     Helpers.click_step("select_color", "color_" .. tostring(opts.color_index or 3) .. "_card", click_delay),
     { name = "wait_enter", delay = wait_delay, fn = function(r)
       if opts.immortal then Helpers.ensure_dev_immortal(opts.immortal) end
-      if opts.require_gm then r:assert("gm_enabled_in_dev_build", Kernel.DevConfig.GM_ENABLED == true) end
+      if opts.require_gm then r:assert("gm_enabled_in_studio", RunService ~= nil and RunService:IsStudio() == true) end
       if opts.check_hidden then r:assertHidden(opts.check_hidden .. "_hidden", TF.findNode(opts.check_hidden)) end
       Helpers.assert_visible_all(r, "", nil, opts.check_nodes or { "hud_card_bg" })
       if opts.check_snake then r:assertNotNil("local_snake_present_on_enter", Helpers.find_local_snake()) end

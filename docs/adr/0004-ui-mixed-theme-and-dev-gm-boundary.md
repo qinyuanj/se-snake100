@@ -84,18 +84,17 @@ status: accepted
 
 ## 开发期 GM 边界
 
-- **生产构建恒为关闭**：`common/arena_rules/dev_config.lua` 的 `GM_ENABLED` 在工作树与生产构建中恒为 `false`；只有 `lua tools/cli.lua deploy --dev` 才在宿主副本中注入 `true`。该文件必须显式标注 `---@type boolean`，否则 emmylua 会因字面量类型折叠而丢弃 `dev_gm_enabled()` 分支后的类型收窄。
-- **`--dev` 的 dry-run 与 `--apply` 必须完全一致**：部署工具的开发态处理逻辑只有一份，`--apply` 不额外做只在落盘时才发生的行为差异。
-- **开发通道不进协议通道表**：GM 使用独立通道名 `snake_gm_dev`，生产构建既不注册该 `RemoteEvent`，也不处理任何 GM 载荷；普通玩家伪造 `gm_command` 消息必须被拒绝且不破坏后续正常指令流。
+- **运行期门控（由 [ADR-0008](0008-studio-only-gm-gating.md) 修订）**：已移除原 `GM_ENABLED` 编译期开关与 `deploy --dev` 注入；客户端与服务端宿主各自按 `RunService:IsStudio()` 独立判定（服务缺失、调用异常或非 `true` 一律关闭），纯模拟内核经 `Simulation.new({ gm_enabled = ... })` 默认关闭。`common/arena_rules/dev_config.lua` 仅保留 GM 通道名，源码照常原样同步部署，不做物理剥离。
+- **开发通道不进协议通道表**：GM 使用独立通道名 `snake_gm_dev`，非 Studio 环境既不注册该 `RemoteEvent`，也不处理任何 GM 载荷；普通玩家在 `COMMAND` 主通道伪造 `gm_command` 消息必须被拒绝且不破坏后续正常指令流。
 - **服务端不因开发通道放宽生产限频**：`Protocol.RATE_LIMITS[GM_COMMAND]` 的生产档位保持不变；开发专用闸口是独立实例、独立容量与独立补充速率，不修改共享常量。
 - **GM 只改局内状态**：只写拾取计数、局内积分、头顶技能与金钟罩无敌，**绝不写入账号永久强化等级**；`clear_buffs` 不清除 **SpawnProtection**，**GoldenBell** 无敌与出生保护是两个彼此独立的状态。
-- **GM 面板只有 5 个局内 Tab**（属性、蛇体、技能、无敌、快捷），不提供永久强化测试入口；面板仅在开发构建中创建，生产构建客户端零 GM 节点。
+- **GM 面板只有 5 个局内 Tab**（属性、蛇体、技能、无敌、快捷），不提供永久强化测试入口；面板仅在 Studio 环境创建，非 Studio 客户端零 GM 节点。
 
 ## 关闭与门控
 
-- **服务端不注册开发桥接**：生产构建下 GM 自定义事件信号被忽略，既不产生 GM 事件，也不改变权威快照。
-- **服务端与客户端共用同一份开关**：`DevConfig` 位于 `common/`，任何一端的 GM 行为都来自同一份构建产物，不允许出现"客户端有按钮、服务端无处理"或反之的半开状态。
-- **验收门禁**：按根目录 AGENTS.md 执行双运行器全量与 EmmyLua。`tests/native/ui_contract_guard_test.lua` 守卫多画幅几何、资产与生命周期。SE 中按 `quick` 核实宿主与生产边界，`matrix` 核对真实字宽、几何与截图，`pointer` 仅人工前台验收，不能把框架事件等同物理输入。
+- **服务端不注册开发桥接**：非 Studio 环境下不注册 `snake_gm_dev` 与 GM 自定义事件信号，既不产生 GM 事件，也不改变权威快照。
+- **双端各自按引擎 `IsStudio()` 独立判定（fail-closed）**：详见 [ADR-0008](0008-studio-only-gm-gating.md)；非 Studio 关闭态由离线单测与假宿主测试验证，SE 实机验收核实双端 `RunService:IsStudio() == true` 与主通道伪造拒收。
+- **验收门禁**：按根目录 AGENTS.md 执行双运行器全量与 EmmyLua。`tests/native/ui_contract_guard_test.lua` 守卫多画幅几何、资产与生命周期。SE 中按 `quick` 核实宿主与主通道 GM 边界，`matrix` 核对真实字宽、几何与截图，`pointer` 仅人工前台验收，不能把框架事件等同物理输入。
 
 ## 已否决的备选
 
@@ -118,7 +117,7 @@ status: accepted
 
 - 新增动态 UI 面板时，同步加入 `tests/native/repo_contracts_test.lua` 的 UI 原地重排扫描名单，并确认新文件的资源 URI 纳入扫描。
 - 视觉方向在改动前须先出单文件 HTML 预览（`client/arena_panels/ui-design-mock.html`），`:root` 为唯一真源，并排候选且对近似渲染明确标注 ⚠️。
-- 部署流程新增开发态分支，验收链必须包含生产态 dry-run → 复核 → `--apply` → 复核宿主 `GM_ENABLED = false`、客户端零 GM 节点、服务端无开发通道。
+- 部署流程保持单一源码同步（见 [ADR-0008](0008-studio-only-gm-gating.md)）；非 Studio 关闭态（客户端零 GM 节点、服务端无开发通道与自定义事件、`IsStudio()` 异常按关闭处理）由离线单测与集成测试门禁守卫，SE 实机 `quick` 核验主通道伪造拒收与正常转向收敛。
 
 ## 编辑器卡死根因结论与剩余实机取证边界
 

@@ -55,7 +55,7 @@ local function yield_store(store, target_op, task_fn, mid_fn, post_yield)
 end
 
 describe("server.gate Host 会话与玩家归属", function()
-  local fake, gm_enabled
+  local fake
 
   local function reset_fake()
     assert.is_true(Host.dispose())
@@ -132,19 +132,17 @@ describe("server.gate Host 会话与玩家归属", function()
   end
 
   before_each(function()
-    fake, gm_enabled = Helpers.new_fake_host(), Kernel.DevConfig.GM_ENABLED
+    fake = Helpers.new_fake_host()
     fake:install()
-    Kernel.DevConfig.GM_ENABLED = false
   end)
 
   after_each(function()
     Host.dispose()
-    Kernel.DevConfig.GM_ENABLED = gm_enabled
     fake:uninstall()
   end)
 
   it("初始接入失败逆序释放每个宿主资源且可重试出包", function()
-    Kernel.DevConfig.GM_ENABLED = true
+    fake.is_studio = true
     local acq, rel = {}, {}
     local track = function(sig, name)
       hook_conn(sig,
@@ -331,7 +329,7 @@ describe("server.gate Host 会话与玩家归属", function()
   end)
 
   it("顶号移到发送序列尾且旧对象的离场、GM 和档案入口不能抢回归属", function()
-    Kernel.DevConfig.GM_ENABLED = true
+    fake.is_studio = true
     local first, other = online(), online("acc-2")
     local old_conns = hook_conn(first.LoseClient)
     local old_gm = hook_conn(first:GetCustomEventSignal(Kernel.Config.EVENTS.GM))

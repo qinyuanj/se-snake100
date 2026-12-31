@@ -4,7 +4,6 @@ if RunService == nil or not RunService:IsStudio() then return end
 
 local Bootstrap = require("client.gate.api").Bootstrap
 local Protocol = require("common.arena_messages.api").Protocol
-local dev = require("common.arena_rules.api").DevConfig.GM_ENABLED
 local TF = require("client.test.ui.ui_playtest_framework")
 local PH = require("client.test.ui.playtest_helpers")
 local colors = require("client.arena_panels.api").Tokens.COLOR
@@ -55,24 +54,20 @@ end
 
 local steps = PH.enter_arena_steps(0.6, 1.2, { immortal = 120 }, {
   { name = "grant", delay = 0.3, fn = function(r)
-    if dev then r:assert("grant_mine", Bootstrap.send_gm({ action = "skill.grant", skill = "DisguiseMine" })) end
+    r:assert("grant_mine", Bootstrap.send_gm({ action = "skill.grant", skill = "DisguiseMine" }))
   end },
   PH.click_step("open", "btn_toggle_leaderboard", 0.4),
   { name = "live", delay = 0.3, fn = function(r)
     check_battle(r)
     TF.safeClick(r, "leaderboard_tab_revives")
     check_battle(r)
-    if dev then
-      r:assertText("held", TF.findNode("skill_cast_caption"), "伪装地雷")
-      r:assertTouchEnabled("ready", TF.findNode("skill_cast_button"), true)
-      TF.safeClick(r, "skill_cast_button")
-    end
+    r:assertText("held", TF.findNode("skill_cast_caption"), "伪装地雷")
+    r:assertTouchEnabled("ready", TF.findNode("skill_cast_button"), true)
+    TF.safeClick(r, "skill_cast_button")
   end },
   { name = "confirm_and_close", delay = 0.7, fn = function(r)
-    if dev then
-      local snake = PH.find_local_snake()
-      r:assert("consumed", snake and snake.held_skill == nil and not PH.node_visible("skill_cast_button"))
-    end
+    local snake = PH.find_local_snake()
+    r:assert("consumed", snake and snake.held_skill == nil and not PH.node_visible("skill_cast_button"))
     check_battle(r)
     TF.safeClick(r, "leaderboard_close")
   end },

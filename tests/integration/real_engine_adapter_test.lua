@@ -19,7 +19,7 @@ local ZUP = { SNAKE_BODY = 0, SPEED = 0, SIZE = 0, MAGNET = 0, REVIVE_TIME_CARD 
 local VT_ON = { Visible = true, TouchEnabled = true }
 local DISABLED_CORE_BTNS = { "JumpButton", "RollButton", "RushButton", "LiftButton", "BattleButton", "ResetButton" }
 local SKILL_UI = require("tests.support.skill_ui_expectations").by_id
-local with_gm, assert_fields, enc_env = H.with_gm_enabled, H.assert_fields, Protocol.encode_envelope
+local with_studio, assert_fields, enc_env = HH.with_studio, H.assert_fields, Protocol.encode_envelope
 
 local function eq(a, b, m) assert.are.equal(a, b, m) end
 
@@ -197,7 +197,7 @@ describe("真实引擎宿主接入与入口启动", function()
     if opts == false then return engine, unhook end
     local ok, err
     if cfg.gm then
-      ok, err = with_gm(function() return Boot.init(opts) end)
+      ok, err = with_studio(function() return Boot.init(opts) end)
     else
       ok, err = Boot.init(opts)
     end
@@ -2105,13 +2105,39 @@ describe("真实引擎宿主接入与入口启动", function()
     same({ 2, 2, "5", true, { 1, 2 } }, { vw.n, sw.n, s2.Text, js_enabled(), rec })
     vw.restore()
 
-    local restore_gm = patch(DevConfig, "GM_ENABLED", false)
-    go({ "b", ACC_AUTO }, { "u", { "gm_toggle", H.NIL, "gm_drawer", H.NIL } })
-    same({ nil, false, "gm_disabled" }, {
-      fake.remote_events[DevConfig.GM_CHANNEL], Boot.send_gm({ action = "quick.max" }),
+    local orig_is_studio = fake.run_service.IsStudio
+    for _, studio_mode in ipairs({ "false", "missing", "error", "str_true", "num_one", "table" }) do
+      if studio_mode == "false" then
+        fake.run_service.IsStudio = function() return false end
+      elseif studio_mode == "missing" then
+        fake.run_service.IsStudio = nil
+      elseif studio_mode == "error" then
+        fake.run_service.IsStudio = function() error("studio probe failed") end
+      elseif studio_mode == "str_true" then
+        fake.run_service.IsStudio = function() return "true" end
+      elseif studio_mode == "num_one" then
+        fake.run_service.IsStudio = function() return 1 end
+      else
+        fake.run_service.IsStudio = function() return {} end
+      end
+      go({ "b", ACC_AUTO }, { "u", { "gm_toggle", H.NIL, "gm_drawer", H.NIL } })
+      same({ nil, false, "gm_disabled" }, {
+        fake.remote_events[DevConfig.GM_CHANNEL], Boot.send_gm({ action = "quick.max" }),
+      })
+      for _, n in ipairs(engine.nodes) do assert.is_nil(string.match(n.Name, "^gm_"), n.Name) end
+    end
+    fake.run_service.IsStudio = orig_is_studio
+
+    Boot.dispose()
+    fake.remote_events[DevConfig.GM_CHANNEL] = nil
+    local orig_run_service = fake.services.RunService
+    fake.services.RunService = nil
+    local init_ok, init_err = Boot.init(ACC_AUTO)
+    same({ false, "run_service_unavailable", nil, false, "not_initialized" }, {
+      init_ok, init_err, fake.remote_events[DevConfig.GM_CHANNEL], Boot.send_gm({ action = "quick.max" }),
     })
-    for _, n in ipairs(engine.nodes) do assert.is_nil(string.match(n.Name, "^gm_"), n.Name) end
-    restore_gm()
+    fake.services.RunService = orig_run_service
+    boot(ACC_AUTO)
 
     local tracked = {
       "stat_score_value", "color_1_card", "gm_tab_attr", "gm_tab_attr_text",
@@ -2127,7 +2153,7 @@ describe("真实引擎宿主接入与入口启动", function()
       end)
     end })
     local col = count_color_new()
-    local gm_ok, gm_err = pcall(with_gm, function()
+    local gm_ok, gm_err = pcall(with_studio, function()
       go(
         { "bi", ACC_AUTO }, { "u", { "gm_toggle", "*", "gm_drawer", "*" } },
         { "s", 1, nil, SKILLS.INK_BOMB, 10, DT }, { "s", 2, nil, SKILLS.INK_BOMB, 10, DT },

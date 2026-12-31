@@ -189,7 +189,7 @@ describe("server.arena 公开门面：权威模拟骨架", function()
     local rng = FakeRng.new({
       unit_values = { 0.5, 1.0, 0.5, 0.5, H.unit_for_spawn_x(-60), 0.5 }, unit_default = 0.0, int_default = 1,
     })
-    local sim = Core.Simulation.new({ rng = rng })
+    local sim = Core.Simulation.new({ rng = rng, gm_enabled = true })
     H.spawn_all(sim, { { account_id = "acc-1", color_index = 9 }, { account_id = "acc-2", color_index = 3 } })
     H.kill_at(sim, "acc-1", 1 + PROT_TICKS)
     sim:drain_events()

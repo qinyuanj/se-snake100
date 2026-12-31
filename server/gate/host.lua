@@ -49,6 +49,7 @@ table.sort(SERVER_TO_CLIENT_CHANNELS)
 ---@field attaching integer
 ---@field pending_delta_s number
 ---@field gm_seq integer
+---@field gm_enabled boolean
 ---@field leaderboard_time_s number
 ---@field players table<string, SnakePlayerEpoch>
 ---@field player_objects table<table, SnakePlayerEpoch>
@@ -117,6 +118,12 @@ local function safe_call(object, method, ...)
   local ok, value = pcall(call_method, object, method, ...)
   if ok then return true, value, nil end
   return false, nil, tostring(value)
+end
+
+local function is_studio_run(run_service)
+  if run_service == nil then return false end
+  local ok, value = pcall(call_method, run_service, "IsStudio")
+  return ok and value == true
 end
 
 local function report_control_error(err) pcall(print, "server host control", err) end
@@ -438,7 +445,9 @@ local function build_ordered_port(store)
     return false
   end
   return {
-    set_async = function(key, value) return safe_call(store, "SetAsync", key, value) end,
+    update_async = function(key, transform)
+      return safe_call(store, "UpdateAsync", key, function(current) return transform(current) end)
+    end,
     list_async = function(ps, mp, visit, is_cur)
       local ok, res = pcall(visit_all, ps, mp, visit, is_cur)
       if ok then return true, res, nil end
@@ -481,6 +490,7 @@ end
 
 -- GM 载荷校验直调共享协议：前置坐标越界拒绝（防 COORD 钳制）、拒绝裸 request_id、仅校验通过后递增 gm_seq。
 local function submit_gm_payload(s, aid, payload)
+  if not s.gm_enabled then return false, "gm_disabled" end
   if type(payload) ~= "table" or payload.request_id ~= nil then return false, Protocol.ERRORS.INVALID_PAYLOAD end
   local lo, hi = Protocol.LIMITS.ARENA_MIN_M, Protocol.LIMITS.ARENA_MAX_M
   local function bad_xy(v) return v ~= nil and (not is_finite_number(v) or v < lo or v > hi) end
@@ -543,7 +553,7 @@ local function connect_player_signals(s, ep)
       if owns_player(s, ep) then hide_player_character(character) end
     end)
   end
-  if Kernel.DevConfig.GM_ENABLED ~= true or not owns_player(s, ep) then return true end
+  if not s.gm_enabled or not owns_player(s, ep) then return true end
   local ok, sig = pcall(call_method, player, "GetCustomEventSignal", Kernel.Config.EVENTS.GM)
   if ok and sig and owns_player(s, ep) then
     bind(sig, function(payload)
@@ -854,6 +864,7 @@ local function init_session(s, builder)
     services[spec[1]] = svc
   end
   s.task_service = services.Task
+  s.gm_enabled = is_studio_run(services.RunService)
   local command = member(new_remote_event(s, builder, Protocol.CHANNELS.COMMAND), "OnServerEvent")
   require_mount(s, member(command, "Connect") ~= nil, "remote_event_unavailable")
   for i, name in ipairs({ "snake_accounts", "snake_kills", "snake_revives" }) do
@@ -862,13 +873,22 @@ local function init_session(s, builder)
     require_mount(s, ok and store ~= nil, "data_store_unavailable")
     stores[i] = store
   end
-  s.simulation, s.snapshot_encoder = Core.Simulation.new(), Protocol.SnapshotEncoder.new()
+  s.simulation, s.snapshot_encoder = Core.Simulation.new({ gm_enabled = s.gm_enabled }), Protocol.SnapshotEncoder.new()
   builder:on_cleanup(function() s.simulation, s.accumulator_s, s.snapshot_encoder = nil, 0, nil end)
   local function alive() return session_alive(s) end
+  local function read_account(key)
+    if DataStoreGetOptions == nil then return safe_call(stores[1], "GetAsync", key) end
+    local created, options = pcall(function() return DataStoreGetOptions.New() end)
+    if not created then return false, nil, tostring(options) end
+    if options == nil then return false, nil, "data_store_get_options_unavailable" end
+    local assigned, assign_err = pcall(function() options.UseCache = false end)
+    if not assigned then return false, nil, tostring(assign_err) end
+    return safe_call(stores[1], "GetAsync", key, options)
+  end
   s.persistence = builder:use(Persistence.new({
     is_session_alive = alive,
     account_store = {
-      get_async = function(k) return safe_call(stores[1], "GetAsync", k) end,
+      get_async = read_account,
       update_async = function(k, fn) return safe_call(stores[1], "UpdateAsync", k, fn) end,
     },
     kills_store = build_ordered_port(stores[2]), revives_store = build_ordered_port(stores[3]),
@@ -958,10 +978,10 @@ local function init_session(s, builder)
     require_mount(s, check_members(remote, "FireClient() FireAllClients()"), "remote_event_unavailable")
     s.outbound[ch] = remote
   end
-  -- 开发期 GM 构建开关：生产构建恒为关闭，既不注册 GM 传输通道也不接受 GM 自定义事件。
-  local gm = Kernel.DevConfig.GM_ENABLED == true
+  -- 编辑器试玩期 GM 门控：仅 RunService:IsStudio() == true 时注册 GM 传输通道与自定义事件。
+  local gm = s.gm_enabled
     and member(new_remote_event(s, builder, Kernel.DevConfig.GM_CHANNEL), "OnServerEvent") or nil
-  if Kernel.DevConfig.GM_ENABLED == true then require_mount(s, gm ~= nil, "remote_event_unavailable") end
+  if s.gm_enabled then require_mount(s, gm ~= nil, "remote_event_unavailable") end
   s.ports = builder:ports()
   require_mount(s, connect_session_signals(s, builder, services, command, gm), "host_connect_failed")
   s.player_dock = builder:call(Spoke.Dock.new("OnlinePlayers"))
@@ -1012,7 +1032,7 @@ function Host.mount(random_int)
   local root = SessionRoot.new()
   local s = {
     random_int = random_int or math.random,
-    accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, leaderboard_time_s = 0,
+    accumulator_s = 0, outbound_seq = 0, attaching = 0, pending_delta_s = 0, gm_seq = 0, gm_enabled = false, leaderboard_time_s = 0,
     players = {}, player_objects = {}, offline_players = setmetatable({}, { __mode = "k" }), player_order = {},
     snapshot_players = {}, immediate_snapshot_players = {}, immediate_snapshot_seen = {},
     leaderboards = {}, coin_board = { waiting = {} }, outbound = {}, control_queue = {}, deferred_tasks = {},
@@ -1041,6 +1061,12 @@ function Host.mount(random_int)
     return false, s.init_error or "host_unavailable"
   end
   active_session = s
+  if type(member(game, "BindToClose")) == "function" then
+    local bound, close_err = pcall(call_method, game, "BindToClose", function()
+      if active_session == s then Host.dispose() end
+    end)
+    if not bound then report_control_error(close_err) end
+  end
   if #s.control_queue > 0 then s.ports:request_tick() end
   flush_control(s)
   return true
@@ -1049,6 +1075,7 @@ end
 ---@return boolean
 function Host.dispose()
   local s = active_session
+  if s and s.tree and s.leaderboard_worker then s.leaderboard_worker.flush_pending() end
   active_session = nil
   if s and s.tree then
     s.tree:dispose()

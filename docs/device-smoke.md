@@ -14,14 +14,14 @@ $cli = "$HOME/.eggitor/cli/editor-cli.exe"
 & $cli --editor-instance $instance code diff --workspace $env:EGGY_WORKSPACE --json --show-diff
 lua tools/cli.lua deploy
 
-# 已对齐时：只读检查客户端挂载与拍推进、双端构建模式及当前会话日志
-lua tools/cli.lua smoke --fast --expect-mode prod --editor-instance $instance
+# 已对齐时：只读检查客户端挂载与拍推进、双端 Studio 运行模式及当前会话日志
+lua tools/cli.lua smoke --fast --editor-instance $instance
 
 # 仅需部署时：先核实宿主与地图无未认领改动，再复核部署预览及交互推送预演
-lua tools/cli.lua smoke --fast --apply --expect-mode prod --editor-instance $instance
+lua tools/cli.lua smoke --fast --apply --editor-instance $instance
 ```
 
-- `--fast` 启用 `--no-restart`，只接受 `quick` 的定向调优探针；生产 GM 边界、转向与完整档位由正式验收负责。`--fast`、`--no-restart` 和允许告警的运行不会生成正式回执。
+- `--fast` 启用 `--no-restart`，只接受 `quick` 的定向调优探针；主通道 GM 边界、转向与完整档位由正式验收负责（非 Studio 关闭态由离线宿主测试覆盖，见 [ADR-0008](adr/0008-studio-only-gm-gating.md)）。`--fast`、`--no-restart` 和允许告警的运行不会生成正式回执。
 - 快车道对当前改动和待部署 Lua 先做语法及 Luacheck 检查。`--apply` 明确授权覆盖预览列出的宿主镜像文件，但不授权删除。只在编辑态、在线地图原先与宿主对齐时写入。审阅并输入 `push` 后才推送地图（持久化但不发布）；拒绝推送后宿主已更新，必须先复核其状态，不要盲目重试。
 - 启动前和验收前核对仓库、宿主镜像的逐字节一致性及编辑器在线差异；启动前严格 `code validate`，只接受 `editor_verified=true`。只热用本工作树记录的同地图、同探针、同版本会话；部署后的新代码须先冷启生效。未知会话或环境不一致时停下，不自动接管。
 - 共享环境的任何外部变化都可能令结果失败。工具核对已见会话与差异，但不能替代操作协调：SE CLI 没有向多个写入者提供跨操作事务。存在冲突时保留输出，请原作者协调，不要覆盖、清理或以旧日志补签。
@@ -29,19 +29,19 @@ lua tools/cli.lua smoke --fast --apply --expect-mode prod --editor-instance $ins
 ## 正式档位
 
 ```powershell
-lua tools/cli.lua smoke --tier quick --expect-mode prod --release-check --editor-instance $instance
-lua tools/cli.lua smoke --tier core --expect-mode dev --editor-instance $instance
-lua tools/cli.lua smoke --tier matrix --expect-mode prod --scenes color,hud,leaderboard --viewports 4x3,1280x720 --editor-instance $instance
-lua tools/cli.lua smoke --tier pointer --expect-mode dev --editor-instance $instance
+lua tools/cli.lua smoke --tier quick --release-check --editor-instance $instance
+lua tools/cli.lua smoke --tier core --editor-instance $instance
+lua tools/cli.lua smoke --tier matrix --scenes color,hud,leaderboard --viewports 4x3,1280x720 --editor-instance $instance
+lua tools/cli.lua smoke --tier pointer --editor-instance $instance
 ```
 
-`quick` 覆盖主链路，按需用 `--release-check` 复核真实商品目录；`core` 覆盖玩法和效果；`matrix` 逐画幅逐场景，不用一个会话重复填多轮。`pointer` 只由人工在独占前台时触发，随后由独立授权人复核；未执行、跳过或不能核对会话不得签收。不能以开发构建代替要求生产构建的计划。
+`quick` 覆盖主链路与 `COMMAND` 主通道伪造 `gm_command` 拒收及正常转向收敛，按需用 `--release-check` 复核真实商品目录；`core` 覆盖玩法和效果；`matrix` 逐画幅逐场景，不用一个会话重复填多轮。`pointer` 只由人工在独占前台时触发，随后由独立授权人复核；未执行、跳过或不能核对会话不得签收。所有实机档位均要求双端 `RunService:IsStudio() == true`，不再区分 dev/prod 构建。
 
-通过的正式运行生成 `evidence/playtest-<时间戳>/report.json` 和同目录 `receipt.json`。报告保留真实会话、构建观测、日志窗口及适用的截图；回执记录来源类型、原始报告相对位置、精确报告字节摘要、会话及内容闭包。**它只是未授信的回执候选件**，不是可信 CI 来源。失败、跳过、旧会话和热调不生成回执。
+通过的正式运行生成 `evidence/playtest-<时间戳>/report.json` 和同目录 `receipt.json`。报告保留真实会话、Studio 运行模式观测、日志窗口及适用的截图；回执记录来源类型、原始报告相对位置、精确报告字节摘要、会话及内容闭包。**它只是未授信的回执候选件**，不是可信 CI 来源。失败、跳过、旧会话和热调不生成回执。
 
 ## 内容与来源的独立核验
 
-闭包从客户端、服务端、地图触发器和实机工具入口（`tools/smoke.lua`、`tools/device_lane.lua`、`tools/playtest_pointer.lua`、`tools/device_receipt.lua`、`tools/deploy.lua`、`tools/editor.lua` 等）收集可静态确定的传递依赖，自动纳入 `tools/seam.lua` 等实际依赖，再加入当前档位的探针及工具脚本、地图资产导出快照；按相对路径排序并使用 SHA-256。缺失或动态依赖直接拒绝。单独修改文档、无关单测或 `common/arena_rules/formulas.lua` 的纯公式正文不会冲掉已有回执；公式的加载依赖仍扫描，部署和热用版本仍核对公式字节。构建模式、地图、CLI/SDK、非矩阵实测画幅或矩阵计划、部署素材映射、探针和产物内容均影响适用证据。地图内未导出的场景、原始素材内容与发布平台环境需靠可信实机记录或独立复核确认，离线 verifier 不宣称能扫描地图包。
+闭包从客户端、服务端、地图触发器和实机工具入口（`tools/smoke.lua`、`tools/device_lane.lua`、`tools/playtest_pointer.lua`、`tools/device_receipt.lua`、`tools/deploy.lua`、`tools/editor.lua` 等）收集可静态确定的传递依赖，自动纳入 `tools/seam.lua` 等实际依赖，再加入当前档位的探针及工具脚本、地图资产导出快照；按相对路径排序并使用 SHA-256。缺失或动态依赖直接拒绝。单独修改文档、无关单测或 `common/arena_rules/formulas.lua` 的纯公式正文不会冲掉已有回执；公式的加载依赖仍扫描，部署和热用版本仍核对公式字节。运行模式（Studio）、地图、CLI/SDK、非矩阵实测画幅或矩阵计划、部署素材映射、探针和产物内容均影响适用证据。地图内未导出的场景、原始素材内容与发布平台环境需靠可信实机记录或独立复核确认，离线 verifier 不宣称能扫描地图包。
 
 档位路由与回执闭包共用 `tools/device_receipt.lua` 的逐档位传递闭包作为单一真源：`tools/verification.lua` 直接按 `quick`/`core`/`matrix`/`pointer` 的闭包解析改动影响，而不再靠路径关键词猜测。修改 `tools/smoke.lua`、`tools/device_lane.lua` 或 `tools/seam.lua` 会触发全部四个实机档位；修改 `client/test/ui/core_live_playtest.lua` 只触发 `core`；修改 `tools/pointer_input.ps1` 只触发 `pointer`。
 
@@ -53,7 +53,7 @@ local ok, reason = verifier.verify(candidate_root, smoke_args, environment, rece
 assert(ok, reason)
 ```
 
-- verifier 本身及其 `require` 依赖从受保护的检出加载，`candidate_root` 是仅包含常规文件和目录的隔离候选检出，不接受符号链接或特殊文件。`smoke_args` 是验证计划规定的参数数组（显式 `--expect-mode`）；`environment` 由可信计划提供 `map_id`、`editor_cli`、非空白的 `sdk_version`、非矩阵的 `viewport`（例如 `4:3/1185x889`）。正式签发与独立核验都拒绝缺失或空白的 `sdk_version`。
+- verifier 本身及其 `require` 依赖从受保护的检出加载，`candidate_root` 是仅包含常规文件和目录的隔离候选检出，不接受符号链接或特殊文件。`smoke_args` 是验证计划规定的参数数组；`environment` 由可信计划提供 `map_id`、`editor_cli`、非空白的 `sdk_version`、非矩阵的 `viewport`（例如 `4:3/1185x889`）。正式签发与独立核验都拒绝缺失或空白的 `sdk_version`。
 - 回执签发与核验和 `tools/smoke.lua` 共用同一窗口完成判定：`runWindowComplete == false` 或 `windowComplete == false`、以及未完成/无会话的日志窗口一律拒绝；运行期记录必须完整覆盖已通过会话，不能用缺少窗口完成标志的原始日志补签。
 - `authority` **只能**由可信 runner 或受保护的独立复核记录构造：`kind = "run" | "review"`、不可由 PR 伪造的 `id`、经过平台确认的 `actor` 与 PR `submitter`、`receipt_sha256`（原始回执字节）、按运行顺序的 `sessions`。`pointer` 只接受 `review`。核验器拒绝同账号、错误摘要或错配会话，但不替可信入口访问授权服务。#202 要核对授权范围、运行/复核身份、记录归属与撤销状态；不可用时传 `nil` 并阻断。
 - 报告与回执按原始字节读入，不能重新序列化。授权绑定回执，回执绑定报告；上传证据时一并保留适用截图和原日志。返回 `true` 或 `nil, reason`；无输入、空断言、不完整轮次、过期、错档、错环境或来源不明一律关闭。

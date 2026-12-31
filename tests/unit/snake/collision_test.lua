@@ -14,6 +14,7 @@ local function new_sim(spawns, opts)
   opts = opts or {}
   local sim = Core.Simulation.new({
     rng = opts.rng or H.build_rng(spawns, opts.pickups, { unit_default = 0.0 }), npc_enabled = opts.npc_enabled,
+    gm_enabled = opts.gm_enabled,
   })
   return sim, H.spawn_all(sim, spawns, opts.levels)
 end
@@ -649,7 +650,7 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
       spawns[i] = H.spawn_for_position_at(acc, sp[1], sp[2], sp[3], CLUSTER_T)
       spawns[i].color_index = i
     end
-    local sim, snap0 = new_sim(spawns, { npc_enabled = false })
+    local sim, snap0 = new_sim(spawns, { npc_enabled = false, gm_enabled = immortal_acc ~= nil })
     local acc_of, id_of = index_snakes(snap0)
     step_no_death(sim, 2, CLUSTER_T - 1, function(tick)
       if immortal_acc ~= nil and tick == 91 then
@@ -668,7 +669,7 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
     local ha, hb = H.spawn_for_position_at("acc-a", -0.6, 0.2, -math.pi / 2, 100),
       H.spawn_for_position_at("acc-b", -2.0, 0, math.pi, 100)
     ha.color_index, hb.color_index = 1, 2
-    local sim, imm = new_sim({ ha, hb }, { npc_enabled = false }),
+    local sim, imm = new_sim({ ha, hb }, { npc_enabled = false, gm_enabled = inv }),
       H.gm_message(90, "gm-body-b", "immortal.on", { value = 10 })
     for tick = 2, inv and 105 or 100 do
       if inv and tick == 92 then assert.is_true(sim:submit_gm("acc-b", imm, tick)) end
@@ -711,7 +712,7 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
 
   it("R1碰撞：蛇头撞无敌方蛇身安全穿过且零击杀，非无敌对照正常归属击杀", function()
     run_body_inv(false)
-    H.with_gm_enabled(function() run_body_inv(true) end)
+    run_body_inv(true)
   end)
 
   it("R1碰撞：候选中的无敌蛇不阻断普通蛇与后续候选的双头互杀", function()
@@ -728,10 +729,8 @@ describe("R1碰撞：无敌蛇身穿透与多候选双头判定回归", function
       verify_cluster(sim, ev, acc_of, exp_k, exp_d, CLUSTER_T + 1)
     end
     check(nil, { ["acc-a"] = "acc-c", ["acc-b"] = "acc-a", ["acc-c"] = "acc-a" }, { ["acc-a"] = 2, ["acc-c"] = 1 }, 3)
-    H.with_gm_enabled(function()
-      check("acc-b", { ["acc-a"] = "acc-c", ["acc-c"] = "acc-a" }, { ["acc-a"] = 1, ["acc-c"] = 1 }, 2)
-      check("acc-c", { ["acc-a"] = "acc-b", ["acc-b"] = "acc-a" }, { ["acc-a"] = 1, ["acc-b"] = 1 }, 2)
-    end)
+    check("acc-b", { ["acc-a"] = "acc-c", ["acc-c"] = "acc-a" }, { ["acc-a"] = 1, ["acc-c"] = 1 }, 2)
+    check("acc-c", { ["acc-a"] = "acc-b", ["acc-b"] = "acc-a" }, { ["acc-a"] = 1, ["acc-b"] = 1 }, 2)
   end)
 
   it("三头同拍双接触：交换入房顺序后死亡集合、击杀归属与榜单增量完全一致", function()

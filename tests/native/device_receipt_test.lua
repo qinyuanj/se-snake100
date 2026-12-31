@@ -15,7 +15,8 @@ describe("实机内容与回执", function()
   local function passing(content, session)
     return {
       schema = "se-snake100.smoke-report/v1", status = "passed", ok = true, passed = 3, failed = 0,
-      tier = content.tier, mode = { server_gm_enabled = true, client_gm_enabled = true },
+      tier = content.tier, mode = { server_is_studio = true, client_is_studio = true },
+      gm_boundary = content.tier == "quick" and { ok = true } or nil,
       summary = { errorCount = 0, warningCount = 0 }, editor_verified = true, purpose = "acceptance",
       previous_session = "old", play_session = session, final_session = session, content_digest = content.digest,
       probe = content.probe, map_id = content.map_id, editor_cli = content.editor_cli, sdk_version = content.sdk_version,
@@ -27,7 +28,7 @@ describe("实机内容与回执", function()
   before_each(function()
     root = "tmp/device-" .. tostring({}):match("%x+$")
     environment = { map_id = "arena", editor_cli = "0.24.1", sdk_version = "10.0.404", viewport = "4:3/1185x889" }
-    opts = assert(smoke.parse_args({ "--expect-mode", "dev" }))
+    opts = assert(smoke.parse_args({}))
     write("client/main.lua", 'require("client.gate.api")')
     write("client/gate/api.lua", 'require("client.view.visual_config")')
     write("client/view/visual_config.lua", 'require("client.assets")')
@@ -73,21 +74,19 @@ describe("实机内容与回执", function()
     assert.has_error(digest)
   end)
 
-  it("按探针绑定画幅、构建、商品目录、地图和脚本，不串用其他档位", function()
+  it("按探针绑定画幅、商品目录、地图和脚本，不串用其他档位", function()
     local function digest() return device.content(root, opts, environment).digest end
     local baseline = digest()
     opts.release_check = true
     assert.are_not.equal(baseline, digest())
-    opts.release_check, opts.expect_mode = false, "prod"
-    assert.are_not.equal(baseline, digest())
-    opts.expect_mode, environment.map_id = "dev", "other"
+    opts.release_check, environment.map_id = false, "other"
     assert.are_not.equal(baseline, digest())
     environment.map_id, environment.viewport = "arena", "4:3/1024x768"
     assert.are_not.equal(baseline, digest())
     local with_viewport = digest()
     environment.viewport = "Free/1280x720"
     assert.are_not.equal(with_viewport, digest())
-    opts = assert(smoke.parse_args({ "--tier", "matrix", "--expect-mode", "dev", "--scenes", "hud" }))
+    opts = assert(smoke.parse_args({ "--tier", "matrix", "--scenes", "hud" }))
     write("client/test/ui/hud_playtest.lua", "return require('client.test.ui.helpers')")
     write("client/test/ui/helpers.lua", "return 1")
     local matrix = digest()
@@ -98,7 +97,7 @@ describe("实机内容与回执", function()
     local updated = digest()
     opts.viewports = smoke.parse_viewports("640x480")
     assert.are_not.equal(updated, digest())
-    opts = assert(smoke.parse_args({ "--tier", "core", "--expect-mode", "dev" }))
+    opts = assert(smoke.parse_args({ "--tier", "core" }))
     assert.has_error(digest)
     write("client/test/ui/core_live_playtest.lua", "return 1")
     assert.are_not.equal(updated, digest())
@@ -117,7 +116,7 @@ describe("实机内容与回执", function()
     local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
       receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
     local function verify()
-      return device.verify(root, { "--expect-mode", "dev" }, environment, receipt, report, authority)
+      return device.verify(root, {}, environment, receipt, report, authority)
     end
     assert.is_true(verify())
     authority.kind = "review"
@@ -155,7 +154,7 @@ describe("实机内容与回执", function()
       local broken = { map_id = environment.map_id, editor_cli = environment.editor_cli,
         viewport = environment.viewport, sdk_version = invalid ~= false and invalid or nil }
       assert.has_error(function() device.content(root, opts, broken) end)
-      assert.is_nil(device.verify(root, { "--expect-mode", "dev" }, broken, receipt, raw, authority))
+      assert.is_nil(device.verify(root, {}, broken, receipt, raw, authority))
     end
     for _, alter in ipairs({
       function(value) value.runWindowComplete = false end,
@@ -166,7 +165,7 @@ describe("实机内容与回执", function()
       alter(changed.trace)
       local changedRaw = json.encode(changed)
       assert.has_error(function() device.issue(content, changedRaw) end)
-      local ok, reason = device.verify(root, { "--expect-mode", "dev" }, environment, receipt, changedRaw, authority)
+      local ok, reason = device.verify(root, {}, environment, receipt, changedRaw, authority)
       assert.is_nil(ok)
       assert.matches("原始日志", reason)
     end
@@ -182,28 +181,44 @@ describe("实机内容与回执", function()
     local function check(args, bytes)
       return device.verify(root, args, environment, bytes, raw, authority)
     end
-    local dev = { "--expect-mode", "dev" }
-    assert.is_true(check(dev, receipt))
-    assert.is_nil(check(dev, nil))
-    assert.is_nil(check({ "--expect-mode", "prod" }, receipt))
+    local base = {}
+    assert.is_true(check(base, receipt))
+    assert.is_nil(check(base, nil))
     for _, flag in ipairs({ "--no-restart", "--release-check", "--allow-warnings", "--screenshot" }) do
-      assert.is_nil(check({ "--expect-mode", "dev", flag }, receipt), flag)
+      assert.is_nil(check({ flag }, receipt), flag)
     end
     for field, invalid in pairs({ previous_session = "new", final_session = "other", play_session = "",
       tier = "core", editor_verified = false, purpose = "tuning", status = "skipped", passed = 0,
-      failed = 1, viewport = "Free/640x480", probe = "other", mode = { server_gm_enabled = false,
-        client_gm_enabled = true } }) do
+      failed = 1, viewport = "Free/640x480", probe = "other", gm_boundary = { ok = false },
+      mode = { server_is_studio = false, client_is_studio = true } }) do
       local value = report[field]
       report[field] = invalid
       assert.has_error(function() device.issue(content, json.encode(report)) end, nil, field)
       report[field] = value
     end
+    local legacy_mode = passing(content, "new")
+    legacy_mode.mode = { server_gm_enabled = true, client_gm_enabled = true }
+    local legacy_mode_raw = json.encode(legacy_mode)
+    assert.has_error(function() device.issue(content, legacy_mode_raw) end)
+    local ok_legacy_mode, reason_legacy_mode = device.verify(root, {}, environment, receipt, legacy_mode_raw, authority)
+    assert.is_nil(ok_legacy_mode)
+    assert.matches("运行模式错配", reason_legacy_mode)
+
+    local legacy_boundary = passing(content, "new")
+    legacy_boundary.gm_boundary = nil
+    legacy_boundary.prod_boundary = { ok = true }
+    local legacy_boundary_raw = json.encode(legacy_boundary)
+    assert.has_error(function() device.issue(content, legacy_boundary_raw) end)
+    local ok_legacy_boundary, reason_legacy_boundary =
+      device.verify(root, {}, environment, receipt, legacy_boundary_raw, authority)
+    assert.is_nil(ok_legacy_boundary)
+    assert.matches("主通道 GM 边界", reason_legacy_boundary)
     report.trace.playSession = "old"
     assert.has_error(function() device.issue(content, json.encode(report)) end)
   end)
 
   it("逐轮验收画幅与场景，缺轮或复用会话不可签收", function()
-    opts = assert(smoke.parse_args({ "--tier", "matrix", "--expect-mode", "dev", "--scenes", "hud" }))
+    opts = assert(smoke.parse_args({ "--tier", "matrix", "--scenes", "hud" }))
     write("client/test/ui/hud_playtest.lua", "return 1")
     local content = device.content(root, opts, environment)
     local report = passing(content)
@@ -225,7 +240,7 @@ describe("实机内容与回执", function()
   end)
 
   it("仅独立人工复核可签收已通过的指针档", function()
-    opts = assert(smoke.parse_args({ "--tier", "pointer", "--expect-mode", "dev" }))
+    opts = assert(smoke.parse_args({ "--tier", "pointer" }))
     write("tools/playtest_pointer.lua", "return 1")
     write("tools/pointer_input.ps1", "echo 1")
     local content = device.content(root, opts, environment)
@@ -236,7 +251,7 @@ describe("实机内容与回执", function()
     local authority = { kind = "run", id = "record-42", actor = "station", submitter = "author",
       receipt_sha256 = sha256.hex(receipt), sessions = { "new" } }
     local function verify()
-      return device.verify(root, { "--tier", "pointer", "--expect-mode", "dev" }, environment, receipt, raw, authority)
+      return device.verify(root, { "--tier", "pointer" }, environment, receipt, raw, authority)
     end
     assert.is_nil(verify())
     authority.kind = "review"

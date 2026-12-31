@@ -198,7 +198,7 @@ describe("server.arena 公开门面：NPC 数量档位与生命周期", function
 
   it("真人击杀 NPC 产生 KILL 归属与真人 KILLS leaderboard_delta 意图", function()
     local rng = FakeRng.scripted({ float_default = 0.5, int_default = 1, clamp_int = true })
-    local sim = Core.Simulation.new({ seed = FIXED_SEED, rng = rng })
+    local sim = Core.Simulation.new({ seed = FIXED_SEED, rng = rng, gm_enabled = true })
     join_step(sim, "observer-", 1, 1, 1)
     H.step_to(sim, PROT_TICKS + 1)
     local target = assert(H.find_snake_by_id(sim:snapshot(), 51))
@@ -209,27 +209,25 @@ describe("server.arena 公开门面：NPC 数量档位与生命周期", function
     local jt = PROT_TICKS + 2
     local killer_id = assert(H.find_snake(join_step(sim, "killer", 1, 1, jt), "killer1")).entity_id
 
-    H.with_gm_enabled(function()
-      assert.is_true(sim:submit_gm("killer1", H.gm_message(1, "grant-scalpel", "skill.grant", {
-        skill = SK.SCALPEL,
-      }), jt + 1))
-      assert.is_true(H.submit_cast(sim, "killer1", 3, SK.SCALPEL, jt + 2, "cast-scalpel"))
-      local saw_kill, saw_delta = false, false
-      local kp = { event_type = EV.KILL, killer_id = killer_id, victim_id = target.entity_id }
-      local dp = {
-        event_type = EV.LEADERBOARD_DELTA, board = Protocol.LEADERBOARD_BOARDS.KILLS,
-        account_id = "killer1", delta = 1,
-      }
-      sim:drain_events()
-      for tick = jt + 1, jt + 40 do
-        assert.are.equal(tick, sim:step())
-        local evs = sim:drain_events()
-        saw_kill = saw_kill or find_match(evs, kp) ~= nil
-        saw_delta = saw_delta or find_match(evs, dp) ~= nil
-        if saw_kill and saw_delta then break end
-      end
-      assert.is_true(saw_kill and saw_delta)
-    end)
+    assert.is_true(sim:submit_gm("killer1", H.gm_message(1, "grant-scalpel", "skill.grant", {
+      skill = SK.SCALPEL,
+    }), jt + 1))
+    assert.is_true(H.submit_cast(sim, "killer1", 3, SK.SCALPEL, jt + 2, "cast-scalpel"))
+    local saw_kill, saw_delta = false, false
+    local kp = { event_type = EV.KILL, killer_id = killer_id, victim_id = target.entity_id }
+    local dp = {
+      event_type = EV.LEADERBOARD_DELTA, board = Protocol.LEADERBOARD_BOARDS.KILLS,
+      account_id = "killer1", delta = 1,
+    }
+    sim:drain_events()
+    for tick = jt + 1, jt + 40 do
+      assert.are.equal(tick, sim:step())
+      local evs = sim:drain_events()
+      saw_kill = saw_kill or find_match(evs, kp) ~= nil
+      saw_delta = saw_delta or find_match(evs, dp) ~= nil
+      if saw_kill and saw_delta then break end
+    end
+    assert.is_true(saw_kill and saw_delta)
   end)
 
   it("空场、选色入场、首次补位、阵亡回补、离场退场与重进全过程的 NPC 行为与随机轨迹保持确定性一致", function()

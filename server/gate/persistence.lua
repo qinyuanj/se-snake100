@@ -382,21 +382,36 @@ function Persistence:update_account(aid, transform_fn, is_current)
   return true, deep_copy(self._records[aid]), nil, aborted, src
 end
 
-function Persistence:set_leaderboard_value(board, aid, int_val, is_current)
+function Persistence:sync_leaderboard_value(board, aid, int_val, is_current)
   if not valid_aid(aid) then return false, "invalid_account_id" end
   if self:get_status(aid) ~= STATUS.LOADED then
-    self:_record_error("set_leaderboard", aid, aid, "account_not_loaded")
+    self:_record_error("sync_leaderboard", aid, aid, "account_not_loaded")
     return false, "account_not_loaded"
   end
   if not exact_int(int_val, 0, MAX_SCORE) then return false, "invalid_leaderboard_value" end
   if BOARD_FIELDS[board] == nil then return false, "unknown_leaderboard" end
   local store = self._stores[board]
-  if not store or not store.set_async then
-    self:_record_error("ordered_set_async", aid, aid, "ordered_store_unavailable")
+  if not store or not store.update_async then
+    self:_record_error("ordered_update_async", aid, aid, "ordered_store_unavailable")
     return false, "ordered_store_unavailable"
   end
-  local ok, _, err = self:_with_retry("ordered_set_async", aid, aid,
-    function() return store.set_async(aid, int_val) end, is_current)
+  local invalid = false
+  local ok, _, err = self:_with_retry("ordered_update_async", aid, aid, function()
+    invalid = false
+    return store.update_async(aid, function(current)
+      if current == nil then return int_val end
+      if not exact_int(current, 0, MAX_SCORE) then
+        invalid = true
+        return nil
+      end
+      if current < int_val then return int_val end
+      return nil
+    end)
+  end, is_current)
+  if ok and invalid then
+    self:_record_error("sync_leaderboard", aid, aid, "invalid_leaderboard_value")
+    return false, "invalid_leaderboard_value"
+  end
   return ok, err
 end
 
@@ -433,7 +448,7 @@ function Persistence:_stage_leaderboard_delta(board, aid, delta, delta_id, is_cu
   return entry, nil, true
 end
 
--- 榜单双写 4 阶段：归属与加载态校验 → 账号真源累加 → OrderedDataStore 投影 → 榜单元版本推进。
+-- 榜单双写 4 阶段：归属与加载态校验 → 账号真源累加 → OrderedDataStore 单调投影 → 榜单元版本推进。
 function Persistence:_write_pending_delta(entry, is_current)
   local board, aid, delta, delta_id = entry.board, entry.account_id, entry.delta, entry.delta_id
   local pending, key, init_owner = self._pending_leaderboard_deltas, aid .. "\0" .. delta_id, entry.initial_owner
@@ -475,8 +490,8 @@ function Persistence:_write_pending_delta(entry, is_current)
   end
   local total = math.max(outcome.total, updated[field])
   if outcome.conflict then return fail(total, "delta_id_conflict", true) end
-  local set_ok, set_err = self:set_leaderboard_value(board, aid, total, is_current)
-  if not set_ok then return fail(total, set_err) end
+  local sync_ok, sync_err = self:sync_leaderboard_value(board, aid, total, is_current)
+  if not sync_ok then return fail(total, sync_err) end
   local m_ok, meta, m_err = self:_atomic_update(true, nil, META_KEY, function(cur)
     local b = cur.boards[board]
     if b.processed_delta_ids[delta_id] then return nil end
@@ -490,7 +505,7 @@ function Persistence:_write_pending_delta(entry, is_current)
   return true, total, nil
 end
 
--- 先以账号 DataStore 为真源累加计数，再把最新整数投影写入 OrderedDataStore（非跨库原子）。
+-- 账号 DataStore 为真源累加计数；OrderedDataStore 只允许原子抬升，避免跨房迟到写回降低投影。
 function Persistence:record_leaderboard_delta(board, aid, delta, delta_id, is_current)
   local entry, err = self:_stage_leaderboard_delta(board, aid, delta, delta_id, is_current)
   if entry == nil then return false, nil, err end
@@ -607,13 +622,16 @@ end
 function Persistence:bind_account_gate(builder, aid, is_current, arena, ports)
   ---@type table?
   local loading = nil
+  local refresh_required = self:get_status(aid) == STATUS.LOADED
   local synced, pulse, queue = false, Spoke.Trigger.new("AccountWork"), {}
   local function run_all(list)
     for _, fn in ipairs(list) do if is_current() then fn() end end
     return true
   end
   local U, F = STATUS.UNLOADED, STATUS.LOAD_FAILED
-  local function needs_load() return self:get_status(aid) == U or self:get_status(aid) == F end
+  local function needs_load()
+    return refresh_required or self:get_status(aid) == U or self:get_status(aid) == F
+  end
   local function submit(work)
     queue[#queue + 1] = work
     pulse:invoke()
@@ -629,6 +647,7 @@ function Persistence:bind_account_gate(builder, aid, is_current, arena, ports)
   end
   local function start_load(req)
     synced = false
+    refresh_required = false
     local started, _, err = self:_run_load(aid, is_current, function(read, finish)
       req.waiting, loading = req.waiting or (loading and loading.waiting) or {}, req
       local function complete(ok, raw, read_err)
@@ -673,7 +692,7 @@ function Persistence:bind_account_gate(builder, aid, is_current, arena, ports)
     when_ready = function(work)
       local s = self:get_status(aid)
       if s == STATUS.LOADING then return false, "account_loading" end
-      if s == STATUS.LOADED and synced then return work() end
+      if s == STATUS.LOADED and synced and not refresh_required then return work() end
       submit(function()
         if needs_load() then
           start_load({ waiting = { work } })
@@ -770,7 +789,9 @@ function Persistence:mount_leaderboard_worker(builder, options)
             deltas, ordinals = deltas or {}, ordinals or {}
             local p = string.format("ld:%s:%s:%s:%s:", options.run_nonce, ev.board, tostring(ev.tick), aid)
             ordinals[p] = (ordinals[p] or 0) + 1
-            local e, _, new = self:_stage_leaderboard_delta(ev.board, aid, ev.delta, p .. ordinals[p], ep.is_current)
+            local e, _, new = self:_stage_leaderboard_delta(
+              ev.board, aid, ev.delta, p .. ordinals[p], options.is_session_active
+            )
             if e and new then e.queued, deltas[#deltas + 1] = true, e end
           elseif not is_d and type(aid) == "string" then
             spawns = spawns or {}
@@ -783,6 +804,20 @@ function Persistence:mount_leaderboard_worker(builder, options)
         local on_spawn = options.on_player_spawn
         if on_spawn and is_active() then for _, ep in ipairs(spawns) do if ep.is_current() then on_spawn(ep) end end end
       end or nil)
+    end,
+    flush_pending = function()
+      local keys = {}
+      for k in pairs(self._pending_leaderboard_deltas) do keys[#keys + 1] = k end
+      table.sort(keys)
+      local failed = nil
+      for _, k in ipairs(keys) do
+        local e = self._pending_leaderboard_deltas[k]
+        if e ~= nil then
+          local ok, _, err = self:_write_pending_delta(e, options.is_session_active)
+          if not ok and err ~= "stale_task" then failed = err end
+        end
+      end
+      return failed == nil, failed
     end,
   }
 end

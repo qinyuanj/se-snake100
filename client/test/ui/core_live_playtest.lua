@@ -265,7 +265,7 @@ end
 
 add_run("scene_color_entry", function(r)
   print("[TEST:SCENE] === 选色入场与3D蛇头槽1染色 ===")
-  r:assert("core_requires_dev_gm_enabled", Kernel.DevConfig.GM_ENABLED == true)
+  r:assert("core_requires_studio_gm", RunService ~= nil and RunService:IsStudio() == true)
   local s = PH.find_local_snake()
   if s == nil and node_visible("color_" .. COLOR_INDEX .. "_button") then
     TF.safeClick(r, "color_" .. COLOR_INDEX .. "_button")

@@ -1112,7 +1112,7 @@ describe("repo mechanical contracts", function()
       host_globals[#host_globals + 1] = g
     end
     table.sort(host_globals)
-    assert.are.same({ "Enums", "RemoteEvent", "game" }, host_globals)
+    assert.are.same({ "DataStoreGetOptions", "Enums", "RemoteEvent", "game" }, host_globals)
     local boot_globals = {}
     for _, g in ipairs(lc_env.files["client/gate/bootstrap.lua"].read_globals) do
       boot_globals[#boot_globals + 1] = g
@@ -1206,7 +1206,7 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(usage:find("unit", 1, true))
     assert.is_not_nil(usage:find("integration", 1, true))
   end)
-  it("CI 工作流契约：四阶段共用计划、工具链与唯一 gate，不恢复并行门禁", function()
+  it("CI 工作流契约：四阶段共用计划与工具链，不恢复并行门禁", function()
     local wf = read_text(".github/workflows/test.yml")
     local action_path = ".github/actions/setup-ci-toolchain/action.yml"
     local act = read_text(action_path)
@@ -1244,11 +1244,10 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(wf:find("group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}", 1, true))
     assert.is_not_nil(wf:find("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", 1, true))
 
-    assert.are.equal(7, count_sub(wf, "runs-on:"), "六条验证车道和唯一 gate")
+    assert.are.equal(6, count_sub(wf, "runs-on:"), "六条验证车道")
     assert.are.equal(5, count_sub(wf, "steps: *verify"))
     assert.are.equal(1, count_sub(wf, "uses: ./.github/actions/verify-lane"))
-    assert.are.equal(1, count_sub(wf, "\n    name: gate\n"))
-    assert.is_not_nil(wf:find("\n  gate:\n    name: gate\n    runs-on: windows-latest\n    needs: [plan, rules, agnesse, fixed, special, deep]\n    if: always()", 1, true))
+    assert.is_nil(wf:find("\n  gate:\n", 1, true), "不再保留 gate 汇聚作业")
     assert.is_not_nil(wf:find("  schedule:\n    - cron:", 1, true))
     assert.is_not_nil(wf:find("needs: [plan, rules, agnesse, fixed, special]", 1, true))
     for _, lane in ipairs({ "rules", "agnesse", "fixed", "special" }) do
@@ -1279,24 +1278,6 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(act:find(token, 1, true), "复合 Action 缺少 " .. token)
     end
 
-    local gate_start = assert(wf:find("\n  gate:\n", 1, true))
-    local gate_block = wf:sub(gate_start + 1)
-    for _, token in ipairs({
-      "Test-Path -LiteralPath trusted/tools/verification_gate.py -PathType Leaf", "throw '主线尚无核验器",
-      "git -C ../candidate diff --name-only --no-renames -z", "--candidate-root ../candidate", "--files-nul changes.nul",
-      "needs.plan.result", "needs.deep.result", "vars.SE_TRUSTED_VERIFIER",
-      "vars.SE_DEVICE_GATE_MODE", "github.event_name == 'pull_request' && vars.SE_DEVICE_GATE_MODE || 'enforce'",
-      "ref: ${{ steps.trusted.outputs.sha }}",
-      "uses: ./trusted/.github/actions/setup-ci-toolchain", "working-directory: trusted", "python -m tools.verification_gate",
-      "foreach ($rel in $trustedPaths)", "git rev-parse \"HEAD:$rel\"", "git -C ../candidate rev-parse \"HEAD:$rel\"",
-      ".github/actions/verify-lane/action.yml", "tools/verify_ci.py", "tools/agnesse/run.py", "tools/dst.lua",
-    }) do
-      assert.is_not_nil(gate_block:find(token, 1, true), "gate 缺少 " .. token)
-    end
-    for _, job in ipairs({ "plan", "rules", "agnesse", "fixed", "special", "deep" }) do
-      assert.is_not_nil(gate_block:find("needs." .. job .. ".result", 1, true), job)
-    end
-    assert.is_nil(gate_block:find("uses: ./candidate/", 1, true))
   end)
 
   it("spoke 供应链契约：dacaae8 的 35 文件字节数与 SHA-256 账实相符、LF 无 BOM、零幽灵文件", function()

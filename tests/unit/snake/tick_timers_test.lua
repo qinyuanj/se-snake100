@@ -155,7 +155,7 @@ describe("server.arena 固定 tick 第⑨阶段计时", function()
       x_m = Config.ARENA.WIDTH_M / 2 - Config.SPAWN.BOUNDARY_MARGIN_M,
       y_m = 0, heading_rad = 0,
     }
-    local sim = Core.Simulation.new({ rng = H.build_rng({ spawn }, nil, { unit_default = 0.0 }), npc_enabled = false })
+    local sim = Core.Simulation.new({ rng = H.build_rng({ spawn }, nil, { unit_default = 0.0 }), npc_enabled = false, gm_enabled = true })
     H.submit_spawns(sim, { spawn })
     local death_tick = 1 + H.SPAWN_PROTECTION_TICKS
     H.kill_at(sim, "acc-revive", death_tick)

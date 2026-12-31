@@ -19,7 +19,11 @@ end
 
 local function alive_sim(ctx, acc, opts)
   acc = acc or "acc-1"
-  local sim = Core.Simulation.new(opts or { rng = H.wall_spawn_rng() })
+  local merged = { rng = H.wall_spawn_rng(), gm_enabled = true }
+  if type(opts) == "table" then
+    for k, v in pairs(opts) do merged[k] = v end
+  end
+  local sim = Core.Simulation.new(merged)
   if ctx ~= nil then assert.is_true(sim:set_account_context(acc, ctx)) end
   H.spawn_at_wall(sim, acc)
   return sim

@@ -28,6 +28,7 @@ local REJECTION_REASONS = Protocol.REJECTION_REASONS
 ---@field _gate table
 ---@field _gm_gate table
 ---@field _results table[]
+---@field _gm_enabled boolean
 local Commands = {}
 Commands.__index = Commands
 
@@ -480,12 +481,13 @@ local function validate_submit(account_id, message, target_tick, next_tick)
   return true
 end
 
-function Commands.new()
+function Commands.new(options)
   return setmetatable({
     _pending = {}, _count = 0,
     _gate = Protocol.CommandGate.new(),
     _gm_gate = Protocol.CommandGate.new(DEV_GM_GATE_OPTIONS),
     _results = {},
+    _gm_enabled = type(options) == "table" and options.gm_enabled == true or false,
   }, Commands)
 end
 
@@ -621,8 +623,8 @@ function Commands:_apply(state, events, entry, tick)
     local snake = state:find_snake_by_account(entry.account_id)
     if snake ~= nil then Skills.cast(state, snake, entry.message.skill, events) end
   elseif msg_type == TYPES.GM_COMMAND then
-    -- 生产构建的 GM 开关恒为关闭：即便有指令绕过传输层进入队列，也一律忽略且不改写权威状态。
-    if Kernel.DevConfig.GM_ENABLED == true then execute_gm(state, events, entry, tick) end
+    -- 未授权模拟实例默认关闭 GM：即便有指令绕过传输层进入队列，也一律忽略且不改写权威状态。
+    if self._gm_enabled == true then execute_gm(state, events, entry, tick) end
   end
 end
 
