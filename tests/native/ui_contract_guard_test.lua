@@ -435,8 +435,8 @@ describe("全态 UI 几何与 Token 守卫", function()
       end
       if width == 1920 and height == 1080 then
         panel:advance_pulse(0.25)
-        assert.are.same({ x = 1540, y = 652, w = 264, h = 264 }, button)
-        assert.are.equal(588, badge.y)
+        assert.are.same({ x = 1560, y = 744, w = 264, h = 264 }, button)
+        assert.are.equal(680, badge.y)
         assert.are.equal(244, nodes.skill_cast_disc:world_rect().w)
         assert.are.equal(220, nodes.skill_cast_icon:world_rect().w)
       end
@@ -524,7 +524,8 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(panel:Relayout(width, height))
       assert.is_true(UiKit.Layout.compute_into(width, height, frame))
       local card = nodes.hud_card_bg:world_rect()
-      assert.is_true(card.y >= frame.top_left_inset and card.x >= frame.content_left, tag)
+      assert.is_true(card.y == frame.hud_top and card.x >= frame.content_left, tag)
+      assert.is_false(overlaps(card, frame.core_top_left), tag)
       for _, id in ipairs({ "score", "segments", "speed", "size", "magnet" }) do
         assert_text_fits(nodes["stat_" .. id .. "_caption"], tag)
       end
@@ -568,7 +569,7 @@ describe("全态 UI 几何与 Token 守卫", function()
       local status = nodes.hud_status_bg:world_rect()
       local clearance = frame.joystick.y - status.y - status.h
       assert.is_true(clearance >= 12, tag .. " 摇杆间隔 " .. clearance)
-      local center = { x = width / 3, y = height * 0.3, w = width / 3, h = height * 0.4 }
+      local center = { x = width / 4, y = height / 5, w = width / 2, h = height * 3 / 5 }
       for _, node in ipairs({ nodes.hud_card_bg, nodes.hud_status_bg, nodes.skill_cast_button }) do
         assert.is_true(node:is_effectively_visible(), tag)
         assert.is_false(overlaps(node:world_rect(), center), tag .. " " .. node.name)
@@ -1013,6 +1014,35 @@ describe("全态 UI 几何与 Token 守卫", function()
     factory:dispose()
   end)
 
+  it("战斗 HUD 与展开榜单避让 Blade100 上线双栏及贪吃蛇截图红框，贴近可用上沿", function()
+    local layout = UiKit.Layout
+    local frame, grid, board = layout.new_frame(), layout.new_leaderboard_grid(), layout.new_rect()
+    assert.is_true(layout.compute_into(1920, 1080, frame))
+    layout.leaderboard_grid(frame, grid, board, true)
+    assert.are.equal(layout.rect_right(frame.leaderboard_toggle), layout.rect_right(board))
+    assert.are.equal(24, frame.hud_card.y)
+    assert.are.equal(24, frame.leaderboard_toggle.y)
+    local controls = {
+      { "榜单入口", frame.leaderboard_toggle }, { "战斗榜", board }, { "成长卡", frame.hud_card },
+      { "徽章", frame.hud_status }, { "设置", frame.settings_toggle }, { "GM", frame.gm_toggle },
+    }
+    -- 独立按截图像素核对。贪吃蛇原图 1045×607，游戏画面从 (3,14) 起算。
+    for _, shot in ipairs({
+      { w = 1345, h = 757, left = { x = 30, y = 46, w = 70, h = 249 }, right = { x = 1235, y = 48, w = 87, h = 358 } },
+      { w = 1040, h = 585, left = { x = 14, y = 31, w = 66, h = 284 }, right = { x = 979, y = 30, w = 48, h = 214 } },
+    }) do
+      local sx, sy = shot.w / 1920, shot.h / 1080
+      for _, control in ipairs(controls) do
+        local name, rect = control[1], control[2]
+        local pixels = { x = rect.x * sx, y = rect.y * sy, w = rect.w * sx, h = rect.h * sy }
+        local tag = shot.w .. " " .. name
+        assert.is_false(overlaps(pixels, shot.left), tag .. " 侵入返回或购物车栏")
+        assert.is_false(overlaps(pixels, shot.right), tag .. " 侵入语音或表情栏")
+      end
+      assert.is_true(layout.rect_right(frame.leaderboard_toggle) * sx <= shot.right.x)
+    end
+  end)
+
   it("矮屏与竖屏战斗榜至少显示一整行，极限个人名次和累计值不截字", function()
     local factory = FakeUiFactory.new()
     local panel = UiKit.LeaderboardPanel.new(factory):Init()
@@ -1024,6 +1054,10 @@ describe("全态 UI 几何与 Token 守卫", function()
       local width, height = viewport[1], viewport[2]
       assert.is_true(panel:Relayout(width, height))
       local tag = width .. "x" .. height
+      local narrow = width == 844 or width == 800 or width == 960
+      local rank_label = narrow and "我的名次\n1000000" or width == 720 and "名次 1000000" or "我的名次 1000000"
+      assert.are.equal(rank_label, nodes.leaderboard_self_rank.Text, tag)
+      assert.are.equal(narrow and "10亿" or "1000000000", nodes.leaderboard_self_value.Text, tag)
       assert.is_true(nodes.leaderboard_list:world_rect().h >= nodes.leaderboard_row_1_rank:world_rect().h, tag)
       assert_text_fits(nodes.leaderboard_self_rank, tag)
       assert_text_fits(nodes.leaderboard_self_value, tag)
@@ -1033,9 +1067,32 @@ describe("全态 UI 几何与 Token 守卫", function()
     factory:dispose()
   end)
 
-  it("十三档视口与 64 组偏好下战斗榜同屏避让双侧操作区，纯图标不移圆键", function()
+  local function assert_battle_clear(frame, nodes, modal, tag)
+    local w, h = frame.width, frame.height
+    local center = { x = w / 4, y = h / 5, w = w / 2, h = h * 3 / 5 }
+    -- 上线两张图片各自按有效宽度换算，独立于布局内部的取整和留白。
+    local left = { x = 14 * w / 1040, y = 31 * w / 1040, w = 66 * w / 1040, h = 284 * w / 1040 }
+    local right = { x = 1235 * w / 1345, y = 48 * w / 1345, w = 87 * w / 1345, h = 358 * w / 1345 }
+    local function check(name, rect)
+      assert.is_false(overlaps(left, rect) or overlaps(right, rect), tag .. name .. " 侵入系统栏")
+      assert.is_false(overlaps(center, rect), tag .. name .. " 侵入中央视野")
+    end
+    for _, key in ipairs({ "joystick", "leaderboard_toggle", "gm_toggle", "settings_toggle", "combat_banner" }) do
+      check(key, frame[key])
+    end
+    for _, key in ipairs({ "hud_card_bg", "hud_status_bg", "skill_cast_button", "skill_cast_badge" }) do
+      check(key, nodes[key]:world_rect())
+    end
+    check("战斗榜", modal)
+    assert.is_false(overlaps(modal, frame.combat_banner), tag .. "榜单挡住通知")
+    assert.is_true(frame.combat_banner.y + frame.combat_banner.h <= h / 5, tag .. "通知应在上沿")
+    assert.is_true(frame.settings_toggle.x >= w / 2 and frame.settings_toggle.y < h / 5, tag .. "设置应在右上")
+    assert.is_true(frame.leaderboard_toggle.x >= w / 2 and frame.leaderboard_toggle.y < h / 5, tag .. "榜单应在右上")
+  end
+
+  it("支持画幅与系统栏临界宽度下 64 组偏好避让中央战场，纯图标不移圆键", function()
     local layout = UiKit.Layout
-    local viewports = { { 844, 390 }, table.unpack(VIEWPORTS) }
+    local viewports = { { 844, 390 }, { 800, 400 }, { 808, 456 }, { 1184, 493 }, table.unpack(VIEWPORTS) }
     local hud_factory, board_factory = FakeUiFactory.new(), FakeUiFactory.new()
     local frame = layout.new_frame()
     hud_factory.layout_frame, board_factory.layout_frame = frame, frame
@@ -1077,11 +1134,16 @@ describe("全态 UI 几何与 Token 守卫", function()
         assert.are.equal(not icon_only, hud_factory.nodes.skill_cast_caption:is_effectively_visible(), tag)
         local bn = board_factory.nodes
         local modal = bn.leaderboard_modal_bg:world_rect()
-        assert.is_true(bn.leaderboard_list:world_rect().h >= bn.leaderboard_row_1_rank:world_rect().h, tag .. "至少一行")
+        assert_battle_clear(frame, hud_factory.nodes, modal, tag)
+        local list = bn.leaderboard_list:world_rect()
+        local first = bn.leaderboard_row_1_rank:world_rect()
+        local second = bn.leaderboard_row_2_rank:world_rect()
+        assert.is_true(second.y > first.y and list.h >= second.y - first.y, tag .. "至少一整行")
+        assert.is_true(list.y + list.h <= bn.leaderboard_self:world_rect().y, tag .. "个人行须在滚动区外")
         assert_text_fits(bn.leaderboard_self_rank, tag)
         assert_text_fits(bn.leaderboard_self_value, tag)
         for _, zone in ipairs({
-          frame.scene_core, frame.joystick, button, frame.hud_card, frame.hud_status,
+          frame.scene_core, frame.joystick, button, frame.hud_card, frame.hud_status, frame.gm_toggle,
           frame.settings_toggle, frame.core_top_left, frame.core_top_right,
         }) do
           assert.is_false(overlaps(modal, zone), tag .. "战斗榜侵占安全区")
@@ -1091,6 +1153,7 @@ describe("全态 UI 几何与 Token 守卫", function()
         end
         for index = 1, 6 do
           local left, top, row_w, row_h = layout.setting_row(frame, index)
+          assert.is_true(row_h >= 28, tag .. "设置热区过矮")
           assert.is_false(overlaps(modal, { x = left, y = top, w = row_w, h = row_h }), tag .. "战斗榜侵占设置行")
         end
         assert.are.equal(hud_created, hud_factory.create_count)
@@ -1139,11 +1202,12 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(rect.y + rect.h + 4 <= frame.skill_button_caption.y, "浮层须在技能名签上方留空 " .. sw .. "x" .. sh)
       assert.is_true(rect.w <= sw * 0.36 and rect.h <= sh * 0.47)
       if sw == 1920 and sh == 1080 then
-        assert.is_true(rect.w >= 560 and rect.h >= 420 and rect.y + rect.h <= sh - 480)
+        H.assert_fields(rect, { x = 1440, y = 24, w = 312, h = 504 })
       end
       assert.is_true(n.leaderboard_list:world_rect().h >= n.leaderboard_row_1_rank:world_rect().h)
-      assert_text_fits(n.leaderboard_tab_kills, "人屠榜", 8)
-      assert_text_fits(n.leaderboard_tab_revives, "复活榜", 8)
+      local tab_pad = sw == 800 and 2 or 8
+      assert_text_fits(n.leaderboard_tab_kills, "人屠榜", tab_pad)
+      assert_text_fits(n.leaderboard_tab_revives, "复活榜", tab_pad)
       assert_clean(f.order, sw, sh, "战斗榜")
       assert.are.equal(count, f.create_count)
       p:dispose()
@@ -1242,13 +1306,13 @@ describe("全态 UI 几何与 Token 守卫", function()
     local frame = UiKit.Layout.new_frame()
     local expected_geom = {
       ["1920x1080"] = {
-        1, 204, { x = 144, y = 204, w = 348, h = 100 }, { x = 48, y = 896, w = 160, h = 160 }, 504,
+        1, 204, { x = 152, y = 24, w = 328, h = 100 }, { x = 48, y = 896, w = 160, h = 160 }, 492,
       },
       ["2402x1080"] = {
-        1, 204, { x = 180, y = 204, w = 348, h = 100 }, { x = 108, y = 884, w = 160, h = 160 }, 540,
+        1, 204, { x = 188, y = 24, w = 348, h = 100 }, { x = 108, y = 884, w = 160, h = 160 }, 548,
       },
       ["720x1280"] = {
-        0.55, 236, { x = 20, y = 236, w = 200, h = 56 }, { x = 20, y = 1148, w = 120, h = 120 }, 228,
+        0.55, 236, { x = 60, y = 56, w = 200, h = 56 }, { x = 20, y = 1148, w = 120, h = 120 }, 268,
       },
     }
     local zones = {

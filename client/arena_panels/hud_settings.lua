@@ -9,7 +9,12 @@ local rows = {
   { "pref_density", "hud_density", "compact", "full", "信息：紧凑", "信息：完整" },
   { "pref_caption", "skill_caption_mode", "caption", "icon_only", "独立名签", "纯图标" },
 }
-local axes = { { key = "x", label = "水平 " }, { key = "y", label = "垂直 " } }
+local axes = { { key = "x", label = "水平 ", short = "横" }, { key = "y", label = "垂直 ", short = "纵" } }
+
+local function offset_text(frame, spec)
+  local label = frame.narrow_hud and spec.short or spec.label
+  return PanelBase.pair_text("offset", label, frame.preferences.skill_button_offset[spec.key], "")
+end
 
 local function button(panel, menu, name, text, click)
   local colors = Tokens.COLOR
@@ -77,8 +82,7 @@ function Settings.Relayout(panel, menu, frame)
     place(panel, axis.label, frame, font, #rows + index, "label")
     place(panel, axis.minus, frame, font, #rows + index, "minus")
     place(panel, axis.plus, frame, font, #rows + index, "plus")
-    local amount = frame.preferences.skill_button_offset[spec.key]
-    PanelBase.expect(panel, axis.label, "set_text", PanelBase.pair_text("offset", spec.label, amount, ""))
+    PanelBase.expect(panel, axis.label, "set_text", offset_text(frame, spec))
   end
 end
 

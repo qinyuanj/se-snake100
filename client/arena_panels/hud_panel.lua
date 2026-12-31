@@ -8,7 +8,6 @@ local Settings = require("client.arena_panels.hud_settings")
 
 local TICK_RATE, skills = Kernel.Config.TICK_RATE, Tokens.SKILLS
 local expect, place, set_visible_list = PanelBase.expect, PanelBase.place, PanelBase.set_visible_list
-local scaled_font = Layout.Util.scaled_font
 
 local EMPTY_TEXT, MUD_SLOWED_TEXT = "", "生效中"
 local PULSE_DURATION_S = 0.22
@@ -22,12 +21,12 @@ local STAT_ROWS = {
   { id = "magnet", label = "吸收", accent = true },
 }
 local STATUS_ROWS = {
-  { id = "speed_boots", label = skills.SpeedBoots.label, icon = skills.SpeedBoots.icon, field = "speed_boots_ticks" },
-  { id = "giantize", label = skills.Giantize.label, icon = skills.Giantize.icon, field = "giantize_ticks" },
-  { id = "vacuum", label = skills.Vacuum.label, icon = skills.Vacuum.icon, field = "vacuum_ticks" },
-  { id = "golden_bell", label = skills.GoldenBell.label, icon = skills.GoldenBell.icon, field = "golden_bell_ticks" },
-  { id = "mud_swamp", label = skills.MudSwamp.label, icon = skills.MudSwamp.icon, field = "mud_slowed_ticks", mud = true },
-  { id = "protection", label = "出生保护", field = "protection_ticks" },
+  { id = "speed_boots", short = "加速", label = skills.SpeedBoots.label, icon = skills.SpeedBoots.icon, field = "speed_boots_ticks" },
+  { id = "giantize", short = "巨大", label = skills.Giantize.label, icon = skills.Giantize.icon, field = "giantize_ticks" },
+  { id = "vacuum", short = "吸附", label = skills.Vacuum.label, icon = skills.Vacuum.icon, field = "vacuum_ticks" },
+  { id = "golden_bell", short = "金钟", label = skills.GoldenBell.label, icon = skills.GoldenBell.icon, field = "golden_bell_ticks" },
+  { id = "mud_swamp", short = "泥沼", label = skills.MudSwamp.label, icon = skills.MudSwamp.icon, field = "mud_slowed_ticks", mud = true },
+  { id = "protection", short = "保护", label = "出生保护", field = "protection_ticks" },
 }
 local EMPTY_BUFFS = {
   speed_boots_ticks = 0, giantize_ticks = 0, vacuum_ticks = 0,
@@ -289,6 +288,7 @@ function HudPanel:Init()
       parent = badge, image = key.icon, color = C.TINT_WHITE, z_order = ZC,
     }, "direct")
     self._badges[index] = {
+      definition = key,
       background = badge, icon = icon,
       name = cl(self, prefix .. "_name", badge, C.HUD_TEXT, false, F.CAPTION, "center", ZC, key.label, "direct"),
       time = cl(self, prefix .. "_time", badge, C.HUD_ACCENT, true, F.CAPTION, "center", ZC, EMPTY_TEXT, "direct_text"),
@@ -302,7 +302,7 @@ end
 local function layout_nodes(self, _, sh)
   local f = self._frame
   if self._settings then Settings.Relayout(self, self._settings, f) end
-  local cap_f = scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
+  local cap_f = Layout.Util.scaled_font(Tokens.FONT_SIZE.CAPTION, f.scale, Layout.MIN_FONT_SIZE)
   PanelBase.place_rect(self, self._card_bg, f.hud_card, nil, sh)
   for index, row in ipairs(self._stat_rows) do
     local left, top, label_w, value_x, value_w, height, caption, value, value_top = Layout.hud_stat(f, index)
@@ -313,6 +313,7 @@ local function layout_nodes(self, _, sh)
   for index, badge in ipairs(self._badges) do
     place(self, badge.background, Layout.hud_badge(f, index))
     if badge.icon and not f.tight_hud then PanelBase.place_rect(self, badge.icon, f.badge_icon) end
+    expect(self, badge.name, "set_text", f.narrow_hud and badge.definition.short or badge.definition.label)
     PanelBase.place_rect(self, badge.name, badge.icon and f.badge_name or f.badge_protection_name, cap_f)
     PanelBase.place_rect(self, badge.time, f.badge_time, cap_f)
   end
@@ -394,7 +395,13 @@ project = function(self, width, height, visible, mask)
     expect(self, badge.name, "set_visible", shown)
     expect(self, badge.time, "set_visible", shown)
     if badge.icon then expect(self, badge.icon, "set_visible", shown and not self._frame.tight_hud) end
-    expect(self, badge.time, "set_text", entry.active and entry.text or EMPTY_TEXT)
+    local text = entry.text
+    if shown and self._frame.narrow_hud then
+      local seconds = entry.remaining_s and math.ceil(entry.remaining_s)
+      text = seconds and (seconds < 10 and PanelBase.pair_text("short_seconds", seconds, "秒", "")
+        or PanelBase.number_text(seconds)) or "生效"
+    end
+    expect(self, badge.time, "set_text", entry.active and text or EMPTY_TEXT)
   end
   self._badge_mask = mask
   PanelBase.project_snake_stats(self, view, stat_rows[1].value, stat_rows[2].value,

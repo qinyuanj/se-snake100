@@ -22,8 +22,8 @@ local REQUIRED_METHODS = { "create_label", "create_button", "create_container", 
 local RANK_CAPTION, PLAYER_CAPTION, EMPTY_BOARD_TEXT = "排名", "玩家", "暂无上榜数据"
 
 local BOARDS = {
-  { id = BOARD_IDS.KILLS, title = "人屠榜", value_caption = "击杀" },
-  { id = BOARD_IDS.REVIVES, title = "复活榜", value_caption = "复活" },
+  { id = BOARD_IDS.KILLS, title = "人屠榜", short = "人屠", value_caption = "击杀" },
+  { id = BOARD_IDS.REVIVES, title = "复活榜", short = "复活", value_caption = "复活" },
 }
 local PLATFORM_BOARDS = {
   { meta = PLATFORM_META.CONTRIBUTION, title = "贡献榜", capability_text = "平台贡献榜暂未开放" },
@@ -113,7 +113,7 @@ function LeaderboardPanel:Init()
   m.close = button("leaderboard_close", "关闭", function()
     if m.on_close then m.on_close() else self:set_visible(false) end
   end)
-  local function add_tab(id, text, platform)
+  local function add_tab(id, text, platform, short)
     local name = platform and "leaderboard_platform_" .. id or "leaderboard_tab_" .. id
     local btn = button(name, text, function()
       if platform and m.battle:now() then return end
@@ -122,9 +122,9 @@ function LeaderboardPanel:Init()
       PanelBase.sync(self)
       if id == m.coins.id and m.on_coins then m.on_coins() end
     end)
-    m.tabs[#m.tabs + 1] = { id = id, button = btn, platform = platform }
+    m.tabs[#m.tabs + 1] = { id = id, button = btn, platform = platform, title = text, short = short }
   end
-  for _, def in ipairs(BOARDS) do add_tab(def.id, def.title, false) end
+  for _, def in ipairs(BOARDS) do add_tab(def.id, def.title, false, def.short) end
   for _, def in ipairs(PLATFORM_BOARDS) do add_tab(def.meta.id, def.title, true) end
   local function row(parent, prefix, card)
     local rank = clbl(self, parent, prefix .. "_rank", C.TEXT_DARK, true, card and "center" or "left", "")
@@ -268,6 +268,7 @@ local function layout_nodes(self, sw, sh, battle)
   for index, tab in ipairs(st.tabs) do
     if not battle or not tab.platform then
       place_rect(self, tab.button, m.tab_rects[index], m.sf)
+      if tab.short then expect(self, tab.button, "set_text", m.compact_header and tab.short or tab.title) end
     end
   end
   if not battle then
@@ -311,11 +312,36 @@ function LeaderboardPanel:set_visible(visible)
   return PanelBase.sync(self)
 end
 
-local function project_row(panel, row, entry)
+local function board_value(value, grid)
+  local text = number_text(value)
+  if not grid.wrap_value or #text <= grid.value_digits then return text end
+  local hundred_millions, ten_thousands = math.floor(value / 100000000), math.floor(value / 10000) % 10000
+  local prefix = hundred_millions > 0 and hundred_millions .. "亿" or ""
+  if ten_thousands > 0 then prefix = prefix .. ten_thousands .. "万" end
+  local units = value % 10000
+  return units == 0 and prefix or prefix .. "\n" .. units
+end
+
+local function player_name(text, grid)
+  if not grid or not grid.player_w then return text end
+  local limit = math.floor(grid.player_w / grid.sf)
+  local count, last = 0, 1
+  for index = 1, #text do
+    local byte = text:byte(index)
+    if byte < 128 or byte >= 192 then
+      count = count + 1
+      if count == limit then last = index end
+      if count > limit then return text:sub(1, last - 1) .. "…" end
+    end
+  end
+  return text
+end
+
+local function project_row(panel, row, entry, grid)
   set_visible_list(panel, row.nodes, entry ~= nil)
   expect(panel, row.rank, "set_text", entry and entry.rank_text or "")
-  expect(panel, row.player, "set_text", entry and entry.display_text or "")
-  expect(panel, row.value, "set_text", entry and entry.value_text or "")
+  expect(panel, row.player, "set_text", entry and player_name(entry.display_text, grid) or "")
+  expect(panel, row.value, "set_text", entry and (grid and board_value(entry.value, grid) or entry.value_text) or "")
 end
 
 local function project_entries(panel, board, battle)
@@ -335,7 +361,7 @@ local function project_entries(panel, board, battle)
   end
   for index = 1, math.max(state.shown, count) do
     local row = state.rows[index]
-    project_row(panel, row, index <= count and board.entries[index + first] or nil)
+    project_row(panel, row, index <= count and board.entries[index + first] or nil, battle and grid or nil)
     if grid.inner and index <= count then
       local rank_rect, player_rect, value_rect = Layout.leaderboard_row(grid, index)
       place_rect(panel, row.rank, rank_rect, grid.sf)
@@ -371,6 +397,7 @@ function LeaderboardPanel:attach_spoke(builder)
     local visible, board = id ~= false, panel._view.boards_by_id[id]
     if board then effect:d(panel._revisions[id]) end
     set_visible_list(panel, st.chrome, visible)
+    expect(panel, st.title, "set_visible", visible and not st.metrics.compact_header)
     expect(panel, st.mask, "set_visible", visible and not battle)
     expect(panel, st.bg, "set_visible", visible)
     expect(panel, st.close, "set_visible", visible)
@@ -392,8 +419,12 @@ function LeaderboardPanel:attach_spoke(builder)
     project_entries(panel, board, battle)
     local mine = board and board.self_entry
     set_visible_list(panel, st.personal, st.states[id] ~= nil)
-    expect(panel, st.rank, "set_text", mine and mine.unavailable and "名次暂不可用" or "我的名次 " .. personal_rank(mine))
-    expect(panel, st.value, "set_text", mine and number_text(mine.value) or "—")
+    local rank = personal_rank(mine)
+    local compact = mine and mine.rank and st.metrics.rank_digits and #rank > st.metrics.rank_digits
+    local prefix = compact and "名次 " or "我的名次 "
+    if st.metrics.wrap_value then prefix = "我的名次\n" end
+    expect(panel, st.rank, "set_text", mine and mine.unavailable and "名次暂不可用" or prefix .. rank)
+    expect(panel, st.value, "set_text", mine and board_value(mine.value, st.metrics) or "—")
   end)
 end
 

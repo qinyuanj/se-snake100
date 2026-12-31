@@ -63,6 +63,10 @@ local steps = PH.enter_arena_steps(0.8, 1.2, { immortal = 120, check_hidden = "c
     r:assert("skill_button_touch_disabled_without_skill", PH.prop(TF.findNode("skill_cast_button"), "TouchEnabled") == false)
     r:assert("native_jump_button_permanently_disabled", PH.core_gui_enabled("JumpButton") == false)
     local lb_label = TF.findNodeOrFail(r, "btn_toggle_leaderboard_text", "btn_toggle_leaderboard_text")
+    PH.assert_combat_safe(r, TF.findNode("btn_toggle_leaderboard"))
+    PH.assert_combat_safe(r, TF.findNode("btn_settings"))
+    PH.assert_combat_safe(r, TF.findNode("combat_banner_bg"))
+    PH.assert_combat_safe(r, TF.findNode("hud_card_bg"))
     PH.assert_font_min(r, "btn_toggle_leaderboard_text", lb_label, 12)
     PH.log_node_geom("btn_toggle_leaderboard_text", lb_label)
     print(string.format("[TEST:GEOM] hud_viewport resolution=%sx%s root=%sx%s", dev.x, dev.y, rs.x, rs.y))
@@ -91,6 +95,8 @@ local function full_badges(r)
   panel:set_visible(true)
   for _, width in ipairs({ 960, 800, size.x }) do panel:Relayout(width, width == size.x and size.y or 480) end
   PH.assert_stable(r, ids)
+  PH.assert_combat_safe(r, nodes.hud_card_bg)
+  PH.assert_combat_safe(r, nodes.hud_status_bg)
   local rows, count = {}, 0
   for _, key in ipairs({ "speed_boots", "giantize", "vacuum", "golden_bell", "mud_swamp", "protection" }) do
     local prefix = "status_" .. key
@@ -102,7 +108,6 @@ local function full_badges(r)
     if not rows[badge.Position.y] then rows[badge.Position.y], count = true, count + 1 end
   end
   r:assertEqual("two_buff_rows", count, 2)
-  PH.assert_combat_safe(r, nodes.hud_status_bg)
   panel:set_visible(false)
   panel:dispose()
 end
@@ -128,6 +133,8 @@ steps[#steps + 1] = { name = "left_hand", delay = 0.2, fn = function(r)
   r:assert("mirrored", PH.node_visible("right_joystick") and not PH.core_gui_enabled("Joystick")
     and button.Position.x < assert(TF.rootNode).Size.x / 2 and button.Size.x > r.shared.width)
   PH.assert_combat_safe(r, button, true)
+  PH.assert_combat_safe(r, TF.findNode("right_joystick"), true)
+  PH.assert_combat_safe(r, TF.findNode("hud_card_bg"), true)
   PH.log_node_geom("mirrored_button", button)
   PH.click_all(r, { "btn_settings", "pref_x_minus", "pref_density", "pref_size", "pref_hand", "pref_caption", "btn_settings" })
 end }

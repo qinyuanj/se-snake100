@@ -22,36 +22,36 @@ local ATT2 = { stat_score_caption = 2, color_title = 2 }
 
 -- 双分辨率 HUD 节点矩阵：{ name, pos_720, size_720, props_720, pos_1080, size_1080, props_1080 }
 local HUD_SPECS = {
-  { CARD, { 100, 524 }, { 232, 60 },
-    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 144, 776 }, { 348, 100 } },
-  { "hud_status_bg", { 100, 376 }, { 232, 140 }, { unit_type = "EUILayout", TouchEnabled = false },
-    { 144, 564 }, { 348, 200 } },
+  { CARD, { 104, 644 }, { 216, 60 },
+    { unit_type = "EUIImage", Image = T.ASSET.ROUND_RECT, Color = C.surf }, { 152, 956 }, { 328, 100 } },
+  { "hud_status_bg", { 104, 496 }, { 216, 140 }, { unit_type = "EUILayout", TouchEnabled = false },
+    { 152, 744 }, { 328, 200 } },
   { "stat_score_caption", { 4, 28 }, { 32, 28 }, { Text = "积分", FontSize = 16, TextColor = C.lbl },
     { 8, 48 }, { 48, 44 }, { FontSize = 24 } },
-  { SCORE, { 36, 28 }, { 76, 28 }, { FontSize = 24, TextColor = C.norm },
-    { 56, 48 }, { 112, 44 }, { FontSize = 36 } },
+  { SCORE, { 36, 28 }, { 68, 28 }, { FontSize = 24, TextColor = C.norm },
+    { 56, 48 }, { 104, 44 }, { FontSize = 36 } },
   { "stat_segments_value", nil, nil, { TextColor = C.norm } }, { "stat_speed_value", nil, nil, { TextColor = C.acc } },
   { "stat_size_value", nil, nil, { TextColor = C.acc } },
-  { "stat_magnet_value", { 188, 4 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 156, 4 } },
-  { "skill_cast_button", { 1028, 108 }, { 176, 176 },
+  { "stat_magnet_value", { 172, 4 }, nil, { TextColor = C.acc } }, { "stat_magnet_caption", { 140, 4 } },
+  { "skill_cast_button", { 1040, 48 }, { 176, 176 },
     { unit_type = "EUIImage", Image = T.ASSET.CIRCLE, TouchEnabled = false },
-    { 1540, 164 }, { 264, 264 }, { TouchEnabled = false } },
+    { 1560, 72 }, { 264, 264 }, { TouchEnabled = false } },
   { "skill_cast_disc", { 6, 6 }, { 164, 164 }, { Color = C.ring }, { 10, 10 }, { 244, 244 } },
   { "skill_cast_icon_clip", { 14, 14 }, { 148, 148 },
     { unit_type = "EUIClippingNode", ClippingImage = T.ASSET.CIRCLE, ClippingEnabled = true, Inverted = false,
       AlphaThreshold = 0.05, TouchEnabled = false },
     { 22, 22 }, { 220, 220 } },
   { "skill_cast_icon", { 0, 0 }, { 148, 148 }, { Color = C.white }, { 0, 0 }, { 220, 220 } },
-  { "skill_cast_badge", { 1054, 288 }, { 124, 36 }, { Color = C.surf }, { 1576, 436 }, { 192, 56 } },
+  { "skill_cast_badge", { 1066, 228 }, { 124, 36 }, { Color = C.surf }, { 1596, 344 }, { 192, 56 } },
   { "skill_cast_caption", { 0, 0 }, { 124, 36 }, { TextColor = C.norm, FontSize = 21 },
     { 0, 0 }, { 192, 56 }, { FontSize = 32 } },
-  { "status_speed_boots_badge", { 0, 72 }, { 72, 68 }, { Color = C.surf }, { 0, 104 }, { 108, 96 } },
-  { "status_speed_boots_icon", { 26, 44 }, { 20, 20 }, { Image = "official://image/14050" }, { 38, 60 }, { 32, 32 } },
-  { "status_speed_boots_name", { 0, 24 }, { 72, 20 }, { Text = "飞毛腿", TextColor = C.norm },
-    { 0, 32 }, { 108, 28 } },
-  { "status_speed_boots_time", { 0, 4 }, { 72, 20 }, { TextColor = C.acc }, { 0, 4 }, { 108, 28 } },
-  { "status_protection_badge", { 152, 0 }, { 72, 68 }, nil, { 232, 0 }, { 108, 96 } },
-  { "status_protection_time", { 0, 4 }, { 72, 20 }, nil, { 0, 4 } },
+  { "status_speed_boots_badge", { 0, 72 }, { 68, 68 }, { Color = C.surf }, { 0, 104 }, { 104, 96 } },
+  { "status_speed_boots_icon", { 24, 44 }, { 20, 20 }, { Image = "official://image/14050" }, { 36, 60 }, { 32, 32 } },
+  { "status_speed_boots_name", { 0, 24 }, { 68, 20 }, { Text = "飞毛腿", TextColor = C.norm },
+    { 0, 32 }, { 104, 28 } },
+  { "status_speed_boots_time", { 0, 4 }, { 68, 20 }, { TextColor = C.acc }, { 0, 4 }, { 104, 28 } },
+  { "status_protection_badge", { 144, 0 }, { 68, 68 }, nil, { 224, 0 }, { 104, 96 } },
+  { "status_protection_time", { 0, 4 }, { 68, 20 }, nil, { 0, 4 } },
 }
 
 local function src(score, extra)
@@ -223,7 +223,7 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
           and #ui.created == HUD_NODE_COUNT and ui.removed == HUD_NODE_COUNT)
         for _, n in ipairs(ui.created) do assert.is_nil(n.Parent) end
       else
-        assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 232)
+        assert.is_true(panel ~= nil and err == nil and attempts == 2 and N(CARD).Size.x == 216)
       end
     end
 
@@ -268,8 +268,8 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
     end
 
     for _, case in ipairs({
-      { BS.create_hud, CARD, { x = 144, y = 776 }, { hud_card_bg = { { x = 144, y = 777 } },
-        hud_status_bg = { { x = 144, y = 565 } } } },
+      { BS.create_hud, CARD, { x = 152, y = 956 }, { hud_card_bg = { { x = 152, y = 957 } },
+        hud_status_bg = { { x = 152, y = 745 } } } },
       { BS.create_color_panel, MASK, Z0, { color_modal_bg = { { x = 420, y = 201 } } } },
     }) do
       local prev, writes = {}, {}
@@ -334,19 +334,19 @@ describe("client.gate Bootstrap HUD 宿主适配入口", function()
 
     for _, c in ipairs({ { false, 1 }, { true, 2 } }) do
       local rhud, robs = mount_hud(1), nil
-      assert.are.equal(232, N(CARD).Size.x)
+      assert.are.equal(216, N(CARD).Size.x)
       local st = on_score2(function(n)
         if c[1] and n == 1 then error("宿主暂时拒绝积分") end
         robs = { rhud:Relayout(1920, 1080), N(CARD).Size.x }
       end)
       rhud:Update(src(2))
       if c[1] and st.n == 1 then rhud:Update(src(2)) end
-      assert.is_true(st.n == c[2] and N(CARD).Size.x == 348 and N(SCORE).Text == "2" and robs[1] and robs[2] == 348)
+      assert.is_true(st.n == c[2] and N(CARD).Size.x == 328 and N(SCORE).Text == "2" and robs[1] and robs[2] == 328)
     end
 
     local shud, sobs = mount_hud(), nil
     on_write(CARD, "Size", function(_, val)
-      if val.x == 348 then sobs = { shud:Relayout(720, 1280), N(CARD).Size.x } end
+      if val.x == 328 then sobs = { shud:Relayout(720, 1280), N(CARD).Size.x } end
     end)
     local ok1 = shud:Relayout(1920, 1080)
     assert.is_true(ok1 and sobs[1] and sobs[2] == 200 and N(CARD).Size.x == 200)
