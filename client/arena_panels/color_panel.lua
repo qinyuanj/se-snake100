@@ -138,7 +138,7 @@ function ColorPanel:Init()
     self._options[i] = { card = card, swatch = swatch, button = btn, nodes = { card, swatch, btn } }
   end
   local shop = PanelBase.create_button(self, "color_open_shop_button", {
-    image = Tokens.ASSET.ROUND_RECT, color = C.BTN_GOLD, disable_color = C.BTN_DISABLED,
+    image = Tokens.ASSET.ROUND_RECT, color = C.BTN_GOLD, press_color = C.BTN_GOLD_PRESS, disable_color = C.BTN_DISABLED,
     text_color = C.BTN_GOLD_TEXT, bold = true, font_size = F.BUTTON, stretch = Tokens.STRETCH.BUTTON,
     z_order = Tokens.Z.MODAL_CONTENT, disabled = true,
   }, ReviveConfig.SHOP_TITLE, "slot", true, self._chrome)

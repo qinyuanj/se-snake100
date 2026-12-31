@@ -10,9 +10,11 @@
 | --- | --- |
 | revive times; | 6 |
 | check | revive count | 6 |
-| buy; | A | REVIVE_TIME_CARD |
+| buy in battle shop; | A | REVIVE_TIME_CARD |
 | check | payment panels | 7 |
 | wait for revive |
+| reopen shop |
+| check | shop status; | REVIVE_TIME_CARD | 待确认 |
 | advance time; | 3 |
 | check | waiting seconds | 17 |
 | pay; | REVIVE_TIME_CARD |
@@ -64,11 +66,15 @@
 | advance time; | 0.2 |
 | check | waiting seconds | 10 |
 | check | saved level; | REVIVE_TIME_CARD | 1 |
-| revive times; | 30 |
-| check | revive count | 31 |
 | buy; | B | REVIVE_TIME_CARD |
+| pay; | REVIVE_TIME_CARD |
+| advance time; | 0.2 |
+| check | waiting seconds | 5 |
+| revive times; | 33 |
+| check | revive count | 34 |
+| buy; | C | REVIVE_TIME_CARD |
 | wait for revive |
 | pay; | REVIVE_TIME_CARD |
 | advance time; | 0.2 |
 | check | waiting seconds | 60 |
-| check | saved level; | REVIVE_TIME_CARD | 2 |
+| check | saved level; | REVIVE_TIME_CARD | 3 |

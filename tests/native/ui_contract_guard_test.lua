@@ -1007,7 +1007,7 @@ describe("全态 UI 几何与 Token 守卫", function()
     layout.leaderboard_grid(frame, grid, board, true)
     assert.are.equal(frame.content_right, layout.rect_right(board))
     assert.are.equal(layout.rect_right(frame.shop_toggle) + 12, frame.leaderboard_toggle.x)
-    assert.is_true(layout.rect_right(frame.leaderboard_toggle) <= 1640, "入口避开 Studio 右上角性能条")
+    assert.are.equal(layout.rect_right(board), layout.rect_right(frame.leaderboard_toggle))
     assert.are.equal(24, frame.hud_card.y)
     assert.are.equal(24, frame.leaderboard_toggle.y)
     local controls = {
@@ -1278,7 +1278,9 @@ describe("全态 UI 几何与 Token 守卫", function()
       assert.is_true(feedback.y + feedback.h <= card.y, tag .. " 生效说明须在底板上部")
       assert.is_false(overlaps(feedback, nodes.revive_shop_back_button:world_rect()), tag)
       if w == 1920 and h == 3414 then
-        assert.is_true(nodes.revive_shop_SIZE_name.FontSize >= 48 and frame.shop_toggle.h >= 96, "竖屏可读性与热区")
+        assert.are.equal(UiKit.Tokens.FONT_SIZE.CAPTION * 2, nodes.revive_shop_SIZE_name.FontSize)
+        assert.are.equal(UiKit.Tokens.FONT_SIZE.BUTTON * 2, frame.menu_font)
+        assert.is_true(nodes.revive_shop_back_button:world_rect().h >= 224, "竖屏关闭键按屏高放大")
       end
       local bottom = 0
       for _, id in ipairs({ "SNAKE_BODY", "SIZE", "SPEED", "MAGNET", "REVIVE_TIME_CARD" }) do
@@ -1290,6 +1292,16 @@ describe("全态 UI 几何与 Token 守卫", function()
         for _, key in ipairs({ "name", "status", "level", "price", "button" }) do
           assert_text_fits(nodes[prefix .. key], tag)
         end
+      end
+      local price = nodes.revive_shop_MAGNET_price
+      for _, amount in ipairs({ 5, 1000000000, 20 }) do
+        source.local_player.shop.MAGNET.price_gold_beans = amount
+        panel:Update(source)
+        assert.are.equal(tostring(amount), price.Text)
+        assert.is_true(price.Size.width >= #price.Text * price.FontSize * 0.6, tag .. " 金豆报价截断")
+        local row = nodes.revive_shop_MAGNET_button:world_rect()
+        assert.is_false(overlaps(price:world_rect(), row), tag .. " 金豆报价侵入购买键")
+        assert_text_fits(nodes.revive_shop_MAGNET_name, tag)
       end
       assert.are.equal(count, factory.create_count)
     end

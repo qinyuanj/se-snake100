@@ -187,6 +187,8 @@ describe("client.gate Bootstrap 复活与商城面板宿主适配", function()
     tap_node(ui, nodes.revive_shop_back_button)
     assert.is_true(eff_vis(nodes.hud_card_bg))
     assert.is_false(eff_vis(nodes.revive_modal_mask))
+    tap_node(ui, nodes.btn_open_shop)
+    assert.matches("下次出生生效", nodes.revive_feedback_text.Text)
   end)
 
   it("首条快照直接进入复活等待，不依赖存活帧或阵亡事件即可读到当次损失", function()

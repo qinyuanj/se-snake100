@@ -341,11 +341,8 @@ function Revive.is_waiting(session)
   return session ~= nil and session.entity_id ~= nil and session.revive_waiting ~= nil
 end
 
-local function compute_wait_ticks(state, account_id, session)
-  local levels = Accounts.ensure(state, account_id).permanent_levels
-  return assert(math.tointeger(Formulas.reviveWaitTicks(
-    session.session_revive_count or 0, levels and levels.REVIVE_TIME_CARD or 0
-  )))
+local function compute_wait_ticks(session, cards)
+  return assert(math.tointeger(Formulas.reviveWaitTicks(session.session_revive_count or 0, cards)))
 end
 
 function Revive.begin_waiting(state, snake)
@@ -354,7 +351,8 @@ function Revive.begin_waiting(state, snake)
   if session == nil then return false end
   session.entity_id = snake.entity_id
   local w = session.revive_waiting_buf
-  w.total_ticks = compute_wait_ticks(state, snake.account_id, session)
+  w.cards = Accounts.ensure(state, snake.account_id).permanent_levels.REVIVE_TIME_CARD or 0
+  w.total_ticks = compute_wait_ticks(session, w.cards)
   w.death_tick, w.death_x_m, w.death_y_m = state.tick, snake.x_m, snake.y_m
   local p = w.preserved
   p.score, p.permanent_body_levels = snake.pre_death_score or snake.score, snake.permanent_body_levels or 0
@@ -372,7 +370,7 @@ function Revive.is_same_waiting(session, entity_id, death_tick)
   return session.entity_id == entity_id and (death_tick == nil or waiting.death_tick == death_tick)
 end
 
-function Revive.refresh_waiting(state, account_id, waiting_entity_id, waiting_death_tick)
+function Revive.refresh_waiting(state, account_id, waiting_entity_id, waiting_death_tick, card_delta)
   local session = state.sessions[account_id]
   if not Revive.is_waiting(session) or state:find_snake_by_account(account_id) ~= nil then return nil end
   if waiting_entity_id ~= nil
@@ -380,7 +378,10 @@ function Revive.refresh_waiting(state, account_id, waiting_entity_id, waiting_de
   then
     return nil
   end
-  session.revive_waiting.total_ticks = compute_wait_ticks(state, account_id, session)
+  -- 只累计本轮生效的增量，避免后续订单把跨轮迟到的卡一起追扣。
+  local waiting = session.revive_waiting
+  waiting.cards = math.max(0, waiting.cards + card_delta)
+  waiting.total_ticks = compute_wait_ticks(session, waiting.cards)
   return Revive.remaining_ticks(state, session)
 end
 

@@ -17,6 +17,8 @@ end
 
 function Purchase:close()
   if self.late_payment then assert(coroutine.close(self.late_payment)) end
+  if self.panel then self.panel:dispose() end
+  if self.ui then self.ui:dispose() end
   Host.dispose()
   self.fake:uninstall()
 end
@@ -30,6 +32,31 @@ function Purchase:buy(order_id, product)
   Helpers.send_command_as(self.fake, self.player, assert(Protocol.new_message(
     Protocol.MESSAGE_TYPES.PURCHASE_REQUEST, self.serial, { request_id = order_id, product = product }
   )))
+end
+
+function Purchase:buy_in_battle_shop(order_id, product)
+  local panels = require("client.arena_panels.api")
+  self.ui = require("tests.support.fake_ui_factory").new()
+  self.panel = panels.RevivePanel.new(self.ui, {
+    on_purchase = function(id)
+      assert(self.panel:begin_purchase(id, order_id))
+      self:buy(order_id, id)
+    end,
+  }):Init()
+  self.panel:Update(Helpers.latest_snapshot_any(self.fake, self.player))
+  assert(self.panel:open_battle_shop())
+  assert(self.ui.nodes["revive_shop_" .. product .. "_button"]:simulate_click())
+end
+
+function Purchase:reopen_shop()
+  self.panel:Update(Helpers.latest_snapshot_any(self.fake, self.player))
+  assert(self.ui.nodes.revive_open_shop_button:simulate_click())
+end
+
+function Purchase:shop_status(product)
+  local button = self.ui.nodes["revive_shop_" .. product .. "_button"]
+  assert(button:is_effectively_visible())
+  return self.panel:view().shop_by_id[product].status_text
 end
 
 function Purchase:advance_time(seconds)

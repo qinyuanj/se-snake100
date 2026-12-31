@@ -29,7 +29,7 @@
     "ReviveShop.BattleShop": {
       "domain": "revive-shop",
       "tag": "battle-shop",
-      "min_assertions": 16
+      "min_assertions": 18
     },
     "ReviveShop.PurchasePaidQueue": {
       "domain": "revive-shop",

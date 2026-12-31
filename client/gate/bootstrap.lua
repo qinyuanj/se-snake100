@@ -1820,6 +1820,10 @@ local PANEL_SPECS = {
 }
 local ENTER_PANEL = { [M_LB] = "leaderboard_panel", [M_REVIVE] = "revive_panel", [M_COLOR] = "color_panel" }
 
+local function can_toggle_shop(s, mode)
+  return mode == M_HUD and s.in_arena and not s.death_hold_active
+end
+
 local function sync_panel_mode(s, mode, full)
   if active_session ~= s then return end
   local prev_mode = s.active_ui_mode
@@ -1887,7 +1891,7 @@ local function sync_panel_mode(s, mode, full)
     tog:set_disabled(not show)
   end
   if s.shop_toggle then
-    local show = mode == M_HUD and s.in_arena and not s.death_hold_active
+    local show = can_toggle_shop(s, mode)
     s.shop_toggle:set_visible(show)
     s.shop_toggle:set_disabled(not show)
   end
@@ -2031,11 +2035,12 @@ end
 
 local function create_shop_toggle(s, fac)
   local btn = fac:create_button("btn_open_shop", {
-    text = "永久强化", color = T.COLOR.BTN_GOLD, text_color = T.COLOR.BTN_GOLD_TEXT, z_order = T.Z.MODAL_LABEL,
+    text = "永久强化", color = T.COLOR.BTN_GOLD, press_color = T.COLOR.BTN_GOLD_PRESS,
+    text_color = T.COLOR.BTN_GOLD_TEXT, z_order = T.Z.MODAL_LABEL,
   })
   if not btn then return nil end
   local function toggle()
-    if active_session ~= s or s.active_ui_mode ~= M_HUD or not s.in_arena or s.death_hold_active then return end
+    if active_session ~= s or not can_toggle_shop(s, s.active_ui_mode) then return end
     local panel = s.revive_panel
     if panel and (panel:close_battle_shop() or panel:open_battle_shop()) then
       s.board_open = false
@@ -2701,7 +2706,7 @@ local PANEL_CREATORS = {
     ---@type ClientRevivePanel
     local p
     p = UiKit.RevivePanel.new(fac, {
-      on_color_back = function()
+      on_shop_close = function()
         if s ~= nil and active_session == s then
           mark_sync(s)
           flush_control(s)

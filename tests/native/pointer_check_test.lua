@@ -183,7 +183,8 @@ describe("真实桌面指针抽检编排", function()
     assert.is_string(report.play_session)
     for _, step in ipairs({
       "color_click", "turn_right", "release_right", "open_board", "turn_up", "release_up",
-      "cast_click", "cast_space", "close_board",
+      "cast_click", "cast_space", "close_board", "open_shop", "shop_turn_right", "shop_release_right",
+      "shop_cast_click", "close_shop",
       "revive_hidden", "revive_return", "alternate_drag", "revive_release",
     }) do
       assert.is_table(report.pointer.steps[step], "缺少步骤 " .. step)
@@ -198,10 +199,10 @@ describe("真实桌面指针抽检编排", function()
       elseif ev.action == "click" then clicks = clicks + 1
       elseif ev.action == "release" then releases = releases + 1 end
     end
-    assert.are.equal(4, clicks, "只点选色、开榜、施放、关榜，禁止点击付费控件")
-    assert.are.equal(3, #drags)
-    assert.is_true(releases >= 3)
-    assert.is_true(math.abs(drags[1].points[1].x - drags[3].points[1].x) > 3, "复活后换点拖拽起点应与初次拖拽不同")
+    assert.are.equal(7, clicks, "只点选色、开关榜单和商城、两次施放，禁止点击付费控件")
+    assert.are.equal(4, #drags)
+    assert.is_true(releases >= 4)
+    assert.is_true(math.abs(drags[1].points[1].x - drags[4].points[1].x) > 3, "复活后换点拖拽起点应与初次拖拽不同")
     assert.are.equal(0, #calls.directions, "绝不调用 Bootstrap.input():set_direction 充数")
     assert.is_true(prod.has_snake, "最终应已复活回到场内")
     for _, e in ipairs(calls.exec) do
@@ -327,7 +328,7 @@ describe("真实桌面指针抽检编排", function()
     end
     local actions = {}
     for _, command in ipairs(calls.gm_actions) do actions[#actions + 1] = command.action end
-    assert.are.same({ "immortal.on", "skill.grant", "skill.grant", "quick.kill", "immortal.on" }, actions)
+    assert.are.same({ "immortal.on", "skill.grant", "skill.grant", "skill.grant", "quick.kill", "immortal.on" }, actions)
     assert.is_true(prod.golden_ticks > 0, "复活后应重新开启金钟罩保护")
   end)
 
@@ -347,7 +348,7 @@ describe("真实桌面指针抽检编排", function()
     end
     assert.is_true(drags[1].points[#drags[1].points].x < drags[1].points[1].x, "首次负向水平拖拽屏幕应向左")
     assert.is_true(drags[2].points[#drags[2].points].y > drags[2].points[1].y, "第二次负向竖直拖拽屏幕应向下")
-    assert.is_true(drags[3].points[#drags[3].points].x > drags[3].points[1].x, "复活点 x=80 时换点拖拽应沿世界 -x 即屏幕右方")
+    assert.is_true(drags[4].points[#drags[4].points].x > drags[4].points[1].x, "复活点 x=80 时换点拖拽应沿世界 -x 即屏幕右方")
     near(steps.turn_left.detail.expected_heading, 0)
     near(steps.turn_down.detail.expected_heading, math.pi / 2)
     near(steps.alternate_drag.detail.expected_heading, math.pi)
@@ -377,7 +378,7 @@ describe("真实桌面指针抽检编排", function()
     for _, ev in ipairs(calls.pointer_events) do
       if ev.action == "drag" then drags = drags + 1 end
     end
-    assert.are.equal(2, drags, "二次保护失败不得发送复活后拖拽")
+    assert.are.equal(3, drags, "二次保护失败不得发送复活后拖拽")
     assert.is_false(prod.pointer_held)
   end)
 

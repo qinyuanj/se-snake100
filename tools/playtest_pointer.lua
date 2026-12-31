@@ -85,6 +85,7 @@ return { root_w = rw, root_h = rh, vp_w = vw, vp_h = vh, mode = tostring(mode), 
   joystick = joy, joystick_vec = { x = mvx, y = mvy },
   joystick_len = mlen, color_button = gm(bn.color_3_button),
   open_board = gm(bn.btn_toggle_leaderboard), close_board = gm(bn.leaderboard_close),
+  open_shop = gm(bn.btn_open_shop), close_shop = gm(bn.revive_shop_back_button),
   mine = gm(bn.leaderboard_self), cast = gm(bn.skill_cast_button),
   held_skill = s and s.held_skill, cast_enabled = pr(bn.skill_cast_button, 'TouchEnabled'),
   knob_dx = mvx * (jw * 0.5), knob_dy = mvy * (jw * 0.5),
@@ -429,25 +430,29 @@ function M.run(d, opts, host, ctx)
     return is_hud(state) and ok_node(state.mine) and ok_node(state.close_board) and ok_node(state.joystick)
   end
 
+  local function in_shop(state)
+    return is_hud(state) and ok_node(state.close_shop) and not ok_node(state.mine) and ok_node(state.joystick)
+  end
+
   local function click_node(state, node)
     if not ok_node(node) then return false, "目标不可见" end
     return call_ext("click", { to_scr(node.cx, node.cy, state, node) })
   end
 
-  local function cast(action)
+  local function cast(action, in_overlay)
     if not send_gm("'skill.grant', skill = 'DisguiseMine'") then return false end
     local ready = poll_st(function(state)
-      return in_board(state) and state.held_skill == "DisguiseMine" and ok_node(state.cast) and state.cast_enabled
+      return in_overlay(state) and state.held_skill == "DisguiseMine" and ok_node(state.cast) and state.cast_enabled
     end)
     if not ready then return false end
     local sent
     if action == "space" then sent = call_ext("space") else sent = click_node(ready, ready.cast) end
     return sent and poll_st(function(state)
-      return in_board(state) and not state.held_skill and not ok_node(state.cast)
+      return in_overlay(state) and not state.held_skill and not ok_node(state.cast)
     end) ~= nil
   end
 
-  local function run_drag(axis_x, axis_y, revive, board)
+  local function run_drag(axis_x, axis_y, revive, in_overlay)
     local before = poll_st() or {}
     local dx, dy = inward_dir(before, axis_x, axis_y)
     local direction
@@ -456,8 +461,9 @@ function M.run(d, opts, host, ctx)
     else
       direction = dy > 0 and "up" or "down"
     end
-    local turn = revive and "alternate_drag" or "turn_" .. direction
-    local release = revive and "revive_release" or "release_" .. direction
+    local prefix = in_overlay == in_shop and "shop_" or ""
+    local turn = revive and "alternate_drag" or prefix .. "turn_" .. direction
+    local release = revive and "revive_release" or prefix .. "release_" .. direction
     if not ok_node(before.joystick) then return mark(turn, false, "缺摇杆") end
     if before.heading_rad == nil then return mark(turn, false, "缺朝向") end
 
@@ -475,7 +481,7 @@ function M.run(d, opts, host, ctx)
     held_m = true
     d.sleep(M.TURN_SETTLE_MS)
     local held = poll_st()
-    if board and not (held and in_board(held)) then return mark(turn, false, "拖拽时战斗榜或摇杆消失") end
+    if in_overlay and not (held and in_overlay(held)) then return mark(turn, false, "拖拽时浮层或摇杆消失") end
     local basis = (held or before).camera_basis
     local options = { before_heading = before.heading_rad }
     local turned, info
@@ -515,11 +521,18 @@ function M.run(d, opts, host, ctx)
     if not run_drag(1, 0) then return 1 end
     local battle = poll_st(is_hud)
     if not mark("open_board", battle and click_node(battle, battle.open_board) and poll_st(in_board) ~= nil) then return 1 end
-    if not run_drag(0, 1, nil, true) then return 1 end
-    if not mark("cast_click", cast("click")) or not mark("cast_space", cast("space")) then return 1 end
+    if not run_drag(0, 1, nil, in_board) then return 1 end
+    if not mark("cast_click", cast("click", in_board)) or not mark("cast_space", cast("space", in_board)) then return 1 end
     local opened = poll_st(in_board)
     if not mark("close_board", opened and click_node(opened, opened.close_board) and poll_st(function(state)
       return is_hud(state) and ok_node(state.open_board) and not ok_node(state.mine)
+    end) ~= nil) then return 1 end
+    battle = poll_st(is_hud)
+    if not mark("open_shop", battle and click_node(battle, battle.open_shop) and poll_st(in_shop) ~= nil) then return 1 end
+    if not run_drag(1, 0, nil, in_shop) or not mark("shop_cast_click", cast("click", in_shop)) then return 1 end
+    opened = poll_st(in_shop)
+    if not mark("close_shop", opened and click_node(opened, opened.close_shop) and poll_st(function(state)
+      return is_hud(state) and ok_node(state.open_shop) and not ok_node(state.close_shop)
     end) ~= nil) then return 1 end
     local rev
     if send_gm("'quick.kill'") then rev = poll_st(M.is_revive_joystick_hidden) end

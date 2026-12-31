@@ -306,7 +306,7 @@ function Commands.apply_purchase(state, account_id, product, waiting_entity_id, 
   result.level, result.at_max_level = next_level, next_level >= result.max_level
   if product == Protocol.UPGRADES.REVIVE_TIME_CARD then
     result.revive_remaining_ticks = Revive.refresh_waiting(
-      state, account_id, waiting_entity_id, waiting_death_tick
+      state, account_id, waiting_entity_id, waiting_death_tick, 1
     )
   end
   return result

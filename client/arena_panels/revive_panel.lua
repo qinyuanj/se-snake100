@@ -181,7 +181,7 @@ function RevivePanel.new(factory, options)
       terminal_text = EMPTY_TEXT, session_account = nil,
       shop_ticks = {}, before_sum = {}, after_sum = {}, vis = {}, waiting_vis = {}, mode_rows = {},
       on_revive = o and o.on_revive or nil, on_purchase = o and o.on_purchase or nil,
-      on_color_back = o and o.on_color_back or nil,
+      on_shop_close = o and o.on_shop_close or nil,
     },
     _view = PanelBase.readonly(backing), _revision = Spoke.State.new(0), _mode_visible = Spoke.State.new(),
   }, RevivePanel)
@@ -216,6 +216,8 @@ end
 
 function RevivePanel:open_battle_shop()
   if self._disposed or not self._m.entity_id or self._m.waiting or self._view.visible then return false end
+  self._m.terminal_text = EMPTY_TEXT
+  refresh_feedback(self._m)
   return set_shop_source(self, "battle")
 end
 
@@ -265,7 +267,7 @@ function RevivePanel:Init()
     if not can_click(self, in_shop) then return end
     if m.backing.shop_source == "battle" or m.backing.shop_source == "color" then
       set_shop_source(self, nil)
-      if m.on_color_back then m.on_color_back() end
+      if m.on_shop_close then m.on_shop_close() end
       return
     end
     m.backing.shop_source = not in_shop and "revive" or nil

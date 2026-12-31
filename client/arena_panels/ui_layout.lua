@@ -183,6 +183,11 @@ local function protect_scene(frame)
   set_rect(frame.scene_core, left, top, frame.width - left * 2, frame.height - top * 2)
 end
 
+-- 高竖屏相机映射到 1920 宽逻辑根，入口和商城沿用复活双卡的大字档。
+local function is_tall_portrait(frame)
+  return frame.is_portrait and frame.scale >= 1 and frame.height >= Layout.REFERENCE_HEIGHT * 2
+end
+
 local function native_controls(frame)
   local sw, sh, scale = frame.width, frame.height, frame.scale
   local ratio = sw / Layout.REFERENCE_WIDTH
@@ -198,10 +203,14 @@ local function native_controls(frame)
   frame.hud_top = s4(Layout.HUD_TOP, scale, Tokens.GRID)
   frame.content_left = math.max(frame.margin, left + Tokens.GRID)
   frame.content_right = sw - math.max(frame.margin, right + gap)
-  local menu_scale = frame.is_portrait and math.min(1.8, sw / Layout.REFERENCE_HEIGHT) or scale
-  local tw = s4(Layout.TOGGLE_WIDTH, menu_scale, Layout.TOGGLE_MIN_WIDTH)
-  local th = s4(Layout.TOGGLE_HEIGHT, menu_scale, Layout.TOGGLE_MIN_HEIGHT)
-  frame.menu_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.BUTTON, menu_scale, Layout.MIN_FONT_SIZE)
+  local tw = s4(Layout.TOGGLE_WIDTH, scale, Layout.TOGGLE_MIN_WIDTH)
+  local th = s4(Layout.TOGGLE_HEIGHT, scale, Layout.TOGGLE_MIN_HEIGHT)
+  local tall = is_tall_portrait(frame)
+  if tall then
+    th = math.max(th, round4(Layout.TOGGLE_HEIGHT * sh / Layout.REFERENCE_HEIGHT))
+    tw = math.min(floor4((frame.content_right - sw / 2 - Layout.GAP) / 2), tw * 2)
+  end
+  frame.menu_font = LayoutUtil.scaled_font(Tokens.FONT_SIZE.BUTTON, tall and scale * 2 or scale, Layout.MIN_FONT_SIZE)
   set_rect(frame.leaderboard_toggle, 0, frame.hud_top, tw, th)
   if frame.is_portrait then frame.hud_top = frame.hud_top + th + gap end
   frame.modal_top = round4(math.max(Layout.MODAL_TOP_INSET * frame.core_scale, sh * Layout.MODAL_TOP_RATIO)) + gap
@@ -381,10 +390,9 @@ local function persistent_info(frame)
   badge_grid(frame, hud_top + core_h + (frame.tight_hud and Tokens.GRID or gap))
 
   local board = frame.leaderboard_toggle
-  local shop_x = frame.is_portrait and ceil4(frame.width / 2)
-    or frame.content_right - math.max(board.w, battle_width(frame)) - gap - board.w
-  set_rect(frame.shop_toggle, shop_x, board.y, board.w, board.h)
-  board.x = shop_x + board.w + gap
+  if not frame.is_portrait then board.w = math.max(board.w, battle_width(frame)) end
+  board.x = frame.content_right - board.w
+  set_rect(frame.shop_toggle, board.x - gap - board.w, board.y, board.w, board.h)
   local gmw = frame.narrow_hud and 64 or s4(Layout.GM_TOGGLE_WIDTH, scale, 72)
   local gmh = s4(Layout.GM_TOGGLE_HEIGHT, scale, Layout.GM_TOGGLE_MIN_HEIGHT)
   set_rect(frame.gm_toggle, Layout.rect_right(frame.hud_card) + gap, hud_top, gmw, gmh)
@@ -758,33 +766,43 @@ local FEEDBACK_CLEARANCE = 64
 local function battle_shop_row(out, index, digits)
   local row, card, size = out.shop_rows[index], out.shop_card, out.subtitle_font
   local height = math.floor(card.h / #out.shop_rows)
-  ---@type number
-  local gap = card.w < 21 * size + 20 and 1 or Tokens.GRID
+  local gap = Tokens.GRID
   local top = (index - 1) * height
   if out.viewport.is_portrait then
-    local pad = math.floor(size / 2)
-    local line = math.floor(height / 2)
-    local button = math.floor(size * 4)
+    local pad = floor4(size / 2)
+    local button = size * 4
     local button_x = card.w - pad - button
     local level_x = button_x - gap - size * ReviveConfig.SHOP_LEVEL_CHARS
     local reading = level_x - pad - gap
+    local wrap = digits + 1 > ReviveConfig.SHOP_LEVEL_CHARS
+    local line = floor4(height / (wrap and 3 or 2))
+    local price_x = wrap and pad or level_x
+    local price_y = top + height - line
     set_rect(row.name, pad, top, reading, line)
     set_rect(row.status, pad, top + line, reading, line)
     set_rect(row.level, level_x, top, button_x - level_x, line)
-    set_rect(row.price_icon, level_x, top + line + (line - size) / 2, size, size)
-    set_rect(row.price, level_x + size, top + line, button_x - level_x - size, line)
+    set_rect(row.price_icon, price_x, price_y + (line - size) / 2, size, size)
+    set_rect(row.price, price_x + size, price_y, button_x - price_x - size, line)
     set_rect(row.button, button_x, top + pad, button, height - pad * 2)
     return
   end
-  local button = math.max(math.floor(size * 3), floor4(card.w * 0.15))
-  local button_x = card.w - gap - button
-  local amount = size * digits
+  ---@type number
+  local button = math.max(size * 3, floor4(card.w * 0.15))
+  local available = card.w - button - gap * 2
+  local needed = size * (ReviveConfig.SHOP_NAME_CHARS + ReviveConfig.SHOP_LEVEL_CHARS + 6 + digits)
+  local pad = available >= needed + gap * 3 and gap or 0
+  local button_x = card.w - pad - button
+  -- 长报价按数字字宽收紧金额和等级两列，给名称和增量保留空间。
+  local compact = available < needed
+  local digit = compact and size * DIGIT_WIDTH_EM or size
+  local amount = math.ceil(digit * digits)
   local icon_x = button_x - gap - amount - size
-  local level_x = icon_x - gap - size * ReviveConfig.SHOP_LEVEL_CHARS
-  local reading = level_x - gap * 2
-  local name = math.floor(reading * 4 / 9)
-  set_rect(row.name, gap, top, name, height)
-  set_rect(row.status, gap + name, top, reading - name, height)
+  local level_x = icon_x - gap - math.ceil(digit * ReviveConfig.SHOP_LEVEL_CHARS)
+  local reading = level_x - pad * 2
+  ---@type number
+  local name = math.max(size * ReviveConfig.SHOP_NAME_CHARS, math.floor(reading * 4 / 9))
+  set_rect(row.name, pad, top, name, height)
+  set_rect(row.status, pad + name, top, reading - name, height)
   set_rect(row.level, level_x, top, icon_x - gap - level_x, height)
   set_rect(row.price_icon, icon_x, top + (height - size) / 2, size, size)
   set_rect(row.price, icon_x + size, top, amount, height)
@@ -884,16 +902,19 @@ local function layout_battle_shop(out)
   local height = math.min(math.floor(frame.skill_button_caption.y - top - gap), max_height)
   local size = font(Tokens.FONT_SIZE.SUBTITLE, frame.scale)
   local pad = math.min(round4(width / 40), math.max(0, floor4((width - 360) / 2)))
-  if frame.is_portrait then
-    size = math.floor((width - pad * 2 - gap * 2) / 15)
-  else
-    size = math.min(size, math.floor((width - pad * 2 - 20) / 20))
+  local tall = is_tall_portrait(frame)
+  if tall then
+    size = font(Tokens.FONT_SIZE.CAPTION, frame.scale * 2)
+  elseif width - pad * 2 <= size * 20 + gap * 5 then
+    size = font(Tokens.FONT_SIZE.BUTTON, frame.scale)
   end
-  size = math.max(size, Layout.MIN_FONT_SIZE)
   local header = math.min(frame.shop_toggle.h + pad, floor4(height / 4))
+  if frame.is_portrait then
+    header = math.max(header, round4(NAV_HEIGHT * frame.height / Layout.REFERENCE_HEIGHT) + gap * 2)
+  end
   local close = size * 4
   out.title_font, out.subtitle_font = size, size
-  out.body_font = frame.is_portrait and math.floor(size * 0.88) or size
+  out.body_font = font(tall and Tokens.FONT_SIZE.TITLE or Tokens.FONT_SIZE.BODY, frame.scale)
   set_rect(out.battle_box, frame.content_right - width, top, width, height)
   set_rect(out.navigation, width - close - pad - gap, gap, close, header - gap * 2)
   set_rect(out.shop_card, pad, header, width - pad * 2, height - header - pad * 2)
@@ -926,7 +947,7 @@ function Layout.compute_revive_into(sw, sh, out, battle)
   local caption_font = scaled_font(Tokens.FONT_SIZE.CAPTION, scale, min_font)
   -- 高竖屏（如 450×800 相机对应 1920×3414 逻辑根）卡片高度富余，价格与效果取放大一档的受控字阶，
   -- 使付款前能清晰分辨「重置」与「保留」；其余画幅保持原字阶映射。
-  local tall_portrait = frame.is_portrait and scale >= 1 and sh >= Layout.REFERENCE_HEIGHT * 2
+  local tall_portrait = is_tall_portrait(frame)
   local mode_price_font = tall_portrait and scaled_font(Tokens.FONT_SIZE.TITLE, scale * 2, min_font) or subtitle_font
   local mode_effect_font = tall_portrait and scaled_font(Tokens.FONT_SIZE.HEADING, scale * 2, min_font) or body_font
 

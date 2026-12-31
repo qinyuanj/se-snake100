@@ -101,10 +101,7 @@ function Simulation:set_account_context(account_id, context, waiting_entity_id, 
     local new_card = updated ~= nil and updated.permanent_levels ~= nil
       and updated.permanent_levels.REVIVE_TIME_CARD or 0
     if new_card ~= old_card then
-      local session = self._state.sessions[account_id]
-      if waiting_entity_id == nil or Revive.is_same_waiting(session, waiting_entity_id, waiting_death_tick) then
-        Revive.refresh_waiting(self._state, account_id, waiting_entity_id, waiting_death_tick)
-      end
+      Revive.refresh_waiting(self._state, account_id, waiting_entity_id, waiting_death_tick, new_card - old_card)
     end
   end
   return ok, err

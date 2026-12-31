@@ -911,7 +911,9 @@ describe("真实引擎宿主接入与入口启动", function()
     click("revive_shop_back_button", false, DT)
     expect_ui({ "revive_shop_card", false, "revive_shop_SIZE_button", { TouchEnabled = false } })
     click("btn_open_shop", false, DT)
-    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_SIZE_button", VT_ON })
+    local pending = { TouchEnabled = false, Color = rgba_t(UiTokens.COLOR.BTN_DISABLED) }
+    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_REVIVE_TIME_CARD_button", pending,
+      "revive_shop_SIZE_button", VT_ON })
     click("revive_shop_REVIVE_TIME_CARD_button", false, DT)
     click("revive_shop_SIZE_button", false, DT)
     eq(2, #commerce.prompt_calls)
@@ -919,7 +921,8 @@ describe("真实引擎宿主接入与入口启动", function()
     expect_ui({ "revive_shop_card", false, "revive_summary_card", true, "btn_open_shop", false,
       "revive_mode_keep_revive_button", VT_ON })
     click("revive_open_shop_button", false, DT)
-    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_SIZE_button_text", "待确认" })
+    expect_ui({ "revive_shop_REVIVE_TIME_CARD_button_text", "待确认", "revive_shop_SIZE_button_text", "待确认",
+      "revive_shop_REVIVE_TIME_CARD_button", pending, "revive_shop_SIZE_button", pending })
     for _, call in ipairs(commerce.prompt_calls) do commerce:complete_purchase(call.raw_goods_id, 1, fake.local_player) end
     fake:advance_time(SNAP_DT)
     local player = latest_snap().local_player
